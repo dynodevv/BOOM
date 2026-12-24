@@ -47,7 +47,7 @@ used only as a thin host shim for a window, input events, and an audio device.
 - **Difficulty** — five skill levels that scale damage taken and monster attack cooldowns.
 - **Cheats** — type `iddqd` (god mode), `idkfa` (all weapons, ammo and keys), `idclip` or
   `idspispopd` (noclip) during play.
-- **Automation hooks** — headless simulation, screenshots, fixed-camera inspection, and 18 tests.
+- **Automation hooks** — headless simulation, screenshots, fixed-camera inspection, and 19 tests.
 
 | | |
 | --- | --- |
@@ -119,7 +119,7 @@ library is organized.
 ## Tests and checks
 
 ```sh
-blood test        # 18 tests; WAD-backed tests skip automatically when no IWAD is present
+blood test        # 19 tests; WAD-backed tests skip automatically when no IWAD is present
 blood check
 blood lint        # 0 findings
 ```

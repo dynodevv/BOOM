@@ -540,3 +540,42 @@ test "using the E1M1 exit switch through the use ray triggers the exit" {
     assert g.exit_requested
     }
 }
+
+test "all Episode 1 special lines trigger and simulate without trapping" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let names = ["E1M1", "E1M2", "E1M3", "E1M4", "E1M5", "E1M6", "E1M7", "E1M8", "E1M9"]
+    for nm in names {
+        let map = empty_map("")
+        let g = game_new(wad)
+        game_start_level(mut g, wad, assets, mut map, nm, 2i32, true)
+        g.player.keys = 7i32
+        g.player.god = true
+        g.player.health = 100i32
+        let i: u64 = 0
+        while i < map.lines.len() {
+            if map.lines[i].special != 0i32 {
+                let _ = use_special(mut g, assets, mut map, i.to_u32())
+                cross_special(mut g, assets, mut map, i.to_u32(), 0u32)
+                g.exit_requested = false
+                g.exit_delay = 0i32
+                g.secret_exit = false
+                if g.mode != MODE_PLAY { g.mode = MODE_PLAY }
+            }
+            i += 1u64
+        }
+        let t: u32 = 0u32
+        while t < 90u32 {
+            update_movers(mut g, mut map)
+            update_enemies(mut g, wad, assets, mut map)
+            update_projectiles(mut g, wad, assets, mut map)
+            update_effects(mut g)
+            g.player.vx = 0.0; g.player.vy = 0.0
+            t += 1u32
+        }
+    }
+    }
+}

@@ -198,6 +198,7 @@ pub fn draw_status_bar(mut fb: Vec<u32>, g: Game, a: Assets) {
     let at = 0i32
     while at < 4i32 {
         small_num(mut fb, a, 288i32, 173i32 + at * 6i32, p.ammo[at.to_u64()], true)
+        small_num(mut fb, a, 316i32, 173i32 + at * 6i32, p.max_ammo[at.to_u64()], true)
         at += 1i32
     }
     // Face.
