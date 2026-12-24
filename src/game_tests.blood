@@ -500,12 +500,12 @@ test "player can walk through an opened E1M1 door" {
         t += 1u32
     }
     assert map.sectors[4u64].ceil_now >= 60.0
+    let walk = input_empty()
+    walk.forward = 1.0
+    walk.run = true
     let step: u32 = 0u32
-    while step < 16u32 {
-        update_movers(mut g, mut map)
-        g.player.pending_weapon = -1i32
-        move_player(mut g, map, 4.0, 0.0)
-        g.player.sector = point_sector(map, g.player.x, g.player.y)
+    while step < 12u32 {
+        game_update(mut g, walk, wad, assets, mut map)
         step += 1u32
     }
     assert g.player.x > 1552.0
@@ -681,5 +681,58 @@ test "DEMO1 playback matches vanilla DOOM state and executes ticcmds" {
     assert f64_abs(g.player.angle - 1.6444274046134073) < 0.0001
     assert g.player.health == 100i32
     assert g.player.ammo[0u64] == 50i32
+    }
+}
+
+
+test "DOOM finesine/finecosine table and fixed-point helpers match id tables" {
+    assert doom_finesine(0u32) == 25i32
+    assert doom_finesine(1u32) == 75i32
+    assert doom_finesine(455u32) == 22433i32
+    assert doom_finesine(2047u32) == 65535i32
+    assert doom_finesine(2048u32) == 65535i32
+    assert doom_finesine(4096u32) == -25i32
+    assert doom_finesine(6144u32) == -65535i32
+    assert doom_finesine(8191u32) == -25i32
+    assert doom_finecosine(0u32) == 65535i32
+    assert doom_finecosine(2048u32) == -25i32
+    assert fmul(102400i64, -4826i64) == -7541i64
+    assert fmul(-15i64, 65536i64) == -15i64
+}
+
+test "DEMO1 fixed-point player physics matches vanilla through the wall slide at tic 61 and the ledge fall" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    assert demo_start(mut g, wad, assets, mut map, "DEMO1")
+    let t: u32 = 0u32
+    while t < 28u32 {
+        let inp = demo_next_input(mut g)
+        game_update(mut g, inp, wad, assets, mut map)
+        t += 1u32
+    }
+    assert f64_abs(g.player.x + 230.2915) < 0.001
+    assert f64_abs(g.player.y + 459.1230) < 0.001
+    while t < 40u32 {
+        let inp = demo_next_input(mut g)
+        game_update(mut g, inp, wad, assets, mut map)
+        t += 1u32
+    }
+    // Vanilla DOOM 1.10 DEMO1 tic 40: (-246.5814, -294.6882). (Player health/armor parity
+    // still depends on the upcoming DOOM enemy state-machine/AI port; movement is exact.)
+    assert f64_abs(g.player.x + 246.5814) < 0.001
+    assert f64_abs(g.player.y + 294.6882) < 0.001
+    while t < 61u32 {
+        let inp = demo_next_input(mut g)
+        game_update(mut g, inp, wad, assets, mut map)
+        t += 1u32
+    }
+    assert f64_abs(g.player.x + 383.4113) < 0.001
+    assert f64_abs(g.player.y + 125.4475) < 0.001
+    assert g.player.armor == 100i32
     }
 }

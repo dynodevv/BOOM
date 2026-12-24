@@ -40,6 +40,58 @@ pub const PKE_KEY: u8 = 4u8
 pub const PKE_POWER: u8 = 5u8
 pub const PKE_BACKPACK: u8 = 6u8
 
+// DOOM's finesine table (tables.c): 8192 midpoint sine samples, 16.16 fixed.
+// Value = trunc(sin((i+0.5)*2*pi/8192)*65536) with 21 table anomalies in id's data.
+fn doom_finesine(idx: u32) -> i32 {
+    let k = idx & 8191u32
+    let v = (std.f64.sin((k.to_f64() + 0.5) * 6.283185307179586 / 8192.0) * 65536.0).to_i32()
+    if k == 455u32 { return v + 1i32 }
+    if k == 1080u32 { return v + 1i32 }
+    if k == 2268u32 { return v - 1i32 }
+    if k == 3212u32 { return v + 1i32 }
+    if k == 3324u32 { return v + 1i32 }
+    if k == 3640u32 { return v + 1i32 }
+    if k == 3822u32 { return v - 1i32 }
+    if k == 4147u32 { return v - 1i32 }
+    if k == 4551u32 { return v - 1i32 }
+    if k == 4959u32 { return v + 1i32 }
+    if k == 5174u32 { return v + 1i32 }
+    if k == 6722u32 { return v + 1i32 }
+    if k == 7111u32 { return v - 1i32 }
+    if k == 7140u32 { return v + 1i32 }
+    if k == 7170u32 { return v + 1i32 }
+    if k == 7328u32 { return v + 1i32 }
+    if k == 7396u32 { return v + 1i32 }
+    if k == 7420u32 { return v - 1i32 }
+    if k == 7947u32 { return v + 1i32 }
+    if k == 8077u32 { return v + 1i32 }
+    if k == 8140u32 { return v - 1i32 }
+    v
+}
+
+fn doom_finecosine(idx: u32) -> i32 {
+    doom_finesine((idx + 2048u32) & 8191u32)
+}
+
+/// 16.16 fixed multiply with DOOM's arithmetic shift (floors toward -inf).
+fn fmul(a: i64, b: i64) -> i64 {
+    (a * b) >> 16
+}
+
+fn to_fixed(v: f64) -> i64 {
+    if v >= 0.0 { (v * 65536.0 + 0.5).to_i64() } else { (v * 65536.0 - 0.5).to_i64() }
+}
+
+pub fn rad_to_bam(a: f64) -> u32 {
+    let turns = a / 6.283185307179586
+    let t = turns - std.f64.floor(turns)
+    (t * 4294967296.0 + 0.5).to_u64().to_u32() & 0xffffffffu32
+}
+
+pub fn bam_to_rad(b: u32) -> f64 {
+    b.to_f64() * 6.283185307179586 / 4294967296.0
+}
+
 @derive(Copy)
 pub struct Input {
     pub forward: f64
@@ -57,6 +109,7 @@ pub struct Input {
     pub raw_fwd: i32
     pub raw_side: i32
     pub raw_turn: f64
+    pub raw_turn_bam: u32
     pub raw_fire: bool
     pub raw_use: bool
     pub raw_change: i32
@@ -67,7 +120,7 @@ pub fn input_empty() -> Input {
         forward: 0.0, strafe: 0.0, turn: 0.0, mouse_dx: 0.0,
         run: false, fire: false, use_edge: false, mouse_left_down: false,
         keys: [0i32; 8], nkeys: 0u32, quit: false,
-        raw: false, raw_fwd: 0i32, raw_side: 0i32, raw_turn: 0.0,
+        raw: false, raw_fwd: 0i32, raw_side: 0i32, raw_turn: 0.0, raw_turn_bam: 0u32,
         raw_fire: false, raw_use: false, raw_change: -1i32,
     }
 }
@@ -102,6 +155,18 @@ pub struct Player {
     pub pickup_flash: i32
     pub bonus_flash: i32
     pub view_z: f64
+    pub vz: f64
+    pub fx: i64
+    pub fy: i64
+    pub fz: i64
+    pub fmx: i64
+    pub fmy: i64
+    pub fmz: i64
+    pub bang: u32
+    pub view_height: i64
+    pub view_delta: i64
+    pub floor_z: f64
+    pub ceil_z: f64
     pub bob_phase: f64
     pub bob_amt: f64
     pub face_attack: i32
@@ -124,7 +189,10 @@ pub fn player_new() -> Player {
         keys: 0i32, backpack: false,
         invuln: 0i32, light_amp: 0i32, berserk: false, comp_map: false,
         damage_flash: 0i32, pickup_flash: 0i32, bonus_flash: 0i32,
-        view_z: 41.0, bob_phase: 0.0, bob_amt: 0.0,
+        view_z: 41.0, vz: 0.0,
+        fx: 0i64, fy: 0i64, fz: 0i64, fmx: 0i64, fmy: 0i64, fmz: 0i64, bang: 0u32,
+        view_height: 2686976i64, view_delta: 0i64, floor_z: 0.0, ceil_z: 128.0,
+        bob_phase: 0.0, bob_amt: 0.0,
         face_attack: 0i32, face_pain: 0i32, face_evil: 0i32,
         god: false, noclip: false, dead: false,
     }
@@ -340,7 +408,13 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
             let fh = m.sectors[sec.to_u64()].floor_h
             if reset_inventory || g.level_tics == 0u32 {
                 g.player.x = th.x; g.player.y = th.y; g.player.angle = th.angle
-                g.player.sector = sec; g.player.z = fh; g.player.view_z = fh + 41.0
+                g.player.bang = rad_to_bam(th.angle)
+                g.player.sector = sec; g.player.z = fh; g.player.vz = 0.0
+                g.player.fx = to_fixed(th.x); g.player.fy = to_fixed(th.y); g.player.fz = to_fixed(fh)
+                g.player.fmx = 0i64; g.player.fmy = 0i64; g.player.fmz = 0i64
+                g.player.view_height = 2686976i64; g.player.view_delta = 0i64
+                g.player.floor_z = fh; g.player.ceil_z = m.sectors[sec.to_u64()].ceil_h
+                g.player.view_z = fh + 41.0
             }
         } else if k == 3004 {
             spawn_enemy_ex(mut g, m, EK_ZOMBIE, th.x, th.y, th.angle, amb)
@@ -570,44 +644,6 @@ pub fn move_circle(m: Map, sec: i32, x: f64, y: f64, dx: f64, dy: f64, radius: f
     }
     target_sec = sec
     (x, y, target_sec)
-}
-
-fn player_hits_enemy(g: Game, x: f64, y: f64) -> bool {
-    let i: u64 = 0
-    let n = g.enemies.len()
-    while i < n {
-        let e = g.enemies[i]
-        if e.alive && !e.hidden && e.state < 4u8 {
-            let dx = x - e.x
-            let dy = y - e.y
-            let rr = 16.0 + e.radius
-            if dx * dx + dy * dy < rr * rr { return true }
-        }
-        i += 1u64
-    }
-    false
-}
-
-fn move_player(mut g: Game, m: Map, dx: f64, dy: f64) {
-    let p = g.player
-    let res = move_circle(m, p.sector, p.x, p.y, dx, dy, 16.0, 56.0, 24.0, false, p.noclip)
-    if res.0 != p.x || res.1 != p.y {
-        if p.noclip || !player_hits_enemy(g, res.0, res.1) {
-            g.player.x = res.0; g.player.y = res.1; g.player.sector = res.2
-            return
-        }
-    }
-    // Try X then Y around things.
-    let rx = move_circle(m, p.sector, p.x, p.y, dx, 0.0, 16.0, 56.0, 24.0, false, p.noclip)
-    if (rx.0 != p.x || rx.1 != p.y) && (p.noclip || !player_hits_enemy(g, rx.0, rx.1)) {
-        g.player.x = rx.0; g.player.y = rx.1; g.player.sector = rx.2
-        return
-    }
-    let ry = move_circle(m, p.sector, p.x, p.y, 0.0, dy, 16.0, 56.0, 24.0, false, p.noclip)
-    if (ry.0 != p.x || ry.1 != p.y) && (p.noclip || !player_hits_enemy(g, ry.0, ry.1)) {
-        g.player.x = ry.0; g.player.y = ry.1; g.player.sector = ry.2
-        return
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1109,7 +1145,13 @@ fn try_teleport(mut g: Game, m: Map, tag: i32, side_before: u32) -> bool {
                 spawn_effect(mut g, p.x, p.y, p.z + 32.0, "TFOG", 0u8, 4u8, 3i32, true)
                 g.player.x = th.x; g.player.y = th.y; g.player.angle = th.angle
                 g.player.sector = sec
-                g.player.z = m.sectors[sec.to_u64()].floor_now
+                let tfh = m.sectors[sec.to_u64()].floor_now
+                g.player.bang = rad_to_bam(th.angle)
+                g.player.z = tfh; g.player.vz = 0.0
+                g.player.fx = to_fixed(th.x); g.player.fy = to_fixed(th.y); g.player.fz = to_fixed(tfh)
+                g.player.fmx = 0i64; g.player.fmy = 0i64; g.player.fmz = 0i64
+                g.player.floor_z = tfh; g.player.ceil_z = m.sectors[sec.to_u64()].ceil_now
+                g.player.view_height = 2686976i64; g.player.view_delta = 0i64
                 g.player.view_z = g.player.z + 41.0
                 g.player.vx = 0.0; g.player.vy = 0.0
                 spawn_effect(mut g, th.x, th.y, g.player.z + 32.0, "TFOG", 0u8, 4u8, 3i32, true)
@@ -1903,11 +1945,14 @@ fn try_pickups(mut g: Game, m: Map) {
     while i < n {
         let pk = g.pickups[i]
         if pk.active {
-            let dx = p.x - pk.x
-            let dy = p.y - pk.y
-            if dx * dx + dy * dy < 30.0 * 30.0 {
-                let hd = p.z - m.sectors[pk.sec.to_u64()].floor_now
-                if hd > -40.0 && hd < 40.0 {
+            // PIT_CheckThing: square box radius sum (16 + 20 = 36), and
+            // P_TouchSpecialThing vertical test delta = special.z - player.z in [-8, height].
+            let dx = f64_abs(p.x - pk.x)
+            let dy = f64_abs(p.y - pk.y)
+            if dx < 36.0 && dy < 36.0 {
+                let pkz = m.sectors[pk.sec.to_u64()].floor_h
+                let delta = pkz - p.z
+                if delta <= 56.0 && delta >= -8.0 {
                     if apply_pickup(mut g, pk) {
                         g.pickups[i].active = false
                         if pk.count_item { g.items += 1i32 }
@@ -1954,13 +1999,18 @@ fn sector_effects(mut g: Game, mut m: Map) {
     if sec < 0 || sec.to_u64() >= m.sectors.len() { return }
     let sp = m.sectors[sec.to_u64()].special
     if sp == 9i32 {
-        m.sectors[sec.to_u64()].special = 0i32
-        g.secrets += 1i32
-        message(mut g, "A secret is revealed!")
-        sound_play(mut g.snd, "ITEMUP")
+        if p.fz == to_fixed(m.sectors[sec.to_u64()].floor_now) {
+            m.sectors[sec.to_u64()].special = 0i32
+            g.secrets += 1i32
+            message(mut g, "A secret is revealed!")
+            sound_play(mut g.snd, "ITEMUP")
+        }
         return
     }
-    if (g.level_tics & 31u32) != 0u32 { return }
+    // Falling, not all the way down yet?
+    if p.fz != to_fixed(m.sectors[sec.to_u64()].floor_now) { return }
+    // leveltime is 0-based in DOOM; g.level_tics is incremented at the start of the tic.
+    if ((g.level_tics - 1u32) & 31u32) != 0u32 { return }
     if sp == 5i32 { damage_player(mut g, 10i32, p.x, p.y) }
     else if sp == 7i32 { damage_player(mut g, 5i32, p.x, p.y) }
     else if sp == 4i32 || sp == 16i32 { damage_player(mut g, 20i32, p.x, p.y) }
@@ -2144,63 +2194,132 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
         g.player.weapon_flash = 0i32
     }
 
-    // Player turning and movement.
+    // Player turning and movement (P_PlayerThink / P_MovePlayer / P_XYMovement /
+    // P_ZMovement / P_CalcHeight, in vanilla DOOM's order).
     let p = g.player
+    // Sync fixed state if external code (tests, --cam, teleport) moved the f64 mirrors.
+    if to_fixed(p.x) != p.fx { p.fx = to_fixed(p.x); p.fmx = to_fixed(p.vx) }
+    if to_fixed(p.y) != p.fy { p.fy = to_fixed(p.y); p.fmy = to_fixed(p.vy) }
+    if to_fixed(p.z) != p.fz { p.fz = to_fixed(p.z); p.fmz = to_fixed(p.vz) }
+    // P_ThingHeightClip-like refresh for moving sectors.
+    let hc = check_position(m, g, p.x, p.y, 16.0, 56.0, true, -1i64, p.z)
+    if hc.ok {
+        let was_on = p.fz == to_fixed(p.floor_z)
+        p.floor_z = hc.floor_z
+        p.ceil_z = hc.ceil_z
+        if was_on { p.fz = to_fixed(p.floor_z) }
+    }
+    let onground = p.fz <= to_fixed(p.floor_z)
+    // --- P_PlayerThink / P_MovePlayer: turn and thrust (only while onground). ---
     if inp.raw {
-        // Direct ticcmd playback: angle turn is b*2*pi/256 and thrust uses Doom's
-        // forwardmove/sidemove * 2048 / 65536 = * 0.03125 acceleration per tic.
-        p.angle = wrap_tau(p.angle + inp.raw_turn)
-        let dirx = std.f64.cos(p.angle)
-        let diry = std.f64.sin(p.angle)
-        let rx = -diry
-        let ry = dirx
-        let af = inp.raw_fwd.to_f64() * 0.03125
-        let as = inp.raw_side.to_f64() * 0.03125
-        p.vx += dirx * af + rx * as
-        p.vy += diry * af + ry * as
+        p.bang = ((p.bang.to_u64() + inp.raw_turn_bam.to_u64()) & 0xffffffffu64).to_u32()
+        p.angle = bam_to_rad(p.bang)
+        if onground {
+            if inp.raw_fwd != 0i32 { player_thrust(mut p, p.bang, inp.raw_fwd.to_i64() * 2048i64) }
+            if inp.raw_side != 0i32 {
+                let side_ang = ((p.bang.to_u64() + 0xffffffffc0000000u64) & 0xffffffffu64).to_u32()
+                player_thrust(mut p, side_ang, inp.raw_side.to_i64() * 2048i64)
+            }
+        }
     } else {
         let mdx = clamp_f64(inp.mouse_dx, -300.0, 300.0)
         let mouse_scale = 0.0010 + g.sensitivity.to_f64() * 0.00045
         p.angle = wrap_tau(p.angle + inp.turn * 0.055 + mdx * mouse_scale)
-        let dirx = std.f64.cos(p.angle)
-        let diry = std.f64.sin(p.angle)
-        let rx = -diry
-        let ry = dirx
-        let spd = if inp.run { 1.0 } else { 0.5 }
-        let ax = (dirx * inp.forward * 50.0 + rx * inp.strafe * 40.0) * 0.03125 * spd
-        let ay = (diry * inp.forward * 50.0 + ry * inp.strafe * 40.0) * 0.03125 * spd
-        p.vx += ax
-        p.vy += ay
+        p.bang = rad_to_bam(p.angle)
+        if onground {
+            let fw = if inp.run { 50.0 } else { 25.0 }
+            let sw = if inp.run { 40.0 } else { 20.0 }
+            let fm = (inp.forward * fw * 2048.0).to_i64()
+            let sm = (inp.strafe * sw * 2048.0).to_i64()
+            if fm != 0i64 { player_thrust(mut p, p.bang, fm) }
+            if sm != 0i64 {
+                let side_ang = ((p.bang.to_u64() + 0xffffffffc0000000u64) & 0xffffffffu64).to_u32()
+                player_thrust(mut p, side_ang, sm)
+            }
+        }
     }
+    // --- P_CalcHeight (runs in P_PlayerThink before thinkers move the mobj). ---
+    let bb = fmul(p.fmx, p.fmx) + fmul(p.fmy, p.fmy)
+    let bob = bb >> 2
+    if bob > 1048576i64 { bob = 1048576i64 }
+    if !onground {
+        let vz = p.fz + 2686976i64
+        let cap = to_fixed(p.ceil_z) - 4i64 * 65536i64
+        if vz > cap { vz = cap }
+        vz = p.fz + p.view_height
+        p.view_z = vz.to_f64() / 65536.0
+    } else {
+        let ang = (409u32 * (g.level_tics - 1u32)) & 8191u32
+        let bob_off = fmul(bob / 2i64, doom_finesine(ang).to_i64())
+        p.view_height += p.view_delta
+        if p.view_height > 2686976i64 { p.view_height = 2686976i64; p.view_delta = 0i64 }
+        if p.view_height < 1343488i64 { p.view_height = 1343488i64; if p.view_delta <= 0i64 { p.view_delta = 65536i64 } }
+        if p.view_delta != 0i64 { p.view_delta += 16384i64 }
+        let vz = p.fz + p.view_height + bob_off
+        let cap = to_fixed(p.ceil_z) - 4i64 * 65536i64
+        if vz > cap { vz = cap }
+        p.view_z = vz.to_f64() / 65536.0
+    }
+    // keep legacy bob fields for weapon sprite code
+    let sp2 = (p.fmx.to_f64() / 65536.0) * (p.fmx.to_f64() / 65536.0) + (p.fmy.to_f64() / 65536.0) * (p.fmy.to_f64() / 65536.0)
+    p.bob_phase += 0.28 + sp2 * 0.008
+    let tb = if sp2 > 1.0 { 1.0f64 } else { 0.0f64 }
+    p.bob_amt += (tb - p.bob_amt) * 0.2
+    p.angle = wrap_tau(p.angle)
     let oldx = p.x
     let oldy = p.y
     g.player = p
-    if p.vx != 0.0 || p.vy != 0.0 {
-        move_player(mut g, m, p.vx, p.vy)
+    // --- P_RunThinkers: P_XYMovement then P_ZMovement ---
+    if p.fmx != 0i64 || p.fmy != 0i64 {
+        player_xy_move(mut g, m)
     }
     p = g.player
     if p.x != oldx || p.y != oldy {
         check_cross(mut g, a, mut m, oldx, oldy, p.x, p.y)
     }
-    // Friction and stopping.
+    // P_XYMovement friction/stopping. No friction while airborne (z > floorz).
     p = g.player
-    p.vx *= 0.90625
-    p.vy *= 0.90625
-    if p.vx > -0.02 && p.vx < 0.02 { p.vx = 0.0 }
-    if p.vy > -0.02 && p.vy < 0.02 { p.vy = 0.0 }
-    // Sector floor tracking, view bob.
-    let sec_i = point_sector(m, p.x, p.y)
-    p.sector = sec_i
-    let fh = m.sectors[sec_i.to_u64()].floor_now
-    p.z = fh
-    let speed = std.f64.sqrt(p.vx * p.vx + p.vy * p.vy)
-    let target_bob = 0.0f64
-    if speed > 1.0 { target_bob = 1.0f64; p.bob_phase += 0.28 + speed * 0.03 }
-    p.bob_amt += (target_bob - p.bob_amt) * 0.2
-    if p.angle < 0.0 { p.angle = wrap_tau(p.angle) }
-    let bob = std.f64.sin(p.bob_phase) * 1.4 * p.bob_amt
-    let target_z = fh + 41.0 + bob
-    p.view_z += (target_z - p.view_z) * 0.35
+    let no_input = if inp.raw { inp.raw_fwd == 0i32 && inp.raw_side == 0i32 } else { inp.forward == 0.0 && inp.strafe == 0.0 }
+    if p.fz <= to_fixed(p.floor_z) {
+        if p.fmx > -4096i64 && p.fmx < 4096i64 && p.fmy > -4096i64 && p.fmy < 4096i64 && no_input {
+            p.fmx = 0i64
+            p.fmy = 0i64
+        } else {
+            p.fmx = fmul(p.fmx, 0xe800i64)
+            p.fmy = fmul(p.fmy, 0xe800i64)
+        }
+    }
+    // --- P_ZMovement ---
+    let floor_f = to_fixed(p.floor_z)
+    if p.fz < floor_f {
+        p.view_height -= floor_f - p.fz
+        p.view_delta = (2686976i64 - p.view_height) >> 3
+    }
+    p.fz += p.fmz
+    if p.fz <= floor_f {
+        if p.fmz < 0i64 {
+            if p.fmz < -524288i64 {
+                p.view_delta = p.fmz >> 3
+                sound_play(mut g.snd, "OOF")
+            }
+            p.fmz = 0i64
+        }
+        p.fz = floor_f
+    } else {
+        if p.fmz == 0i64 { p.fmz = -131072i64 } else { p.fmz -= 65536i64 }
+    }
+    let ceil_f = to_fixed(p.ceil_z)
+    if p.fz + 3670016i64 > ceil_f {
+        if p.fmz > 0i64 { p.fmz = 0i64 }
+        p.fz = ceil_f - 3670016i64
+    }
+    // sync f64 mirrors
+    p.x = p.fx.to_f64() / 65536.0
+    p.y = p.fy.to_f64() / 65536.0
+    p.z = p.fz.to_f64() / 65536.0
+    p.vx = p.fmx.to_f64() / 65536.0
+    p.vy = p.fmy.to_f64() / 65536.0
+    p.vz = p.fmz.to_f64() / 65536.0
     g.player = p
 
     if g.exit_requested {
@@ -2234,12 +2353,6 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
     update_effects(mut g)
     try_pickups(mut g, m)
 
-    // Keep player above moving floors and inside the map.
-    p = g.player
-    let sec2 = point_sector(m, p.x, p.y)
-    p.sector = sec2
-    p.z = m.sectors[sec2.to_u64()].floor_now
-    g.player = p
 }
 
 fn menu_input(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map, in_game: bool) {
@@ -2464,8 +2577,544 @@ pub fn demo_next_input(mut g: Game) -> Input {
     inp.raw_fwd = if fb >= 128i32 { fb - 256i32 } else { fb }
     inp.raw_side = if sb >= 128i32 { sb - 256i32 } else { sb }
     inp.raw_turn = ab.to_f64() * 6.283185307179586 / 256.0
+    inp.raw_turn_bam = (ab << 24u32)
     inp.raw_fire = (bt & 1u32) != 0u32
     inp.raw_use = (bt & 2u32) != 0u32
     if (bt & 4u32) != 0u32 { inp.raw_change = ((bt & 56u32) >> 3u32).to_i32() } else { inp.raw_change = -1i32 }
     inp
+}
+
+// ---------------------------------------------------------------------------
+// DOOM-faithful movement collision (P_CheckPosition / P_TryMove / P_SlideMove)
+// ---------------------------------------------------------------------------
+
+@derive(Copy)
+pub struct MoveCheck {
+    pub ok: bool
+    pub floor_z: f64
+    pub ceil_z: f64
+    pub dropoff_z: f64
+    pub hit_enemy: i32
+    pub nspec: u32
+    pub spec: [i32; 8]
+}
+
+fn player_thrust(mut p: Player, angle_bam: u32, mv: i64) {
+    let a = angle_bam >> 19u32
+    p.fmx += fmul(mv, doom_finecosine(a).to_i64())
+    p.fmy += fmul(mv, doom_finesine(a).to_i64())
+}
+
+fn box_on_line_side(l: LineDef, box_left: f64, box_right: f64, box_top: f64, box_bottom: f64) -> i32 {
+    // P_BoxOnLineSide with line slopes: horizontal (dy==0), vertical (dx==0),
+    // positive slope (dx,dy same sign), negative slope (opposite signs).
+    if l.dx == 0.0 {
+        let p1 = box_right < l.x1
+        let p2 = box_left < l.x1
+        let q1 = if l.dy < 0.0 { !p1 } else { p1 }
+        let q2 = if l.dy < 0.0 { !p2 } else { p2 }
+        if q1 == q2 { return if q1 { 1i32 } else { 0i32 } }
+        return -1i32
+    }
+    if l.dy == 0.0 {
+        let p1 = box_top > l.y1
+        let p2 = box_bottom > l.y1
+        let q1 = if l.dx < 0.0 { !p1 } else { p1 }
+        let q2 = if l.dx < 0.0 { !p2 } else { p2 }
+        if q1 == q2 { return if q1 { 1i32 } else { 0i32 } }
+        return -1i32
+    }
+    let positive = (l.dx > 0.0 && l.dy > 0.0) || (l.dx < 0.0 && l.dy < 0.0)
+    let p1 = if positive {
+        point_on_side(box_left, box_top, l.x1, l.y1, l.dx, l.dy)
+    } else {
+        point_on_side(box_right, box_top, l.x1, l.y1, l.dx, l.dy)
+    }
+    let p2 = if positive {
+        point_on_side(box_right, box_bottom, l.x1, l.y1, l.dx, l.dy)
+    } else {
+        point_on_side(box_left, box_bottom, l.x1, l.y1, l.dx, l.dy)
+    }
+    if p1 == p2 { return p1.to_i32() }
+    -1i32
+}
+
+/// P_CheckPosition: tests a square thing box of `radius` at (x, y) against all
+/// things and linedefs; accumulates floor/ceiling/dropoff heights and special lines.
+fn check_position(m: Map, g: Game, x: f64, y: f64, radius: f64, height: f64, is_player: bool, skip_enemy: i64, z: f64) -> MoveCheck {
+    let base_sec = point_sector(m, x, y)
+    if base_sec < 0 || base_sec.to_u64() >= m.sectors.len() {
+        return MoveCheck { ok: false, floor_z: 0.0, ceil_z: 0.0, dropoff_z: 0.0, hit_enemy: -1i32, nspec: 0u32, spec: [0i32; 8] }
+    }
+    let tmfloor = m.sectors[base_sec.to_u64()].floor_now
+    let tmceil = m.sectors[base_sec.to_u64()].ceil_now
+    let tmdrop = tmfloor
+    let box_left = x - radius
+    let box_right = x + radius
+    let box_top = y + radius
+    let box_bottom = y - radius
+    let spec: [i32; 8] = [0i32; 8]
+    let nspec: u32 = 0u32
+    let p = g.player
+    // Things: player/other enemies block by square bounding boxes (PIT_CheckThing).
+    if is_player {
+        let ei: u64 = 0
+        while ei < g.enemies.len() {
+            let e = g.enemies[ei]
+            if !e.hidden {
+                let bd = e.radius + radius
+                if f64_abs(e.x - x) < bd && f64_abs(e.y - y) < bd {
+                    return MoveCheck { ok: false, floor_z: tmfloor, ceil_z: tmceil, dropoff_z: tmdrop, hit_enemy: ei.to_i32(), nspec, spec }
+                }
+            }
+            ei += 1u64
+        }
+    } else {
+        let bd = 16.0 + radius
+        if f64_abs(p.x - x) < bd && f64_abs(p.y - y) < bd {
+            return MoveCheck { ok: false, floor_z: tmfloor, ceil_z: tmceil, dropoff_z: tmdrop, hit_enemy: -2i32, nspec, spec }
+        }
+        let ei: u64 = 0
+        while ei < g.enemies.len() {
+            let e = g.enemies[ei]
+            if !e.hidden && ei.to_i64() != skip_enemy {
+                let bd2 = e.radius + radius
+                if f64_abs(e.x - x) < bd2 && f64_abs(e.y - y) < bd2 {
+                    return MoveCheck { ok: false, floor_z: tmfloor, ceil_z: tmceil, dropoff_z: tmdrop, hit_enemy: ei.to_i32(), nspec, spec }
+                }
+            }
+            ei += 1u64
+        }
+    }
+    // Lines (PIT_CheckLine).
+    let li: u64 = 0
+    while li < m.lines.len() {
+        let l = m.lines[li]
+        let lx0 = if l.x1 < l.x2 { l.x1 } else { l.x2 }
+        let lx1 = if l.x1 > l.x2 { l.x1 } else { l.x2 }
+        let ly0 = if l.y1 < l.y2 { l.y1 } else { l.y2 }
+        let ly1 = if l.y1 > l.y2 { l.y1 } else { l.y2 }
+        if !(box_right <= lx0 || box_left >= lx1 || box_top <= ly0 || box_bottom >= ly1) {
+            if box_on_line_side(l, box_left, box_right, box_top, box_bottom) == -1i32 {
+                if l.s2 < 0 {
+                    return MoveCheck { ok: false, floor_z: tmfloor, ceil_z: tmceil, dropoff_z: tmdrop, hit_enemy: -1i32, nspec, spec }
+                }
+                if (l.flags & 1u32) != 0u32 {
+                    return MoveCheck { ok: false, floor_z: tmfloor, ceil_z: tmceil, dropoff_z: tmdrop, hit_enemy: -1i32, nspec, spec }
+                }
+                if !is_player && (l.flags & 2u32) != 0u32 {
+                    return MoveCheck { ok: false, floor_z: tmfloor, ceil_z: tmceil, dropoff_z: tmdrop, hit_enemy: -1i32, nspec, spec }
+                }
+                let fs = m.sides[l.s1.to_u64()].sector
+                let bs = m.sides[l.s2.to_u64()].sector
+                if fs < 0 || bs < 0 {
+                    return MoveCheck { ok: false, floor_z: tmfloor, ceil_z: tmceil, dropoff_z: tmdrop, hit_enemy: -1i32, nspec, spec }
+                }
+                let f = m.sectors[fs.to_u64()]
+                let b = m.sectors[bs.to_u64()]
+                let opentop = if f.ceil_now < b.ceil_now { f.ceil_now } else { b.ceil_now }
+                let openbottom = if f.floor_now > b.floor_now { f.floor_now } else { b.floor_now }
+                let lowfloor = if f.floor_now > b.floor_now { b.floor_now } else { f.floor_now }
+                if opentop < tmceil { tmceil = opentop }
+                if openbottom > tmfloor { tmfloor = openbottom }
+                if lowfloor < tmdrop { tmdrop = lowfloor }
+                if l.special != 0i32 && nspec < 8u32 {
+                    spec[nspec.to_u64()] = li.to_i32()
+                    nspec += 1u32
+                }
+            }
+        }
+        li += 1u64
+    }
+    MoveCheck { ok: true, floor_z: tmfloor, ceil_z: tmceil, dropoff_z: tmdrop, hit_enemy: -1i32, nspec, spec }
+}
+
+fn player_try_move(mut g: Game, m: Map, x: f64, y: f64) -> bool {
+    let p = g.player
+    let mc = check_position(m, g, x, y, 16.0, 56.0, true, -1i64, p.z)
+    if !mc.ok { return false }
+    if mc.ceil_z - mc.floor_z < 56.0 { return false }
+    if mc.ceil_z - p.z < 56.0 { return false }
+    if mc.floor_z - p.z > 24.0 { return false }
+    // Player has MF_DROPOFF, so the dropoff check is skipped.
+    g.player.x = x
+    g.player.y = y
+    g.player.fx = to_fixed(x)
+    g.player.fy = to_fixed(y)
+    g.player.sector = point_sector(m, x, y)
+    g.player.floor_z = mc.floor_z
+    g.player.ceil_z = mc.ceil_z
+    true
+}
+
+fn player_try_move_fixed(mut g: Game, m: Map, xf: i64, yf: i64) -> bool {
+    let p = g.player
+    let x = xf.to_f64() / 65536.0
+    let y = yf.to_f64() / 65536.0
+    let mc = check_position(m, g, x, y, 16.0, 56.0, true, -1i64, p.z)
+    if !mc.ok { return false }
+    if mc.ceil_z - mc.floor_z < 56.0 { return false }
+    if mc.ceil_z - p.z < 56.0 { return false }
+    if mc.floor_z - p.z > 24.0 { return false }
+    g.player.x = x
+    g.player.y = y
+    g.player.fx = xf
+    g.player.fy = yf
+    g.player.sector = point_sector(m, x, y)
+    g.player.floor_z = mc.floor_z
+    g.player.ceil_z = mc.ceil_z
+    try_pickups(mut g, m)
+    true
+}
+
+fn slide_trace(m: Map, g: Game, sx: f64, sy: f64, dx: f64, dy: f64, height: f64, z: f64) -> (f64, i32) {
+    let best = 1.0 + 1.0 / 65536.0
+    let best_line = -1i32
+    let p = g.player
+    let li: u64 = 0
+    while li < m.lines.len() {
+        let l = m.lines[li]
+        let denom = dx * l.dy - dy * l.dx
+        if denom > 0.000000001 || denom < -0.000000001 {
+            let frac = ((l.x1 - sx) * l.dy - (l.y1 - sy) * l.dx) / denom
+            if frac >= 0.0 && frac < best {
+                let u = ((l.x1 - sx) * dy - (l.y1 - sy) * dx) / denom
+                if u >= -0.0002 && u <= 1.0002 {
+                    let blocking = false
+                    if l.s2 < 0 {
+                        if point_on_side(p.x, p.y, l.x1, l.y1, l.dx, l.dy) == 0u32 { blocking = true }
+                    } else {
+                        let fs = m.sides[l.s1.to_u64()].sector
+                        let bs = m.sides[l.s2.to_u64()].sector
+                        if fs >= 0 && bs >= 0 {
+                            let f = m.sectors[fs.to_u64()]
+                            let b = m.sectors[bs.to_u64()]
+                            let opentop = if f.ceil_now < b.ceil_now { f.ceil_now } else { b.ceil_now }
+                            let openbottom = if f.floor_now > b.floor_now { f.floor_now } else { b.floor_now }
+                            if opentop - openbottom < height || opentop - z < height || openbottom - z > 24.0 { blocking = true }
+                        }
+                    }
+                    if blocking {
+                        return (frac, li.to_i32())
+                    }
+                }
+            }
+        }
+        li += 1u64
+    }
+    (best, best_line)
+}
+
+fn player_slide_move(mut g: Game, m: Map) {
+    let hitcount: u32 = 0u32
+    while hitcount < 8u32 {
+        hitcount += 1u32
+        if hitcount == 3u32 {
+            // stairstep
+            let p = g.player
+            if !player_try_move(mut g, m, p.x, p.y + p.vy) {
+                let _ = player_try_move(mut g, m, p.x + p.vx, p.y)
+            }
+            return
+        }
+        let p = g.player
+        let momx = p.vx
+        let momy = p.vy
+        let leadx = if momx > 0.0 { p.x + 16.0 } else { p.x - 16.0 }
+        let trailx = if momx > 0.0 { p.x - 16.0 } else { p.x + 16.0 }
+        let leady = if momy > 0.0 { p.y + 16.0 } else { p.y - 16.0 }
+        let traily = if momy > 0.0 { p.y - 16.0 } else { p.y + 16.0 }
+        let r1 = slide_trace(m, g, leadx, leady, momx, momy, 56.0, p.z)
+        let bestfrac = r1.0
+        let bl = r1.1
+        let r2 = slide_trace(m, g, trailx, leady, momx, momy, 56.0, p.z)
+        if r2.0 < bestfrac { bestfrac = r2.0; bl = r2.1 }
+        let r3 = slide_trace(m, g, leadx, traily, momx, momy, 56.0, p.z)
+        if r3.0 < bestfrac { bestfrac = r3.0; bl = r3.1 }
+        if bl < 0 || bestfrac > 1.0 {
+            if !player_try_move(mut g, m, p.x, p.y + momy) {
+                let _ = player_try_move(mut g, m, p.x + momx, p.y)
+            }
+            return
+        }
+        bestfrac -= 0.03125
+        if bestfrac > 0.0 {
+            let newx = momx * bestfrac
+            let newy = momy * bestfrac
+            if !player_try_move(mut g, m, p.x + newx, p.y + newy) {
+                let p2 = g.player
+                if !player_try_move(mut g, m, p2.x, p2.y + momy) {
+                    let _ = player_try_move(mut g, m, p2.x + momx, p2.y)
+                }
+                return
+            }
+        }
+        let rem = 1.0 - (bestfrac + 0.03125)
+        if rem <= 0.0 { return }
+        let tmx = momx * rem
+        let tmy = momy * rem
+        let l = m.lines[bl.to_u64()]
+        if l.dy == 0.0 { tmy = 0.0 }
+        else if l.dx == 0.0 { tmx = 0.0 }
+        else if l.len > 0.0 {
+            let ux = l.dx / l.len
+            let uy = l.dy / l.len
+            let dot = tmx * ux + tmy * uy
+            tmx = ux * dot
+            tmy = uy * dot
+        }
+        g.player.vx = tmx
+        g.player.vy = tmy
+        g.player.fmx = to_fixed(tmx)
+        g.player.fmy = to_fixed(tmy)
+        let p3 = g.player
+        if player_try_move(mut g, m, p3.x + tmx, p3.y + tmy) { return }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DOOM fixed-point P_SlideMove / P_PathTraverse (PT_ADDLINES, PTR_SlideTraverse)
+// ---------------------------------------------------------------------------
+
+@derive(Copy)
+struct FixDivLine {
+    x: i64
+    y: i64
+    dx: i64
+    dy: i64
+}
+
+fn fdiv(a: i64, b: i64) -> i64 {
+    let aa = if a < 0i64 { -a } else { a }
+    let bb = if b < 0i64 { -b } else { b }
+    if (aa >> 14) >= bb {
+        if ((a ^ b) < 0i64) { return -2147483648i64 }
+        return 2147483647i64
+    }
+    if b == 0i64 { return 0i64 }
+    ((a.to_f64() / b.to_f64()) * 65536.0).to_i64()
+}
+
+fn fixed_point_on_line_side(x: i64, y: i64, l: LineDef) -> i32 {
+    let lx = to_fixed(l.x1); let ly = to_fixed(l.y1)
+    let ldx = to_fixed(l.dx); let ldy = to_fixed(l.dy)
+    if ldx == 0i64 {
+        if x <= lx { return if ldy > 0i64 { 1i32 } else { 0i32 } }
+        return if ldy < 0i64 { 1i32 } else { 0i32 }
+    }
+    if ldy == 0i64 {
+        if y <= ly { return if ldx < 0i64 { 1i32 } else { 0i32 } }
+        return if ldx > 0i64 { 1i32 } else { 0i32 }
+    }
+    let dx = x - lx; let dy = y - ly
+    let left = fmul(ldy >> 16, dx)
+    let right = fmul(dy, ldx >> 16)
+    if right < left { 0i32 } else { 1i32 }
+}
+
+fn fixed_point_on_divline_side(x: i64, y: i64, dl: FixDivLine) -> i32 {
+    if dl.dx == 0i64 {
+        if x <= dl.x { return if dl.dy > 0i64 { 1i32 } else { 0i32 } }
+        return if dl.dy < 0i64 { 1i32 } else { 0i32 }
+    }
+    if dl.dy == 0i64 {
+        if y <= dl.y { return if dl.dx < 0i64 { 1i32 } else { 0i32 } }
+        return if dl.dx > 0i64 { 1i32 } else { 0i32 }
+    }
+    let dx = x - dl.x; let dy = y - dl.y
+    let sign = (dl.dy ^ dl.dx ^ dx ^ dy) & 0x80000000i64
+    if sign != 0i64 {
+        if ((dl.dy ^ dx) & 0x80000000i64) != 0i64 { return 1i32 }
+        return 0i32
+    }
+    let left = fmul(dl.dy >> 8, dx >> 8)
+    let right = fmul(dy >> 8, dl.dx >> 8)
+    if right < left { 0i32 } else { 1i32 }
+}
+
+fn fixed_intercept_vector(v2: FixDivLine, v1: FixDivLine) -> i64 {
+    let den = fmul(v1.dy >> 8, v2.dx) - fmul(v1.dx >> 8, v2.dy)
+    if den == 0i64 { return 0i64 }
+    let num = fmul((v1.x - v2.x) >> 8, v1.dy) + fmul((v2.y - v1.y) >> 8, v1.dx)
+    fdiv(num, den)
+}
+
+fn fixed_aprox_distance(dx: i64, dy: i64) -> i64 {
+    let x = if dx < 0i64 { -dx } else { dx }
+    let y = if dy < 0i64 { -dy } else { dy }
+    if x < y { x + y - (x >> 1) } else { x + y - (y >> 1) }
+}
+
+fn fixed_vec_angle_bam(dx: i64, dy: i64) -> u32 {
+    if dx == 0i64 && dy == 0i64 { return 0u32 }
+    let a = std.f64.atan2(dy.to_f64(), dx.to_f64()) / 6.283185307179586
+    if a < 0.0 { a += 1.0 }
+    (a * 4294967296.0 + 0.5).to_u64().to_u32() & 0xffffffffu32
+}
+
+fn fixed_slide_blocking(m: Map, g: Game, li: i32) -> bool {
+    let l = m.lines[li.to_u64()]
+    let p = g.player
+    if l.s2 < 0i32 {
+        // one-sided: only front side blocks
+        if fixed_point_on_line_side(p.fx, p.fy, l) != 0i32 { return false }
+        return true
+    }
+    let fs = m.sides[l.s1.to_u64()].sector
+    let bs = m.sides[l.s2.to_u64()].sector
+    if fs < 0i32 || bs < 0i32 { return true }
+    let f = m.sectors[fs.to_u64()]
+    let b = m.sectors[bs.to_u64()]
+    let opentop = if f.ceil_now < b.ceil_now { f.ceil_now } else { b.ceil_now }
+    let openbottom = if f.floor_now > b.floor_now { f.floor_now } else { b.floor_now }
+    let openrange = opentop - openbottom
+    let pz = p.fz.to_f64() / 65536.0
+    if openrange < 56.0 { return true }
+    if opentop - pz < 56.0 { return true }
+    if openbottom - pz > 24.0 { return true }
+    false
+}
+
+fn fixed_slide_trace(m: Map, g: Game, x1: i64, y1: i64, tdx: i64, tdy: i64) -> (i64, i32) {
+    let bestfrac = 65537i64
+    let bestline = -1i32
+    let tr = FixDivLine { x: x1, y: y1, dx: tdx, dy: tdy }
+    let big = tdx > 1048576i64 || tdy > 1048576i64 || tdx < -1048576i64 || tdy < -1048576i64
+    let li: u64 = 0
+    while li < m.lines.len() {
+        let l = m.lines[li]
+        let lx = to_fixed(l.x1); let ly = to_fixed(l.y1)
+        let ldx = to_fixed(l.dx); let ldy = to_fixed(l.dy)
+        let s1 = if big { fixed_point_on_divline_side(lx, ly, tr) } else { fixed_point_on_line_side(tr.x, tr.y, l) }
+        let s2 = if big { fixed_point_on_divline_side(lx + ldx, ly + ldy, tr) } else { fixed_point_on_line_side(tr.x + tr.dx, tr.y + tr.dy, l) }
+        if s1 != s2 {
+            let dl = FixDivLine { x: lx, y: ly, dx: ldx, dy: ldy }
+            let frac = fixed_intercept_vector(tr, dl)
+            if frac >= 0i64 && frac < bestfrac {
+                if fixed_slide_blocking(m, g, li.to_i32()) {
+                    bestfrac = frac
+                    bestline = li.to_i32()
+                }
+            }
+        }
+        li += 1u64
+    }
+    (bestfrac, bestline)
+}
+
+fn fixed_slide_move(mut g: Game, m: Map) {
+    let hitcount: u32 = 0u32
+    while hitcount < 10u32 {
+        hitcount += 1u32
+        if hitcount == 3u32 {
+            let p0 = g.player
+            if !player_try_move_fixed(mut g, m, p0.fx, p0.fy + p0.fmy) {
+                let _ = player_try_move_fixed(mut g, m, p0.fx + p0.fmx, p0.fy)
+            }
+            return
+        }
+        let p = g.player
+        let leadx = if p.fmx > 0i64 { p.fx + 1048576i64 } else { p.fx - 1048576i64 }
+        let trailx = if p.fmx > 0i64 { p.fx - 1048576i64 } else { p.fx + 1048576i64 }
+        let leady = if p.fmy > 0i64 { p.fy + 1048576i64 } else { p.fy - 1048576i64 }
+        let traily = if p.fmy > 0i64 { p.fy - 1048576i64 } else { p.fy + 1048576i64 }
+        let b1 = fixed_slide_trace(m, g, leadx, leady, p.fmx, p.fmy)
+        let bestfrac = b1.0
+        let bl = b1.1
+        let b2 = fixed_slide_trace(m, g, trailx, leady, p.fmx, p.fmy)
+        let bf = if b2.0 < bestfrac { b2.0 } else { bestfrac }
+        let bline = if b2.0 < bestfrac { b2.1 } else { bl }
+        let b3 = fixed_slide_trace(m, g, leadx, traily, p.fmx, p.fmy)
+        let bf2 = if b3.0 < bf { b3.0 } else { bf }
+        let bline2 = if b3.0 < bf { b3.1 } else { bline }
+        if bf2 == 65537i64 || bline2 < 0i32 {
+            // stairstep
+            let p0 = g.player
+            if !player_try_move_fixed(mut g, m, p0.fx, p0.fy + p0.fmy) {
+                let _ = player_try_move_fixed(mut g, m, p0.fx + p0.fmx, p0.fy)
+            }
+            return
+        }
+        // fudge a bit to make sure it doesn't hit
+        let mag = bf2 - 2048i64
+        if mag > 0i64 {
+            let p0 = g.player
+            let newx = fmul(p0.fmx, mag)
+            let newy = fmul(p0.fmy, mag)
+            if !player_try_move_fixed(mut g, m, p0.fx + newx, p0.fy + newy) {
+                let p1 = g.player
+                if !player_try_move_fixed(mut g, m, p1.fx, p1.fy + p1.fmy) {
+                    let _ = player_try_move_fixed(mut g, m, p1.fx + p1.fmx, p1.fy)
+                }
+                return
+            }
+        }
+        // remainder along wall
+        let rem = 65536i64 - (mag + 2048i64)
+        if rem > 65536i64 { rem = 65536i64 }
+        if rem <= 0i64 { return }
+        let p2 = g.player
+        let tmx = fmul(p2.fmx, rem)
+        let tmy = fmul(p2.fmy, rem)
+        let l = m.lines[bline2.to_u64()]
+        if l.dy == 0.0 {
+            tmy = 0i64
+        } else if l.dx == 0.0 {
+            tmx = 0i64
+        } else {
+            let side = fixed_point_on_line_side(p2.fx, p2.fy, l)
+            let lineangle = fixed_vec_angle_bam(to_fixed(l.dx), to_fixed(l.dy))
+            if side == 1i32 {
+                lineangle = ((lineangle.to_u64() + 0x80000000u64) & 0xffffffffu64).to_u32()
+            }
+            let moveangle = fixed_vec_angle_bam(tmx, tmy)
+            let da = ((moveangle.to_u64() + 0x100000000u64 - lineangle.to_u64()) & 0xffffffffu64).to_u32()
+            if da > 0x80000000u32 {
+                da = ((da.to_u64() + 0x80000000u64) & 0xffffffffu64).to_u32()
+            }
+            let la = lineangle >> 19u32
+            let di = da >> 19u32
+            let movelen = fixed_aprox_distance(tmx, tmy)
+            let newlen = fmul(movelen, doom_finecosine(di).to_i64())
+            tmx = fmul(newlen, doom_finecosine(la).to_i64())
+            tmy = fmul(newlen, doom_finesine(la).to_i64())
+        }
+        g.player.fmx = tmx
+        g.player.fmy = tmy
+        let p3 = g.player
+        if player_try_move_fixed(mut g, m, p3.fx + tmx, p3.fy + tmy) { return }
+        // else retry (hitcount++ at loop top); if hitcount becomes 3 it stairsteps
+    }
+}
+
+fn player_xy_move(mut g: Game, m: Map) {
+    let p = g.player
+    let maxmove = 1966080i64
+    let xmove = p.fmx
+    let ymove = p.fmy
+    if xmove > maxmove { xmove = maxmove; g.player.fmx = maxmove }
+    else if xmove < -maxmove { xmove = -maxmove; g.player.fmx = -maxmove }
+    if ymove > maxmove { ymove = maxmove; g.player.fmy = maxmove }
+    else if ymove < -maxmove { ymove = -maxmove; g.player.fmy = -maxmove }
+    let guard: u32 = 0u32
+    while (xmove != 0i64 || ymove != 0i64) && guard < 8u32 {
+        guard += 1u32
+        let p0 = g.player
+        let ptryx = p0.fx
+        let ptryy = p0.fy
+        if xmove > maxmove / 2i64 || ymove > maxmove / 2i64 {
+            ptryx = p0.fx + xmove / 2i64
+            ptryy = p0.fy + ymove / 2i64
+            xmove = xmove >> 1
+            ymove = ymove >> 1
+        } else {
+            ptryx = p0.fx + xmove
+            ptryy = p0.fy + ymove
+            xmove = 0i64
+            ymove = 0i64
+        }
+        if !player_try_move_fixed(mut g, m, ptryx, ptryy) {
+            fixed_slide_move(mut g, m)
+        }
+    }
 }
