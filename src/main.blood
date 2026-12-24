@@ -179,6 +179,19 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                 } else if scr == "help" {
                     g.mode = MODE_HELP
                     g.help_return = MODE_TITLE
+                    g.help_page = 0u8
+                } else if scr == "help2" {
+                    g.mode = MODE_HELP
+                    g.help_return = MODE_TITLE
+                    g.help_page = 1u8
+                } else if scr == "skill" {
+                    g.mode = MODE_TITLE; g.menu_page = 1u8; g.menu_sel = 2i32
+                } else if scr == "episode" {
+                    g.mode = MODE_TITLE; g.menu_page = 2u8; g.menu_sel = 0i32
+                } else if scr == "options" {
+                    g.mode = MODE_TITLE; g.menu_page = 4u8; g.menu_sel = 0i32
+                } else if scr == "quit" {
+                    g.mode = MODE_TITLE; g.menu_page = 3u8
                 } else if scr == "dead" {
                     if map.lines.len() == 0u64 { game_start_level(mut g, wad, assets, mut map, "E1M1", skill, true) }
                     g.player.dead = true; g.player.health = 0i32

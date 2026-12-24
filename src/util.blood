@@ -67,3 +67,18 @@ pub fn imod(a: i64, m: i64) -> u64 {
     if r < 0 { r += m }
     r.to_u64()
 }
+
+pub fn ascii_upper(b: u8) -> u8 {
+    if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b }
+}
+
+/// DOOM WAD, texture and flat names are ASCII case-insensitive.
+pub fn name_eq_ci(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0
+    while i < a.len() {
+        if ascii_upper(a.byte(i)) != ascii_upper(b.byte(i)) { return false }
+        i += 1u64
+    }
+    true
+}

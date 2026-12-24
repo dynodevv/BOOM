@@ -319,6 +319,12 @@ test "title screen Enter starts a new game" {
     let map = empty_map("")
     let g = game_new(wad)
     assert g.mode == MODE_TITLE
+    // DOOM's title flow: Main menu -> New Game -> Skill -> Episode -> E1M1.
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.mode == MODE_TITLE
+    assert g.menu_page == 1u8
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.menu_page == 2u8
     game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
     assert g.mode == MODE_PLAY
     assert g.level == "E1M1"
@@ -577,5 +583,64 @@ test "all Episode 1 special lines trigger and simulate without trapping" {
             t += 1u32
         }
     }
+    }
+}
+
+test "standing at E1M1 spawn does not wake enemies (DOOM front-cone look)" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    let inp = input_empty()
+    let t: u32 = 0u32
+    while t < 180u32 {
+        play_tic(mut g, inp, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.player.health == 100i32
+    assert g.mode == MODE_PLAY
+    let awake = 0i32
+    let i: u64 = 0
+    while i < g.enemies.len() {
+        if g.enemies[i].awake { awake += 1i32 }
+        i += 1u64
+    }
+    assert awake == 0i32
+    }
+}
+
+test "case-insensitive texture lookup and diagonal wall collision" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    // DOOM map sidedefs contain lowercase texture names; texture lookup must fold case.
+    assert find_tex(assets, "support2") >= 0
+    assert find_tex(assets, "support2") == find_tex(assets, "SUPPORT2")
+    assert find_tex(assets, "shawn2") >= 0
+    assert find_tex(assets, "stone") >= 0
+    assert find_tex(assets, "doorstop") >= 0
+    let map = map_load(wad, assets, "E1M1")
+    let found = false
+    let i: u64 = 0
+    while i < map.lines.len() {
+        let l = map.lines[i]
+        if l.s2 < 0 && l.dx != 0.0 && l.dy != 0.0 && l.len > 64.0 {
+            let sec = map.sides[l.s1.to_u64()].sector
+            let mx = (l.x1 + l.x2) * 0.5
+            let my = (l.y1 + l.y2) * 0.5
+            let hit = collide_at(map, sec, mx, my, 16.0, 56.0, 24.0, false)
+            assert hit == i.to_i32()
+            found = true
+            break
+        }
+        i += 1u64
+    }
+    assert found
     }
 }

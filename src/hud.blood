@@ -365,43 +365,122 @@ fn draw_cursor(mut fb: Vec<u32>, a: Assets, x: i32, y: i32, tic: u32) {
     let _ = draw_ui(mut fb, a, nm, x, y)
 }
 
-fn draw_title(mut fb: Vec<u32>, g: Game, a: Assets) {
-    let _ = draw_ui_level(mut fb, a, "TITLEPIC", 0i32, 0i32, 0u64)
-    let x = 84i32
-    let y0 = 108i32
-    let lh = 15i32
-    let sel = g.menu_sel
-    let l0 = "NEW GAME"
-    let l1 = "SKILL: ${difficulty_name(g.difficulty)}"
-    let l2 = "HOW TO PLAY"
-    let l3 = "QUIT"
-    // Selection panel backing for readability.
-    fill_box(mut fb, x - 24i32, y0 - 8i32, 244i32, lh * 4i32 + 12i32, 0xFF101010u32)
-    let i = 0i32
-    while i < 4i32 {
-        let y = y0 + i * lh
-        let label = if i == 0i32 { l0 } else if i == 1i32 { l1 } else if i == 2i32 { l2 } else { l3 }
-        let lvl = if i == sel { 0u64 } else { 12u64 }
-        if i == sel { draw_cursor(mut fb, a, x - 20i32, y - 7i32, g.tic) }
-        let _ = draw_text_level(mut fb, a, x + 1i32, y + 1i32, label, 31u64)
-        let _ = draw_text_level(mut fb, a, x, y, label, lvl)
-        i += 1i32
+fn draw_centered_plain(mut fb: Vec<u32>, a: Assets, cx: i32, y: i32, text: str) {
+    let w = text_width(a, text)
+    let _ = draw_text_level(mut fb, a, cx - w / 2i32, y, text, 0u64)
+}
+
+fn draw_multiline_centered(mut fb: Vec<u32>, a: Assets, text: str) {
+    let lines = text.lines()
+    let n = lines.len().to_i32()
+    let LINE_H = 9i32
+    let total_h = 0i32
+    let i: u64 = 0
+    while i < lines.len() {
+        if lines[i].len() > 0u64 { total_h += LINE_H }
+        i += 1u64
+    }
+    let y = 100i32 - total_h / 2i32
+    i = 0u64
+    while i < lines.len() {
+        if lines[i].len() > 0u64 {
+            draw_centered_plain(mut fb, a, 160i32, y, lines[i])
+            y += LINE_H
+        }
+        i += 1u64
+    }
+    let _ = n
+}
+
+/// Draws DOOM's own menu pages (m_menu.c layouts and the original M_* patches).
+fn draw_doom_menu(mut fb: Vec<u32>, g: Game, a: Assets) {
+    if g.menu_page == 0u8 {
+        // MainDef: x=97, y=64, LINEHEIGHT=16, SKULLXOFF=-32.
+        let _ = draw_ui(mut fb, a, "M_DOOM", 94i32, 2i32)
+        let names = ["M_NGAME", "M_OPTION", "M_LOADG", "M_SAVEG", "M_RDTHIS", "M_QUITG"]
+        let i = 0i32
+        while i < 6i32 {
+            let _ = draw_ui(mut fb, a, names[i.to_u64()], 97i32, 64i32 + i * 16i32)
+            i += 1i32
+        }
+        draw_cursor(mut fb, a, 65i32, 59i32 + g.menu_sel * 16i32, g.tic)
+    } else if g.menu_page == 1u8 {
+        // NewDef: M_DrawNewGame + skill entries at x=48, y=63.
+        let _ = draw_ui(mut fb, a, "M_NEWG", 96i32, 14i32)
+        let _ = draw_ui(mut fb, a, "M_SKILL", 54i32, 38i32)
+        let names = ["M_JKILL", "M_ROUGH", "M_HURT", "M_ULTRA", "M_NMARE"]
+        let i = 0i32
+        while i < 5i32 {
+            let _ = draw_ui(mut fb, a, names[i.to_u64()], 48i32, 63i32 + i * 16i32)
+            i += 1i32
+        }
+        draw_cursor(mut fb, a, 16i32, 58i32 + g.menu_sel * 16i32, g.tic)
+    } else if g.menu_page == 2u8 {
+        // EpisodeDef: M_DrawEpisode at (54,38), episodes at x=48, y=63.
+        let _ = draw_ui(mut fb, a, "M_EPISOD", 54i32, 38i32)
+        let names = ["M_EPI1", "M_EPI2", "M_EPI3"]
+        let i = 0i32
+        while i < 3i32 {
+            let _ = draw_ui(mut fb, a, names[i.to_u64()], 48i32, 63i32 + i * 16i32)
+            i += 1i32
+        }
+        draw_cursor(mut fb, a, 16i32, 58i32 + g.menu_sel * 16i32, g.tic)
+    } else if g.menu_page == 3u8 {
+        // M_QuitDOOM message: centered red text over the current screen.
+        draw_multiline_centered(mut fb, a, "ARE YOU SURE YOU WANT TO\nQUIT THIS GREAT GAME?\n\n(PRESS Y TO QUIT)")
+    } else if g.menu_page == 4u8 {
+        // OptionsDef: x=60, y=37; M_DrawOptions.
+        let _ = draw_ui(mut fb, a, "M_OPTTTL", 108i32, 15i32)
+        let names = ["M_ENDGAM", "M_MESSG", "M_DETAIL", "M_SCRNSZ", "", "M_MSENS", "", "M_SVOL"]
+        let i = 0i32
+        while i < 8i32 {
+            if names[i.to_u64()].len() > 0u64 {
+                let _ = draw_ui(mut fb, a, names[i.to_u64()], 60i32, 37i32 + i * 16i32)
+            }
+            i += 1i32
+        }
+        let dname = if g.detail_level == 0u8 { "M_GDHIGH" } else { "M_GDLOW" }
+        let _ = draw_ui(mut fb, a, dname, 235i32, 69i32)
+        let mname = if g.show_messages { "M_MSGON" } else { "M_MSGOFF" }
+        let _ = draw_ui(mut fb, a, mname, 180i32, 53i32)
+        // Thermometers: screen size (row 4, width 9), mouse sensitivity (row 7, width 10).
+        draw_thermo(mut fb, a, 60i32, 101i32, 9i32, g.screen_size)
+        draw_thermo(mut fb, a, 60i32, 133i32, 10i32, g.sensitivity)
+        draw_cursor(mut fb, a, 28i32, 32i32 + g.menu_sel * 16i32, g.tic)
+    } else if g.menu_page == 5u8 {
+        draw_multiline_centered(mut fb, a, g.menu_msg)
     }
 }
 
-fn draw_help(mut fb: Vec<u32>, g: Game, a: Assets) {
-    let tmp = g.help_return
-    let _ = tmp
-    if !draw_ui_level(mut fb, a, "HELP1", 0i32, 0i32, 0u64) {
-        fill_box(mut fb, 0i32, 0i32, 320i32, 200i32, 0xFF181818u32)
-        let _ = draw_text_shadow(mut fb, a, 20i32, 20i32, "WASD / ARROWS - MOVE AND TURN")
-        let _ = draw_text_shadow(mut fb, a, 20i32, 36i32, "MOUSE - TURN   BUTTON 1 / CTRL - FIRE")
-        let _ = draw_text_shadow(mut fb, a, 20i32, 52i32, "SHIFT - RUN    E / SPACE - USE")
-        let _ = draw_text_shadow(mut fb, a, 20i32, 68i32, "1-6 - WEAPONS   TAB - AUTOMAP")
-        let _ = draw_text_shadow(mut fb, a, 20i32, 84i32, "ESC - PAUSE")
+fn draw_thermo(mut fb: Vec<u32>, a: Assets, x: i32, y: i32, width: i32, dot: i32) {
+    let _ = draw_ui(mut fb, a, "M_THERML", x, y)
+    let xx = x + 8i32
+    let i = 0i32
+    while i < width {
+        let _ = draw_ui(mut fb, a, "M_THERMM", xx, y)
+        xx += 8i32
+        i += 1i32
     }
-    fill_box(mut fb, 0i32, 186i32, 320i32, 14i32, 0xFF080808u32)
-    draw_text_centered(mut fb, a, 160i32, 190i32, "PRESS ENTER TO RETURN")
+    let _ = draw_ui(mut fb, a, "M_THERMR", xx, y)
+    let d = dot
+    if d < 0i32 { d = 0i32 }
+    if d > width - 1i32 { d = width - 1i32 }
+    let _ = draw_ui(mut fb, a, "M_THERMO", x + 8i32 + d * 8i32, y)
+}
+
+fn draw_title(mut fb: Vec<u32>, g: Game, a: Assets) {
+    let _ = draw_ui_level(mut fb, a, "TITLEPIC", 0i32, 0i32, 0u64)
+    draw_doom_menu(mut fb, g, a)
+}
+
+fn draw_help(mut fb: Vec<u32>, g: Game, a: Assets) {
+    // ReadDef1 / ReadDef2: shareware uses HELP1 then HELP2 with the skull cursor at (248,180).
+    if g.help_page == 0u8 {
+        let _ = draw_ui_level(mut fb, a, "HELP1", 0i32, 0i32, 0u64)
+    } else {
+        let _ = draw_ui_level(mut fb, a, "HELP2", 0i32, 0i32, 0u64)
+    }
+    draw_cursor(mut fb, a, 248i32, 180i32, g.tic)
 }
 
 fn clock_text(tics: i32) -> str {
@@ -471,42 +550,6 @@ fn draw_victory(mut fb: Vec<u32>, g: Game, a: Assets) {
     if g.victory_tics > 15i32 { draw_text_centered(mut fb, a, 160i32, 180i32, "PRESS ENTER") }
 }
 
-fn draw_menu_box(mut fb: Vec<u32>, a: Assets, title: str, items: Vec<str>, sel: i32, tic: u32, top: i32, h: i32) {
-    fill_box(mut fb, 74i32, top, 172i32, h, 0xFF0C0C0Cu32)
-    fill_box(mut fb, 74i32, top, 172i32, 1i32, 0xFF9A3028u32)
-    fill_box(mut fb, 74i32, top + h - 1i32, 172i32, 1i32, 0xFF9A3028u32)
-    fill_box(mut fb, 74i32, top, 1i32, h, 0xFF9A3028u32)
-    fill_box(mut fb, 245i32, top, 1i32, h, 0xFF9A3028u32)
-    draw_text_centered(mut fb, a, 160i32, top + 8i32, title)
-    let x = 116i32
-    let y0 = top + 28i32
-    let i: u64 = 0
-    while i < items.len() {
-        let y = y0 + i.to_i32() * 14i32
-        if i.to_i32() == sel { draw_cursor(mut fb, a, x - 20i32, y - 7i32, tic) }
-        let lvl = if i.to_i32() == sel { 0u64 } else { 12u64 }
-        let _ = draw_text_level(mut fb, a, x + 1i32, y + 1i32, items[i], 31u64)
-        let _ = draw_text_level(mut fb, a, x, y, items[i], lvl)
-        i += 1u64
-    }
-}
-
-fn draw_pause_overlay(mut fb: Vec<u32>, g: Game, a: Assets) {
-    let items = Vec.with_capacity<str>(3u64)
-    items.push("RESUME")
-    items.push("RESTART LEVEL")
-    items.push("QUIT TO TITLE")
-    draw_menu_box(mut fb, a, "PAUSED", items, g.pause_sel, g.tic, 56i32, 76i32)
-}
-
-fn draw_dead_overlay(mut fb: Vec<u32>, g: Game, a: Assets) {
-    if g.dead_tics < 12i32 { return }
-    let items = Vec.with_capacity<str>(2u64)
-    items.push("RESTART LEVEL")
-    items.push("QUIT TO TITLE")
-    draw_menu_box(mut fb, a, "YOU DIED", items, g.dead_sel, g.tic, 58i32, 72i32)
-}
-
 fn tint_damage(mut fb: Vec<u32>) {
     let n = SCR_W.to_u64() * VIEW_H.to_u64()
     let i: u64 = 0
@@ -547,12 +590,12 @@ pub fn game_render(mut fb: Vec<u32>, mut zbuf: Vec<u32>, g: Game, w: Wad, a: Ass
     }
     // PLAY or DEAD
     let p = g.player
-    let drop = if g.mode == MODE_DEAD { clamp_f64(g.dead_tics.to_f64() * 0.5, 0.0, 24.0) } else { 0.0 }
+    // On death the view has already sunk toward the floor; no extra offset is needed.
     let cam = Camera {
-        x: p.x, y: p.y, z: p.view_z - drop, angle: p.angle,
+        x: p.x, y: p.y, z: p.view_z, angle: p.angle,
         view_h: VIEW_H, cy: VIEW_CY, focal: FOCAL, sector: p.sector, tic: g.tic,
     }
-    if g.mode == MODE_PLAY && g.automap {
+    if g.mode == MODE_PLAY && g.automap && !g.paused {
         draw_automap(mut fb, g, a, m)
     } else {
         render_world(mut fb, mut zbuf, a, m, cam)
@@ -562,13 +605,10 @@ pub fn game_render(mut fb: Vec<u32>, mut zbuf: Vec<u32>, g: Game, w: Wad, a: Ass
         if g.mode == MODE_PLAY && !g.paused { draw_weapon(mut fb, g, a, cam.cy) }
     }
     draw_status_bar(mut fb, g, a)
-    if g.message_tics > 0i32 && g.message.len() > 0u64 {
-        let _ = draw_text_shadow(mut fb, a, 4i32, 4i32, g.message)
+    if g.show_messages && g.message_tics > 0i32 && g.message.len() > 0u64 {
+        let _ = draw_text_shadow(mut fb, a, 0i32, 0i32, g.message)
     }
-    if g.paused {
-        draw_pause_overlay(mut fb, g, a)
-    }
-    if g.mode == MODE_DEAD {
-        draw_dead_overlay(mut fb, g, a)
+    if g.mode == MODE_PLAY && g.paused {
+        draw_doom_menu(mut fb, g, a)
     }
 }

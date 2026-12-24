@@ -10,6 +10,31 @@ used only as a thin host shim for a window, input events, and an audio device.
 > BOOM is an independent rewrite. No DOOM source code is compiled or linked into BOOM, and no DOOM
 > assets are included in this repository.
 
+## Current parity status
+
+BOOM is being brought toward 1:1 parity with vanilla DOOM 1.10, but it is **not there yet**. The
+latest pass fixed several clear mismatches:
+
+- Diagonal walls no longer let you walk through them (the collision broad-phase rejected most of a
+  diagonal line's length).
+- Texture lookup is case-insensitive like DOOM's WAD lookup, so lowercase map sidedef names such as
+  `support2`, `shawn2`, `stone` and `doorstop` resolve instead of rendering as holes.
+- Monsters use DOOM's front-180° sight cone (`P_LookForPlayers(actor, false)`) instead of waking
+  360° around themselves, so E1M1 no longer spawns a rush of shotgun guys behind your back.
+- The title and pause menus now use DOOM's own `M_*` graphics at DOOM's coordinates and flow:
+  main menu → skill select → episode select → level, plus Read This (`HELP1`/`HELP2`), the Options
+  screen with working messages/mouse-sensitivity controls, and the Y/N quit confirmation.
+- Weapon slots follow DOOM (1 fist, 2 pistol, 3 shotgun/chainsaw toggle, 4 chaingun, 5 rocket
+  launcher) and the ARMS panel shows DOOM's 2–7 slot numbers instead of custom 1–6 numbers.
+- Dying sinks the view to the floor and USE/Enter respawns the level instead of showing a custom
+  "YOU DIED" dialog.
+
+Still approximate or missing (not 1:1 yet): DOOM's full monster state tables and AI (reaction time,
+sound propagation, blockmap movement, exact attack timings), save/load slots, the exact DOOM
+software renderer (BSP/visplanes vs this portal renderer), exact status-bar face logic, DOOM's
+intermission/finale screens, demo playback, and OPL-accurate music (the MUS player is a
+from-scratch synth).
+
 ## What is in the box
 
 - **Real WAD support** — reads shareware `DOOM1.WAD` (and Freedoom's `freedoom1.wad`), including the
@@ -47,7 +72,7 @@ used only as a thin host shim for a window, input events, and an audio device.
 - **Difficulty** — five skill levels that scale damage taken and monster attack cooldowns.
 - **Cheats** — type `iddqd` (god mode), `idkfa` (all weapons, ammo and keys), `idclip` or
   `idspispopd` (noclip) during play.
-- **Automation hooks** — headless simulation, screenshots, fixed-camera inspection, and 19 tests.
+- **Automation hooks** — headless simulation, screenshots, fixed-camera inspection, and 21 tests.
 
 | | |
 | --- | --- |
@@ -83,10 +108,10 @@ Other flags: `--play E1M3` (skip the title), `--skill 0..4`, `--nosound`, `--hea
 | Left mouse / `Ctrl` | Fire |
 | `Shift` | Run |
 | `E` / `Space` | Use: open doors, press switches |
-| `1`–`6` | Fist, pistol, shotgun, chaingun, rocket launcher, chainsaw |
+| `1`–`5` | Fist, pistol, shotgun/chainsaw (tap `3` to toggle), chaingun, rocket launcher |
 | `Tab` | Toggle automap |
-| `F1` | Help screen |
-| `Esc` | Pause / back |
+| `F1` | Help screens |
+| `Esc` | DOOM menu (pause) / back |
 | `Enter` | Confirm menus, advance intermission |
 
 ## How it is built
@@ -119,7 +144,7 @@ library is organized.
 ## Tests and checks
 
 ```sh
-blood test        # 19 tests; WAD-backed tests skip automatically when no IWAD is present
+blood test        # 21 tests; WAD-backed tests skip automatically when no IWAD is present
 blood check
 blood lint        # 0 findings
 ```

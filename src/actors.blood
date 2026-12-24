@@ -258,7 +258,19 @@ pub fn update_enemies(mut g: Game, w: Wad, a: Assets, mut m: Map) {
         let eye_z = e.z + e.height * 0.6
         let los = has_los(m, e.x, e.y, eye_z, p.x, p.y, p.z + 32.0)
         if e.state == 0u8 {
-            if !p.dead && dist < 1400.0 && los {
+            // DOOM P_LookForPlayers(actor, false): sight in a 180-degree front cone;
+            // only targets within melee range are noticed behind the monster's back.
+            let can_see = false
+            if !p.dead && los {
+                if dist <= 64.0 {
+                    can_see = true
+                } else if dist > 0.01 {
+                    let to_player = std.f64.atan2(dy, dx)
+                    let rel = f64_abs(angle_delta(to_player, e.angle))
+                    if rel <= 1.5707963267948966 { can_see = true }
+                }
+            }
+            if can_see {
                 e.state = 1u8
                 e.awake = true
                 let snd = enemy_sight_sound(e.kind)

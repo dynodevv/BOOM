@@ -172,6 +172,13 @@ pub struct Game {
     pub mode: u8
     pub paused: bool
     pub menu_sel: i32
+    pub menu_page: u8
+    pub menu_msg: str
+    pub help_page: u8
+    pub show_messages: bool
+    pub sensitivity: i32
+    pub detail_level: u8
+    pub screen_size: i32
     pub pause_sel: i32
     pub dead_sel: i32
     pub dead_tics: i32
@@ -215,7 +222,9 @@ pub fn game_new(w: Wad) -> Game {
     music_start(mut snd, w, "D_INTRO")
     Game {
         mode: MODE_TITLE,
-        paused: false, menu_sel: 0i32, pause_sel: 0i32, dead_sel: 0i32, dead_tics: 0i32, difficulty: 2i32,
+        paused: false, menu_sel: 0i32, menu_page: 0u8, menu_msg: "", help_page: 0u8,
+        show_messages: true, sensitivity: 5i32, detail_level: 0u8, screen_size: 8i32,
+        pause_sel: 0i32, dead_sel: 0i32, dead_tics: 0i32, difficulty: 2i32,
         level: "", level_index: 0u8, next_map: "", help_return: MODE_TITLE,
         player: player_new(),
         enemies: Vec.with_capacity<Enemy>(64u64),
@@ -295,6 +304,9 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
     g.inter_tics = 0i32; g.victory_tics = 0i32
     g.automap = false
     g.paused = false
+    g.menu_page = 0u8
+    g.menu_msg = ""
+    g.help_page = 0u8
     g.cheat_buf = ""
     if reset_inventory {
         g.player = player_new()
@@ -463,8 +475,11 @@ pub fn collide_at(m: Map, sec: i32, x: f64, y: f64, radius: f64, height: f64, st
     let r2 = radius * radius
     while li < lines_n {
         let l = m.lines[li]
-        if x >= l.x1 - radius && x <= l.x2 + radius && x >= l.x2 - radius && x <= l.x1 + radius &&
-           y >= l.y1 - radius && y <= l.y2 + radius && y >= l.y2 - radius && y <= l.y1 + radius {
+        let lx0 = if l.x1 < l.x2 { l.x1 } else { l.x2 }
+        let lx1 = if l.x1 > l.x2 { l.x1 } else { l.x2 }
+        let ly0 = if l.y1 < l.y2 { l.y1 } else { l.y2 }
+        let ly1 = if l.y1 > l.y2 { l.y1 } else { l.y2 }
+        if x >= lx0 - radius && x <= lx1 + radius && y >= ly0 - radius && y <= ly1 + radius {
             let cs = line_side_for(m, li.to_u32(), sec)
             if cs >= 0 && line_blocks(m, li.to_u32(), sec, height, step_h, for_monster) {
                 let len2 = l.len * l.len
@@ -1108,7 +1123,7 @@ fn change_switch(mut m: Map, a: Assets, li: u32) {
         let idx = slots[k]
         if idx >= 0 && idx.to_u64() < a.tex_names.len() {
             let nm = a.tex_names[idx.to_u64()]
-            if nm.len() >= 3u64 && nm.byte(0u64) == 'S' && nm.byte(1u64) == 'W' && nm.byte(2u64) == '1' {
+            if nm.len() >= 3u64 && ascii_upper(nm.byte(0u64)) == 'S' && ascii_upper(nm.byte(1u64)) == 'W' && nm.byte(2u64) == '1' {
                 let rest: view str = nm[3u64..]
                 let newname = "SW2${rest}"
                 let ni = find_tex(a, newname)
@@ -2057,18 +2072,34 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
         let k = inp.keys[ki.to_u64()]
         if k == KEY_ESC {
             g.paused = true
-            g.pause_sel = 0i32
+            g.menu_page = 0u8
+            g.menu_sel = 0i32
             return
         } else if k == KEY_TAB {
             g.automap = !g.automap
-        } else if k >= 49i32 && k <= 54i32 {
-            let slot = k - 49i32
+        } else if k >= 49i32 && k <= 57i32 {
+            // DOOM weapon slots: 1 fist, 2 pistol, 3 shotgun/chainsaw toggle,
+            // 4 chaingun, 5 rocket launcher (6 plasma and 7 BFG are not in shareware).
             let p = g.player
-            if (p.weapons & (1u32 << slot.to_u32())) != 0u32 && slot != p.weapon {
-                g.player.pending_weapon = slot
+            let want = -1i32
+            if k == 49i32 { want = W_FIST }
+            else if k == 50i32 { want = W_PISTOL }
+            else if k == 51i32 {
+                let has_sg = (p.weapons & (1u32 << W_SHOTGUN.to_u32())) != 0u32
+                let has_saw = (p.weapons & (1u32 << W_CHAINSAW.to_u32())) != 0u32
+                if has_sg && has_saw {
+                    if p.weapon == W_SHOTGUN { want = W_CHAINSAW } else { want = W_SHOTGUN }
+                } else if has_sg { want = W_SHOTGUN }
+                else if has_saw { want = W_CHAINSAW }
+            }
+            else if k == 52i32 { want = W_CHAINGUN }
+            else if k == 53i32 { want = W_ROCKET }
+            if want >= 0i32 && (p.weapons & (1u32 << want.to_u32())) != 0u32 && want != p.weapon {
+                g.player.pending_weapon = want
             }
         } else if k == KEY_F1 {
             g.help_return = MODE_PLAY
+            g.help_page = 0u8
             g.mode = MODE_HELP
             return
         }
@@ -2092,7 +2123,8 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
     // Player turning and movement.
     let p = g.player
     let mdx = clamp_f64(inp.mouse_dx, -300.0, 300.0)
-    p.angle = wrap_tau(p.angle + inp.turn * 0.055 + mdx * 0.0026)
+    let mouse_scale = 0.0010 + g.sensitivity.to_f64() * 0.00045
+    p.angle = wrap_tau(p.angle + inp.turn * 0.055 + mdx * mouse_scale)
     let dirx = std.f64.cos(p.angle)
     let diry = std.f64.sin(p.angle)
     let rx = -diry
@@ -2170,71 +2202,155 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
     g.player = p
 }
 
-pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
-    if inp.quit { g.quit_app = true }
-    if g.mode == MODE_TITLE {
-        if key_hit(inp, KEY_ESC) { g.quit_app = true }
-        else if key_hit(inp, KEY_UP) { g.menu_sel = (g.menu_sel + 3i32) % 4i32 }
-        else if key_hit(inp, KEY_DOWN) { g.menu_sel = (g.menu_sel + 1i32) % 4i32 }
-        else if g.menu_sel == 1i32 && key_hit(inp, KEY_LEFT) { g.difficulty = (g.difficulty + 4i32) % 5i32 }
-        else if g.menu_sel == 1i32 && key_hit(inp, KEY_RIGHT) { g.difficulty = (g.difficulty + 1i32) % 5i32 }
-        else if key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE) {
+fn menu_input(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map, in_game: bool) {
+    let up = key_hit(inp, KEY_UP)
+    let down = key_hit(inp, KEY_DOWN)
+    let left = key_hit(inp, KEY_LEFT)
+    let right = key_hit(inp, KEY_RIGHT)
+    let enter = key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE)
+    let esc = key_hit(inp, KEY_ESC)
+    if g.menu_page == 0u8 {
+        // Main menu: New Game, Options, Load Game, Save Game, Read This!, Quit Game.
+        if esc {
+            if in_game { g.paused = false; g.menu_page = 0u8; g.menu_sel = 0i32 }
+            return
+        }
+        if up { g.menu_sel = if g.menu_sel == 0i32 { 5i32 } else { g.menu_sel - 1i32 }; return }
+        if down { g.menu_sel = (g.menu_sel + 1i32) % 6i32; return }
+        if enter {
             if g.menu_sel == 0i32 {
-                let diff = g.difficulty
-                game_start_level(mut g, w, a, mut m, "E1M1", diff, true)
+                g.menu_page = 1u8
+                g.menu_sel = clamp_i32(g.difficulty, 0i32, 4i32)
             } else if g.menu_sel == 1i32 {
-                g.difficulty = (g.difficulty + 1i32) % 5i32
+                g.menu_page = 4u8
+                g.menu_sel = 0i32
             } else if g.menu_sel == 2i32 {
-                g.help_return = MODE_TITLE
+                g.menu_page = 5u8
+                g.menu_msg = "NO SAVED GAMES."
+            } else if g.menu_sel == 3i32 {
+                g.menu_page = 5u8
+                if in_game { g.menu_msg = "SAVING IS NOT IMPLEMENTED YET." }
+                else { g.menu_msg = "YOU CAN'T SAVE IF YOU AREN'T PLAYING!" }
+            } else if g.menu_sel == 4i32 {
+                g.help_return = if in_game { MODE_PLAY } else { MODE_TITLE }
+                g.help_page = 0u8
                 g.mode = MODE_HELP
             } else {
-                g.quit_app = true
+                g.menu_page = 3u8
             }
         }
+    } else if g.menu_page == 1u8 {
+        // Skill selection (M_NEWG / M_SKILL / M_JKILL..M_NMARE).
+        if esc { g.menu_page = 0u8; g.menu_sel = 0i32; return }
+        if up { g.menu_sel = if g.menu_sel == 0i32 { 4i32 } else { g.menu_sel - 1i32 }; return }
+        if down { g.menu_sel = (g.menu_sel + 1i32) % 5i32; return }
+        if enter {
+            g.difficulty = g.menu_sel
+            g.menu_page = 2u8
+            g.menu_sel = 0i32
+        }
+    } else if g.menu_page == 2u8 {
+        // Episode selection.
+        if esc { g.menu_page = 1u8; g.menu_sel = g.difficulty; return }
+        if up { g.menu_sel = if g.menu_sel == 0i32 { 2i32 } else { g.menu_sel - 1i32 }; return }
+        if down { g.menu_sel = (g.menu_sel + 1i32) % 3i32; return }
+        if enter {
+            if g.menu_sel == 0i32 {
+                let diff = clamp_i32(g.difficulty, 0i32, 4i32)
+                game_start_level(mut g, w, a, mut m, "E1M1", diff, true)
+            } else {
+                g.menu_page = 5u8
+                g.menu_msg = "THIS IS THE SHAREWARE VERSION OF DOOM.\nORDER THE FULL VERSION FOR MORE EPISODES."
+            }
+        }
+    } else if g.menu_page == 3u8 {
+        // Quit confirmation.
+        if key_hit(inp, 89i32) || key_hit(inp, 121i32) || enter { g.quit_app = true }
+        else if key_hit(inp, 78i32) || key_hit(inp, 110i32) || esc { g.menu_page = 0u8; g.menu_sel = 5i32 }
+    } else if g.menu_page == 4u8 {
+        // Options menu (M_OPTTTL and the M_ENDGAM/M_MESSG/... patches).
+        if esc { g.menu_page = 0u8; g.menu_sel = 1i32; return }
+        let order = [0i32, 1i32, 2i32, 3i32, 5i32, 7i32]
+        let pos = 0i32
+        while pos < 6i32 && order[pos.to_u64()] != g.menu_sel { pos += 1i32 }
+        if pos >= 6i32 { pos = 0i32 }
+        if up { g.menu_sel = order[((pos + 5i32) % 6i32).to_u64()]; return }
+        if down { g.menu_sel = order[((pos + 1i32) % 6i32).to_u64()]; return }
+        if left || right {
+            let delta = if right { 1i32 } else { -1i32 }
+            if g.menu_sel == 3i32 {
+                g.screen_size = clamp_i32(g.screen_size + delta, 0i32, 8i32)
+                if in_game { sound_play(mut g.snd, "STNMOV") }
+            } else if g.menu_sel == 5i32 {
+                g.sensitivity = clamp_i32(g.sensitivity + delta, 0i32, 9i32)
+                if in_game { sound_play(mut g.snd, "STNMOV") }
+            }
+            return
+        }
+        if enter {
+            if g.menu_sel == 0i32 {
+                if in_game {
+                    g.paused = false
+                    g.mode = MODE_TITLE
+                    g.menu_page = 0u8
+                    g.menu_sel = 0i32
+                    music_start(mut g.snd, w, "D_INTRO")
+                } else {
+                    sound_play(mut g.snd, "OOF")
+                }
+            } else if g.menu_sel == 1i32 {
+                g.show_messages = !g.show_messages
+            } else if g.menu_sel == 2i32 {
+                g.detail_level = 1u8 - g.detail_level
+            }
+        }
+    } else if g.menu_page == 5u8 {
+        // Centered message screen (M_StartMessage).
+        if enter || esc { g.menu_page = 0u8; g.menu_sel = 0i32 }
+    }
+}
+
+pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
+    if inp.quit { g.quit_app = true }
+    // The world tic (which advances g.tic in play_tic) only runs during active play;
+    // menus, help, intermission and death still animate their cursor/clock.
+    if !(g.mode == MODE_PLAY && !g.paused) { g.tic += 1u32 }
+    if g.mode == MODE_TITLE {
+        menu_input(mut g, inp, w, a, mut m, false)
     } else if g.mode == MODE_HELP {
-        if key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_ESC) || key_hit(inp, KEY_SPACE) {
+        if key_hit(inp, KEY_ESC) {
             g.mode = g.help_return
+            if g.mode == MODE_TITLE { g.menu_page = 0u8; g.menu_sel = 4i32 }
+        } else if key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE) {
+            if g.help_page == 0u8 {
+                g.help_page = 1u8
+            } else {
+                g.help_page = 0u8
+                g.mode = g.help_return
+                if g.mode == MODE_TITLE { g.menu_page = 0u8; g.menu_sel = 4i32 }
+            }
         }
     } else if g.mode == MODE_PLAY {
         if g.paused {
-            if key_hit(inp, KEY_ESC) { g.paused = false }
-            else if key_hit(inp, KEY_UP) { g.pause_sel = (g.pause_sel + 2i32) % 3i32 }
-            else if key_hit(inp, KEY_DOWN) { g.pause_sel = (g.pause_sel + 1i32) % 3i32 }
-            else if key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE) {
-                if g.pause_sel == 0i32 { g.paused = false }
-                else if g.pause_sel == 1i32 {
-                    let nm = g.level.clone()
-                    let diff = g.difficulty
-                    game_start_level(mut g, w, a, mut m, nm, diff, true)
-                } else {
-                    g.paused = false
-                    g.mode = MODE_TITLE
-                    g.menu_sel = 0i32
-                    music_start(mut g.snd, w, "D_INTRO")
-                }
-            }
+            menu_input(mut g, inp, w, a, mut m, true)
         } else {
             play_tic(mut g, inp, w, a, mut m)
         }
     } else if g.mode == MODE_DEAD {
         g.dead_tics += 1i32
-        if g.dead_tics > 20i32 {
-            if key_hit(inp, KEY_UP) || key_hit(inp, KEY_DOWN) { g.dead_sel = 1i32 - g.dead_sel }
-            else if key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE) {
-                if g.dead_sel == 0i32 {
-                    let nm = g.level.clone()
-                    let diff = g.difficulty
-                    game_start_level(mut g, w, a, mut m, nm, diff, true)
-                } else {
-                    g.mode = MODE_TITLE
-                    g.menu_sel = 0i32
-                    music_start(mut g.snd, w, "D_INTRO")
-                }
-            } else if key_hit(inp, KEY_ESC) {
-                g.mode = MODE_TITLE
-                g.menu_sel = 0i32
-                music_start(mut g.snd, w, "D_INTRO")
-            }
+        let p = g.player
+        let target = p.z + 6.0
+        let nz = p.view_z + (target - p.view_z) * 0.15
+        g.player.view_z = nz
+        if inp.use_edge || key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE) {
+            let nm = g.level.clone()
+            let diff = g.difficulty
+            game_start_level(mut g, w, a, mut m, nm, diff, true)
+        } else if key_hit(inp, KEY_ESC) {
+            g.mode = MODE_PLAY
+            g.paused = true
+            g.menu_page = 0u8
+            g.menu_sel = 0i32
         }
     } else if g.mode == MODE_INTER {
         g.inter_tics += 1i32
@@ -2253,6 +2369,7 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
         g.victory_tics += 1i32
         if g.victory_tics > 15i32 && (key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE) || key_hit(inp, KEY_ESC)) {
             g.mode = MODE_TITLE
+            g.menu_page = 0u8
             g.menu_sel = 0i32
             music_start(mut g.snd, w, "D_INTRO")
         }

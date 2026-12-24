@@ -71,7 +71,7 @@ pub fn wad_find(w: Wad, name: str) -> i32 {
     let i: u64 = 0
     let n = w.lumps.len()
     while i < n {
-        if w.lumps[i].name == name { return i.to_i32() }
+        if name_eq_ci(w.lumps[i].name, name) { return i.to_i32() }
         i += 1
     }
     -1i32
@@ -143,7 +143,7 @@ fn find_in_names(names: Vec<str>, name: str) -> i32 {
     let i: u64 = 0
     let n = names.len()
     while i < n {
-        if names[i] == name { return i.to_i32() }
+        if name_eq_ci(names[i], name) { return i.to_i32() }
         i += 1
     }
     -1i32
@@ -335,7 +335,7 @@ pub fn find_flat(a: Assets, name: str) -> i32 {
     let i: u64 = 0
     let n = a.flats.len()
     while i < n {
-        if a.flats[i].name == name { return i.to_i32() }
+        if name_eq_ci(a.flats[i].name, name) { return i.to_i32() }
         i += 1
     }
     -1i32
