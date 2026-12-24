@@ -42,7 +42,7 @@ fn locate_wad(args: Vec<str>) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     if arg_after(args, "--wad") is .Some(p) { return .Some(p) }
     let tries = [
         "doom1.wad", "DOOM1.WAD", "doom.wad", "DOOM.WAD", "doom1u.wad", "DOOM1U.WAD",
-        "freedoom1.wad", "freedoom1.wad", "assets/doom1.wad", "wads/doom1.wad",
+        "freedoom1.wad", "assets/doom1.wad", "wads/doom1.wad",
         "freedoom-0.13.0/freedoom1.wad", "freedoom1/freedoom1.wad"
     ]
     for c in tries {
@@ -152,6 +152,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                     g.player.view_z = g.player.z + 41.0
                 }
             }
+            if has_flag(args, "--god") { g.player.god = true }
             let n: u64 = 0u64
             while n < ticks {
                 let inp = input_empty()
@@ -167,7 +168,9 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             if arg_after(args, "--screen") is .Some(scr) {
                 if scr == "inter" {
                     if map.lines.len() == 0u64 { game_start_level(mut g, wad, assets, mut map, "E1M1", skill, true) }
-                    g.kills = 37i32; g.items = 41i32; g.secrets = 1i32
+                    g.kills = g.total_kills * 2i32 / 3i32
+                    g.items = g.total_items * 4i32 / 5i32
+                    g.secrets = g.total_secrets
                     finish_level(mut g, wad, assets, mut map)
                     g.inter_tics = 24i32
                 } else if scr == "victory" {

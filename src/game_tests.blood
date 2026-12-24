@@ -2,7 +2,7 @@
 namespace boom
 
 fn test_wad_path() -> Option<str> needs { std.sys.Fs } {
-    let candidates = ["doom1.wad", "DOOM1.WAD", "assets/doom1.wad", "/tmp/opencode/wads/doom1.wad", "/tmp/opencode/wads/DOOM1.WAD"]
+    let candidates = ["doom1.wad", "DOOM1.WAD", "doom.wad", "DOOM.WAD", "freedoom1.wad", "assets/doom1.wad", "wads/doom1.wad"]
     for c in candidates {
         if std.sys.Fs.exists(c) ?? false { return .Some(c.clone()) }
     }
@@ -28,11 +28,12 @@ test "WAD, palette, textures, flats and sprites load" {
     assert assets.textures.len() >= 100u64
     assert assets.flats.len() >= 40u64
     assert assets.sprites.len() >= 400u64
-    let ti = find_sprite(assets, "TROO", 0u8, 2u8)
+    let tc = sprite_code("TROO")
+    let ti = find_sprite_code_pub(assets, tc, 0u8, 2u8)
     assert ti >= 0
     assert assets.sprites[ti.to_u64()].w == 40u32
     assert assets.sprites[ti.to_u64()].h == 55u32
-    let ti8 = find_sprite(assets, "TROO", 0u8, 8u8)
+    let ti8 = find_sprite_code_pub(assets, tc, 0u8, 8u8)
     assert ti8 == ti
     let tex = find_flat(assets, "FLOOR4_8")
     assert tex >= 0
@@ -458,7 +459,6 @@ test "rocket launcher fires a projectile that explodes and damages enemies" {
     fire_weapon(mut g, wad, assets, mut map)
     assert g.player.ammo[2u64] == 4i32
     assert g.projectiles.len() > 0u64
-    let inp = input_empty()
     let t: u32 = 0u32
     while t < 20u32 {
         update_projectiles(mut g, wad, assets, mut map)
@@ -467,5 +467,76 @@ test "rocket launcher fires a projectile that explodes and damages enemies" {
     assert g.enemies[ei].health < 60i32
     // Player can take splash damage from their own rocket at this close range, but must not trap.
     assert g.player.health <= 100i32
+    }
+}
+
+test "player can walk through an opened E1M1 door" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    // Stand in front of the door sector 4 and open it fully.
+    g.player.x = 1520.0
+    g.player.y = -2496.0
+    g.player.angle = 0.0
+    g.player.sector = point_sector(map, 1520.0, -2496.0)
+    g.player.z = map.sectors[g.player.sector.to_u64()].floor_now
+    player_use(mut g, assets, mut map)
+    let t: u32 = 0u32
+    while t < 60u32 {
+        update_movers(mut g, mut map)
+        t += 1u32
+    }
+    assert map.sectors[4u64].ceil_now >= 60.0
+    let step: u32 = 0u32
+    while step < 16u32 {
+        update_movers(mut g, mut map)
+        g.player.pending_weapon = -1i32
+        move_player(mut g, map, 4.0, 0.0)
+        g.player.sector = point_sector(map, g.player.x, g.player.y)
+        step += 1u32
+    }
+    assert g.player.x > 1552.0
+    assert g.player.sector != 3i32
+    }
+}
+
+test "using the E1M1 exit switch through the use ray triggers the exit" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    let li: i64 = -1i64
+    let i: u64 = 0
+    while i < map.lines.len() {
+        if map.lines[i].special == 11i32 { li = i.to_i64() }
+        i += 1u64
+    }
+    assert li >= 0i64
+    let l = map.lines[li.to_u64()]
+    let mx = (l.x1 + l.x2) * 0.5
+    let my = (l.y1 + l.y2) * 0.5
+    let nx = -l.dy / l.len
+    let ny = l.dx / l.len
+    let px = mx + nx * 28.0
+    let py = my + ny * 28.0
+    if point_on_side(px, py, l.x1, l.y1, l.dx, l.dy) != 0u32 {
+        px = mx - nx * 28.0
+        py = my - ny * 28.0
+    }
+    g.player.x = px; g.player.y = py
+    g.player.angle = std.f64.atan2(my - py, mx - px)
+    g.player.sector = point_sector(map, px, py)
+    g.player.z = map.sectors[g.player.sector.to_u64()].floor_now
+    player_use(mut g, assets, mut map)
+    assert g.exit_requested
     }
 }

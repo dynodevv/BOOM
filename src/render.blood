@@ -284,7 +284,6 @@ pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam
                 break
             }
             let bli = best_line.to_u32()
-            let bl = m.lines[bli.to_u64()]
             let os = other_side(m, bli, best_side)
             let next_sec = if os >= 0 { m.sides[os.to_u64()].sector } else { -1i32 }
             segs.push(ColSeg { sector: cur, t_in, t_out: best_t, line: best_line, cur_side: best_side, next_sec })
@@ -341,14 +340,12 @@ pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam
                         let b = m.sectors[seg.next_sec.to_u64()]
                         // Upper texture.
                         if b.ceil_now < s.ceil_now - 0.001 && sd.top >= 0 {
-                            let tex = a.textures[sd.top.to_u64()]
-                            let th = tex.h.to_f64()
+                            let th = a.textures[sd.top.to_u64()].h.to_f64()
                             let v_ref = if (l.flags & 8u32) != 0u32 { s.ceil_now + sd.rowoff } else { b.ceil_now + th + sd.rowoff }
                             draw_wall_region(mut fb, mut zbuf, a, sd.top, u_all, b.ceil_now, s.ceil_now, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, false)
                         }
                         // Lower texture.
                         if b.floor_now > s.floor_now + 0.001 && sd.bot >= 0 {
-                            let tex = a.textures[sd.bot.to_u64()]
                             let v_ref = if (l.flags & 16u32) != 0u32 { s.ceil_now + sd.rowoff } else { b.floor_now + sd.rowoff }
                             draw_wall_region(mut fb, mut zbuf, a, sd.bot, u_all, s.floor_now, b.floor_now, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, false)
                         }

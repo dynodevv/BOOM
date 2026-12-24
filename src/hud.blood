@@ -131,7 +131,6 @@ fn big_num(mut fb: Vec<u32>, a: Assets, x_right: i32, y: i32, width: i32, value:
     let v = value
     if v < 0i32 { v = 0i32 }
     let slot = 0i32
-    let started = false
     while slot < width {
         let d = v % 10i32
         v = v / 10i32
@@ -147,7 +146,6 @@ fn small_num(mut fb: Vec<u32>, a: Assets, x_right: i32, y: i32, value: i32, owne
     let v = value
     if v < 0i32 { v = 0i32 }
     let slot = 0i32
-    let started = false
     while slot < 3i32 {
         let d = v % 10i32
         v = v / 10i32
@@ -508,6 +506,22 @@ fn draw_dead_overlay(mut fb: Vec<u32>, g: Game, a: Assets) {
     draw_menu_box(mut fb, a, "YOU DIED", items, g.dead_sel, g.tic, 58i32, 72i32)
 }
 
+fn tint_damage(mut fb: Vec<u32>) {
+    let n = SCR_W.to_u64() * VIEW_H.to_u64()
+    let i: u64 = 0
+    while i < n {
+        let c = fb[i]
+        let r = ((c >> 16) & 255u32).to_i32()
+        let g = ((c >> 8) & 255u32).to_i32()
+        let b = (c & 255u32).to_i32()
+        let nr = if r + 70i32 > 255i32 { 255i32 } else { r + 70i32 }
+        let ng = g * 3i32 / 5i32
+        let nb = b * 3i32 / 5i32
+        fb[i] = 4278190080u32 | (nr.to_u32() << 16) | (ng.to_u32() << 8) | nb.to_u32()
+        i += 1u64
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Main render dispatch
 // ---------------------------------------------------------------------------
@@ -543,6 +557,7 @@ pub fn game_render(mut fb: Vec<u32>, mut zbuf: Vec<u32>, g: Game, w: Wad, a: Ass
         render_world(mut fb, mut zbuf, a, m, cam)
         let sprites = game_sprites(g, a, m, cam.x, cam.y)
         render_sprites(mut fb, mut zbuf, a, cam, sprites)
+        if g.mode == MODE_PLAY && p.damage_flash > 0i32 { tint_damage(mut fb) }
         if g.mode == MODE_PLAY && !g.paused { draw_weapon(mut fb, g, a, cam.cy) }
     }
     draw_status_bar(mut fb, g, a)

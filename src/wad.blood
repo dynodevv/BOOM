@@ -344,27 +344,3 @@ pub fn find_flat(a: Assets, name: str) -> i32 {
 pub fn find_ui(a: Assets, name: str) -> i32 {
     find_in_names(a.ui_names, name)
 }
-
-/// Finds the sprite patch for sprites `<4-char name><frame letter><rotation 1..8>`,
-/// honouring DOOM's 8-character shared rotation lumps such as `TROOA2A8`.
-pub fn find_sprite(a: Assets, spr: str, frame: u8, rot: u8) -> i32 {
-    if spr.len() < 4u64 { return -1i32 }
-    let fc = (65u32 + frame.to_u32()).to_u8()
-    let rc = (48u32 + rot.to_u32()).to_u8()
-    let s0 = spr.byte(0u64)
-    let s1 = spr.byte(1u64)
-    let s2 = spr.byte(2u64)
-    let s3 = spr.byte(3u64)
-    let i: u64 = 0
-    let n = a.sprite_names.len()
-    while i < n {
-        let nm = a.sprite_names[i]
-        let l = nm.len()
-        if l >= 6u64 && nm.byte(0u64) == s0 && nm.byte(1u64) == s1 && nm.byte(2u64) == s2 && nm.byte(3u64) == s3 && nm.byte(4u64) == fc {
-            if nm.byte(5u64) == rc { return i.to_i32() }
-            if l >= 8u64 && nm.byte(6u64) == fc && nm.byte(7u64) == rc { return i.to_i32() }
-        }
-        i += 1
-    }
-    -1i32
-}

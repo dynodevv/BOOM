@@ -411,8 +411,8 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
         if s.special == 9 { g.total_secrets += 1i32 }
     }
     // Initialise light_now.
-    for si in 0u64..m.sectors.len() {
-        m.sectors[si].light_now = m.sectors[si].light
+    for s in mut m.sectors {
+        s.light_now = s.light
     }
     g.mode = MODE_PLAY
     level_set_message(mut g, name)
@@ -589,7 +589,6 @@ pub fn lowest_floor_surrounding(m: Map, sec: u32) -> f64 {
     let i: u64 = 0
     while i < lines.len() {
         let li = lines[i]
-        let l = m.lines[li.to_u64()]
         let cs = line_side_for(m, li, sec.to_i32())
         if cs >= 0 {
             let os = other_side(m, li, cs)
@@ -808,7 +807,6 @@ pub fn update_movers(mut g: Game, mut m: Map) {
                             mv.state = 1u8
                             mv.timer = mv.wait
                         }
-                        sound_play(mut g.snd, "PSTOP")
                     } else {
                         m.sectors[si].ceil_now = c
                     }
@@ -1177,7 +1175,11 @@ fn use_special(mut g: Game, a: Assets, mut m: Map, li: u32) -> bool {
     else if sp == 137i32 { if !check_lock(mut g, 2i32) { return false }; sectors_apply_door_open(mut g, m, tg, true, 8.0, -1i32, false) }
     else if sp == 64i32 || sp == 101i32 { sectors_apply_floor(mut g, mut m, tg, 0u8, front) }
     else if sp == 55i32 { sectors_apply_floor(mut g, mut m, tg, 8u8, front) }
-    else if sp == 71i32 { sectors_apply_floor(mut g, mut m, tg, 3u8, front) }
+    else if sp == 65i32 { sectors_apply_floor(mut g, mut m, tg, 8u8, front) }
+    else if sp == 66i32 || sp == 67i32 { sectors_apply_floor(mut g, mut m, tg, 5u8, front) }
+    else if sp == 68i32 { sectors_apply_floor(mut g, mut m, tg, 9u8, front) }
+    else if sp == 69i32 { sectors_apply_floor(mut g, mut m, tg, 4u8, front) }
+    else if sp == 70i32 || sp == 71i32 { sectors_apply_floor(mut g, mut m, tg, 3u8, front) }
     else if sp == 102i32 || sp == 45i32 { sectors_apply_floor(mut g, mut m, tg, 1u8, front) }
     else if sp == 131i32 { sectors_apply_floor(mut g, mut m, tg, 7u8, front) }
     else if sp == 140i32 { sectors_apply_floor(mut g, mut m, tg, 6u8, front) }
@@ -1186,7 +1188,10 @@ fn use_special(mut g: Game, a: Assets, mut m: Map, li: u32) -> bool {
     else if sp == 35i32 || sp == 79i32 {}
     else if sp == 104i32 || sp == 80i32 || sp == 81i32 {}
     else { switched = false }
-    if switched { change_switch(mut m, a, li) }
+    if switched {
+        change_switch(mut m, a, li)
+        sound_play(mut g.snd, "SWTCHN")
+    }
     true
 }
 
@@ -1237,6 +1242,7 @@ fn cross_special(mut g: Game, a: Assets, mut m: Map, li: u32, side_before: u32) 
     else if sp == 8i32 { build_stairs(mut g, m, tg, false); clear = true }
     else if sp == 10i32 { sectors_apply_plat(mut g, m, tg, 4.0, 105i32); clear = true }
     else if sp == 16i32 { sectors_apply_door_close(mut g, m, tg, 2.0, true); clear = true }
+    else if sp == 22i32 { sectors_apply_floor(mut g, mut m, tg, 9u8, -1i32) }
     else if sp == 36i32 { sectors_apply_floor(mut g, mut m, tg, 3u8, -1i32); clear = true }
     else if sp == 39i32 { if try_teleport(mut g, m, tg, side_before) { clear = true } else { clear = true } }
     else if sp == 52i32 { trigger_exit(mut g, false) }
@@ -1337,7 +1343,6 @@ pub fn has_los(m: Map, x1: f64, y1: f64, z1: f64, x2: f64, y2: f64, z2: f64) -> 
         }
         if best_li < 0 { return true }
         let li_u = best_li.to_u32()
-        let l = m.lines[li_u.to_u64()]
         let os = other_side(m, li_u, best_cs)
         if os < 0 { return false }
         let next = m.sides[os.to_u64()].sector
@@ -1418,7 +1423,6 @@ pub fn fire_hitscan(mut g: Game, w: Wad, a: Assets, mut m: Map, ox: f64, oy: f64
     }
     if best_e >= 0i64 {
         let ei = best_e.to_u64()
-        let e = g.enemies[ei]
         spawn_effect(mut g, ox + dirx * best_t, oy + diry * best_t, oz, "BLUD", 0u8, 2u8, 3i32, false)
         damage_enemy(mut g, w, a, mut m, ei, dmg, true)
         sound_play(mut g.snd, "SLOP")
@@ -1427,12 +1431,8 @@ pub fn fire_hitscan(mut g: Game, w: Wad, a: Assets, mut m: Map, ox: f64, oy: f64
         spawn_effect(mut g, ox + dirx * t, oy + diry * t, oz, "PUFF", 0u8, 3u8, 3i32, false)
         let l = m.lines[wall_li.to_u32().to_u64()]
         if l.special == 46i32 {
-            let os = l.s2
             change_switch(mut m, a, wall_li.to_u32())
-            if os >= 0 {
-                let bs = m.sides[os.to_u64()].sector
-                if bs >= 0 { door_open(mut g, m, bs.to_u32(), true, 2.0, -1i32, false) }
-            }
+            sectors_apply_door_open(mut g, m, l.tag, true, 2.0, -1i32, false)
         }
     }
 }
@@ -1961,7 +1961,13 @@ pub fn finish_level(mut g: Game, w: Wad, a: Assets, mut m: Map) {
     g.inter_tics = 0i32
     g.paused = false
     g.automap = false
-    g.player.vx = 0.0; g.player.vy = 0.0
+    let pp = g.player
+    pp.vx = 0.0; pp.vy = 0.0
+    // DOOM clears keys and power-ups when a level is completed.
+    pp.keys = 0i32; pp.invuln = 0i32; pp.light_amp = 0i32
+    pp.berserk = false; pp.comp_map = false; pp.pending_weapon = -1i32
+    pp.weapon_cd = 0i32; pp.weapon_anim = 0i32; pp.weapon_flash = 0i32
+    g.player = pp
     let cur = g.level.clone()
     let nm: str = ""
     if g.secret_exit && cur == "E1M3" { nm = "E1M9" }
@@ -2000,7 +2006,7 @@ fn apply_cheat_keys(mut g: Game, inp: Input) {
         if k >= 97i32 && k <= 122i32 { lc = (k - 97i32).to_u8() + 97u8 }
         else if k >= 65i32 && k <= 90i32 { lc = (k - 65i32).to_u8() + 97u8 }
         if lc >= 97u8 {
-            std.text.push_byte(mut g.cheat_buf, lc)
+            std.text.push_byte(mut g.cheat_buf, lc & 127u8)
             if g.cheat_buf.len() > 32u64 { g.cheat_buf = "" }
             if g.cheat_buf.ends_with("iddqd") {
                 let p = g.player
@@ -2061,6 +2067,10 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
             if (p.weapons & (1u32 << slot.to_u32())) != 0u32 && slot != p.weapon {
                 g.player.pending_weapon = slot
             }
+        } else if k == KEY_F1 {
+            g.help_return = MODE_PLAY
+            g.mode = MODE_HELP
+            return
         }
         ki += 1u32
     }

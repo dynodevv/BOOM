@@ -116,7 +116,7 @@ pub fn empty_map(name: str) -> Map {
 pub fn map_load(w: Wad, a: Assets, name: str) -> Map {
     let base = wad_find(w, name)
     if base < 0 { return empty_map(name) }
-    let m = empty_map(name.clone())
+    let m = empty_map(name)
 
     // Vertices.
     let (voff, vsize) = lump_at(w, base + 4)
