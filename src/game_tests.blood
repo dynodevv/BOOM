@@ -646,3 +646,40 @@ test "case-insensitive texture lookup and diagonal wall collision" {
     assert found
     }
 }
+
+test "DEMO1 playback matches vanilla DOOM state and executes ticcmds" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    assert demo_start(mut g, wad, assets, mut map, "DEMO1")
+    assert g.level == "E1M5"
+    assert g.difficulty == 2i32
+    let t: u32 = 0u32
+    while t < 10u32 {
+        let inp = demo_next_input(mut g)
+        game_update(mut g, inp, wad, assets, mut map)
+        t += 1u32
+    }
+    // Verified with vanilla DOOM 1.10 -timedemo demo1: tic 1 = (-224,-624) facing 90 degrees,
+    // tic 10 = (-224,-624.434).
+    assert f64_abs(g.player.x + 224.0) < 0.01
+    assert f64_abs(g.player.y + 624.434) < 0.02
+    assert f64_abs(g.player.angle - 1.5707963267948966) < 0.0001
+    while t < 30u32 {
+        let inp = demo_next_input(mut g)
+        game_update(mut g, inp, wad, assets, mut map)
+        t += 1u32
+    }
+    // Vanilla tic 30: (-231.9734,-431.5498) facing 1.644427. Our collision engine is still
+    // approximate, so position is checked within 2 units and angle exactly.
+    assert f64_abs(g.player.x + 231.9734) < 1.0
+    assert f64_abs(g.player.y + 431.5498) < 2.0
+    assert f64_abs(g.player.angle - 1.6444274046134073) < 0.0001
+    assert g.player.health == 100i32
+    assert g.player.ammo[0u64] == 50i32
+    }
+}

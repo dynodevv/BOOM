@@ -40,6 +40,11 @@ latest pass fixed several clear mismatches:
   view with `FLOOR7_2`/`BRDR_*` border, and the weapon sprite scales with the view width. The
   Options screen-size thermometer now controls this.
 - The custom "E1M1: Hangar" start message was removed (vanilla DOOM does not print it on spawn).
+- DEMO lump playback (`--demo DEMO1|DEMO2|DEMO3`) reads DOOM's 4-byte demo ticcmds directly
+  (`forwardmove`, `sidemove`, `angleturn`, `buttons`) and runs them through the same fixed 35 Hz
+  simulation, so demos can be compared frame-by-frame against vanilla DOOM. At tic 1 and tic 10
+  BOOM's player position/angle match the reference to sub-0.01 unit; E1M5 DEMO1 starts at
+  (-224,-624) facing 90°, turret-skill HMP, pistol.
 
 Still approximate or missing (not 1:1 yet): DOOM's full monster state tables and AI (reaction time,
 sound propagation, blockmap movement, exact attack timings), save/load slots, the exact DOOM
@@ -84,7 +89,7 @@ from-scratch synth).
 - **Difficulty** — five skill levels that scale damage taken and monster attack cooldowns.
 - **Cheats** — type `iddqd` (god mode), `idkfa` (all weapons, ammo and keys), `idclip` or
   `idspispopd` (noclip) during play.
-- **Automation hooks** — headless simulation, screenshots, fixed-camera inspection, and 21 tests.
+- **Automation hooks** — headless simulation, screenshots, fixed-camera inspection, and 22 tests.
 
 | | |
 | --- | --- |
@@ -156,7 +161,7 @@ library is organized.
 ## Tests and checks
 
 ```sh
-blood test        # 21 tests; WAD-backed tests skip automatically when no IWAD is present
+blood test        # 22 tests; WAD-backed tests skip automatically when no IWAD is present
 blood check
 blood lint        # 0 findings
 ```

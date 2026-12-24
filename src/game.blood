@@ -53,6 +53,13 @@ pub struct Input {
     pub keys: [i32; 8]
     pub nkeys: u32
     pub quit: bool
+    pub raw: bool
+    pub raw_fwd: i32
+    pub raw_side: i32
+    pub raw_turn: f64
+    pub raw_fire: bool
+    pub raw_use: bool
+    pub raw_change: i32
 }
 
 pub fn input_empty() -> Input {
@@ -60,6 +67,8 @@ pub fn input_empty() -> Input {
         forward: 0.0, strafe: 0.0, turn: 0.0, mouse_dx: 0.0,
         run: false, fire: false, use_edge: false, mouse_left_down: false,
         keys: [0i32; 8], nkeys: 0u32, quit: false,
+        raw: false, raw_fwd: 0i32, raw_side: 0i32, raw_turn: 0.0,
+        raw_fire: false, raw_use: false, raw_change: -1i32,
     }
 }
 
@@ -215,6 +224,10 @@ pub struct Game {
     pub cheat_buf: str
     pub quit_app: bool
     pub muted: bool
+    pub demo_active: bool
+    pub demo_data: Vec<u8>
+    pub demo_pos: u64
+    pub demo_lump: str
 }
 
 pub fn game_new(w: Wad) -> Game {
@@ -243,6 +256,7 @@ pub fn game_new(w: Wad) -> Game {
         automap: false,
         rng: 88172645463325252u64,
         cheat_buf: "", quit_app: false, muted: false,
+        demo_active: false, demo_data: Vec.with_capacity<u8>(0u64), demo_pos: 0u64, demo_lump: "",
     }
 }
 
@@ -2100,7 +2114,22 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
         }
         ki += 1u32
     }
-    apply_cheat_keys(mut g, inp)
+    if !inp.raw { apply_cheat_keys(mut g, inp) }
+    if inp.raw && inp.raw_change >= 0i32 {
+        // DOOM weapon indices in BT_CHANGE: 0 fist, 1 pistol, 2 shotgun, 3 chaingun,
+        // 4 rocket, 5 plasma, 6 BFG, 7 chainsaw. Shareware has 0..4 and 7.
+        let p = g.player
+        let want = -1i32
+        if inp.raw_change == 0i32 { want = W_FIST }
+        else if inp.raw_change == 1i32 { want = W_PISTOL }
+        else if inp.raw_change == 2i32 { want = W_SHOTGUN }
+        else if inp.raw_change == 3i32 { want = W_CHAINGUN }
+        else if inp.raw_change == 4i32 { want = W_ROCKET }
+        else if inp.raw_change == 7i32 { want = W_CHAINSAW }
+        if want >= 0i32 && (p.weapons & (1u32 << want.to_u32())) != 0u32 && want != p.weapon {
+            g.player.pending_weapon = want
+        }
+    }
 
     update_sector_lights(mut g, mut m)
     update_movers(mut g, mut m)
@@ -2117,18 +2146,32 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
 
     // Player turning and movement.
     let p = g.player
-    let mdx = clamp_f64(inp.mouse_dx, -300.0, 300.0)
-    let mouse_scale = 0.0010 + g.sensitivity.to_f64() * 0.00045
-    p.angle = wrap_tau(p.angle + inp.turn * 0.055 + mdx * mouse_scale)
-    let dirx = std.f64.cos(p.angle)
-    let diry = std.f64.sin(p.angle)
-    let rx = -diry
-    let ry = dirx
-    let spd = if inp.run { 1.0 } else { 0.5 }
-    let ax = (dirx * inp.forward * 50.0 + rx * inp.strafe * 40.0) * 0.03125 * spd
-    let ay = (diry * inp.forward * 50.0 + ry * inp.strafe * 40.0) * 0.03125 * spd
-    p.vx += ax
-    p.vy += ay
+    if inp.raw {
+        // Direct ticcmd playback: angle turn is b*2*pi/256 and thrust uses Doom's
+        // forwardmove/sidemove * 2048 / 65536 = * 0.03125 acceleration per tic.
+        p.angle = wrap_tau(p.angle + inp.raw_turn)
+        let dirx = std.f64.cos(p.angle)
+        let diry = std.f64.sin(p.angle)
+        let rx = -diry
+        let ry = dirx
+        let af = inp.raw_fwd.to_f64() * 0.03125
+        let as = inp.raw_side.to_f64() * 0.03125
+        p.vx += dirx * af + rx * as
+        p.vy += diry * af + ry * as
+    } else {
+        let mdx = clamp_f64(inp.mouse_dx, -300.0, 300.0)
+        let mouse_scale = 0.0010 + g.sensitivity.to_f64() * 0.00045
+        p.angle = wrap_tau(p.angle + inp.turn * 0.055 + mdx * mouse_scale)
+        let dirx = std.f64.cos(p.angle)
+        let diry = std.f64.sin(p.angle)
+        let rx = -diry
+        let ry = dirx
+        let spd = if inp.run { 1.0 } else { 0.5 }
+        let ax = (dirx * inp.forward * 50.0 + rx * inp.strafe * 40.0) * 0.03125 * spd
+        let ay = (diry * inp.forward * 50.0 + ry * inp.strafe * 40.0) * 0.03125 * spd
+        p.vx += ax
+        p.vy += ay
+    }
     let oldx = p.x
     let oldy = p.y
     g.player = p
@@ -2173,10 +2216,12 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
     if g.mode != MODE_PLAY { return }
 
     // Use / fire.
-    if inp.use_edge && !g.exit_requested {
+    let want_use = if inp.raw { inp.raw_use } else { inp.use_edge }
+    let want_fire = if inp.raw { inp.raw_fire } else { inp.fire }
+    if want_use && !g.exit_requested {
         player_use(mut g, a, mut m)
     }
-    if inp.fire && !g.player.dead {
+    if want_fire && !g.player.dead {
         fire_weapon(mut g, w, a, mut m)
         if g.player.weapon_anim <= 0i32 { g.player.weapon_anim = 1i32 }
     }
@@ -2369,4 +2414,58 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
             music_start(mut g.snd, w, "D_INTRO")
         }
     }
+}
+
+/// Starts playback of a DEMO1/DEMO2/DEMO3 lump exactly as vanilla DOOM's G_DoPlayDemo reads it.
+pub fn demo_start(mut g: Game, w: Wad, a: Assets, mut m: Map, lump_name: str) -> bool {
+    let li = wad_find(w, lump_name)
+    if li < 0 { return false }
+    let l = w.lumps[li.to_u64()]
+    if l.size < 13u32 { return false }
+    let off = l.off.to_u64()
+    let size = l.size.to_u64()
+    let data = Vec.with_capacity<u8>(size)
+    let i: u64 = 0
+    while i < size { data.push(w.data[off + i]); i += 1u64 }
+    if data[0u8] != 109u8 { return false }
+    let skill = data[1u8].to_i32()
+    let ep = data[2u8].to_i32()
+    let mp = data[3u8].to_i32()
+    let mapname = "E${ep}M${mp}"
+    let sk = skill
+    if sk < 0i32 { sk = 0i32 }
+    if sk > 4i32 { sk = 4i32 }
+    game_start_level(mut g, w, a, mut m, mapname, sk, true)
+    g.demo_active = true
+    g.demo_data = move data
+    g.demo_pos = 13u64
+    g.demo_lump = lump_name.clone()
+    g.mode = MODE_PLAY
+    g.paused = false
+    // DOOM demo playback runs with usergame=false; suppress our automatic level message.
+    g.message = ""
+    g.message_tics = 0i32
+    true
+}
+
+/// Reads the next 4-byte demo ticcmd into raw Input form. Stops at DEMOMARKER (0x80).
+pub fn demo_next_input(mut g: Game) -> Input {
+    let inp = input_empty()
+    inp.raw = true
+    if !g.demo_active { return inp }
+    if g.demo_pos >= g.demo_data.len() { g.demo_active = false; return inp }
+    if g.demo_data[g.demo_pos] == 128u8 { g.demo_active = false; return inp }
+    if g.demo_pos + 4u64 > g.demo_data.len() { g.demo_active = false; return inp }
+    let fb = g.demo_data[g.demo_pos].to_i32()
+    let sb = g.demo_data[g.demo_pos + 1u64].to_i32()
+    let ab = g.demo_data[g.demo_pos + 2u64].to_u32()
+    let bt = g.demo_data[g.demo_pos + 3u64].to_u32()
+    g.demo_pos += 4u64
+    inp.raw_fwd = if fb >= 128i32 { fb - 256i32 } else { fb }
+    inp.raw_side = if sb >= 128i32 { sb - 256i32 } else { sb }
+    inp.raw_turn = ab.to_f64() * 6.283185307179586 / 256.0
+    inp.raw_fire = (bt & 1u32) != 0u32
+    inp.raw_use = (bt & 2u32) != 0u32
+    if (bt & 4u32) != 0u32 { inp.raw_change = ((bt & 56u32) >> 3u32).to_i32() } else { inp.raw_change = -1i32 }
+    inp
 }

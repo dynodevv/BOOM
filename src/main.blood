@@ -135,7 +135,13 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         let auto = has_flag(args, "--auto")
 
         if headless {
-            if play_name.len() > 0u64 {
+            let demo_name = arg_after(args, "--demo") ?? ""
+            if demo_name.len() > 0u64 {
+                if !demo_start(mut g, wad, assets, mut map, demo_name) {
+                    std.sys.Stdio.eprintln("BOOM: cannot play demo ${demo_name}")
+                    return 1u8
+                }
+            } else if play_name.len() > 0u64 {
                 game_start_level(mut g, wad, assets, mut map, play_name, skill, true)
             }
             if arg_after(args, "--cam") is .Some(cs) {
@@ -156,7 +162,9 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             let n: u64 = 0u64
             while n < ticks {
                 let inp = input_empty()
-                if auto {
+                if demo_name.len() > 0u64 {
+                    inp = demo_next_input(mut g)
+                } else if auto {
                     inp = input_empty()
                     inp.forward = 1.0
                     inp.run = true
@@ -164,6 +172,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                 }
                 game_update(mut g, inp, wad, assets, mut map)
                 n += 1u64
+            }
+            if has_flag(args, "--dumpstate") {
+                let pp = g.player
+                std.sys.Stdio.eprintln("BOOMSTATE tic=${ticks} x=${pp.x} y=${pp.y} ang=${pp.angle} health=${pp.health} armor=${pp.armor} ammo=${pp.ammo[0u64]},${pp.ammo[1u64]},${pp.ammo[2u64]},${pp.ammo[3u64]} weapon=${pp.weapon} mode=${g.mode}")
             }
             if arg_after(args, "--screen") is .Some(scr) {
                 if scr == "inter" {
