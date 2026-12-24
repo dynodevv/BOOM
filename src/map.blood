@@ -1,0 +1,357 @@
+// DOOM map geometry: vertices, linedefs, sidedefs, sectors, BSP tree, things.
+namespace boom
+
+pub const SKY_FLAT: i32 = -2i32
+
+@derive(Copy)
+pub struct SideDef {
+    pub sector: i32
+    pub texoff: f64
+    pub rowoff: f64
+    pub top: i32
+    pub mid: i32
+    pub bot: i32
+}
+
+@derive(Copy)
+pub struct LineDef {
+    pub x1: f64
+    pub y1: f64
+    pub x2: f64
+    pub y2: f64
+    pub dx: f64
+    pub dy: f64
+    pub len: f64
+    pub flags: u32
+    pub special: i32
+    pub tag: i32
+    pub s1: i32
+    pub s2: i32
+}
+
+pub struct Sector {
+    pub floor_h: f64
+    pub ceil_h: f64
+    pub floor_now: f64
+    pub ceil_now: f64
+    pub floor_tex: i32
+    pub ceil_tex: i32
+    pub light: i32
+    pub light_now: i32
+    pub special: i32
+    pub tag: i32
+    pub lines: Vec<u32>
+}
+
+@derive(Copy)
+pub struct Seg {
+    pub line: u32
+    pub side: u32
+}
+
+@derive(Copy)
+pub struct SubSector {
+    pub first: u32
+    pub count: u32
+    pub sector: i32
+}
+
+@derive(Copy)
+pub struct Node {
+    pub x: f64
+    pub y: f64
+    pub dx: f64
+    pub dy: f64
+    pub c0: u32
+    pub c1: u32
+}
+
+@derive(Copy)
+pub struct ThingSpawn {
+    pub x: f64
+    pub y: f64
+    pub angle: f64
+    pub kind: i32
+    pub flags: u32
+}
+
+pub struct Map {
+    pub name: str
+    pub sides: Vec<SideDef>
+    pub lines: Vec<LineDef>
+    pub sectors: Vec<Sector>
+    pub segs: Vec<Seg>
+    pub subsectors: Vec<SubSector>
+    pub nodes: Vec<Node>
+    pub things: Vec<ThingSpawn>
+    pub min_x: f64
+    pub max_x: f64
+    pub min_y: f64
+    pub max_y: f64
+}
+
+fn lump_at(w: Wad, idx: i32) -> (u64, u64) {
+    if idx < 0 || idx.to_u64() >= w.lumps.len() { return (0u64, 0u64) }
+    let l = w.lumps[idx.to_u64()]
+    (l.off.to_u64(), l.size.to_u64())
+}
+
+pub fn empty_map(name: str) -> Map {
+    Map {
+        name: name.clone(),
+        sides: Vec.with_capacity<SideDef>(0u64),
+        lines: Vec.with_capacity<LineDef>(0u64),
+        sectors: Vec.with_capacity<Sector>(0u64),
+        segs: Vec.with_capacity<Seg>(0u64),
+        subsectors: Vec.with_capacity<SubSector>(0u64),
+        nodes: Vec.with_capacity<Node>(0u64),
+        things: Vec.with_capacity<ThingSpawn>(0u64),
+        min_x: 0.0,
+        max_x: 0.0,
+        min_y: 0.0,
+        max_y: 0.0,
+    }
+}
+
+pub fn map_load(w: Wad, a: Assets, name: str) -> Map {
+    let base = wad_find(w, name)
+    if base < 0 { return empty_map(name) }
+    let m = empty_map(name.clone())
+
+    // Vertices.
+    let (voff, vsize) = lump_at(w, base + 4)
+    let nv = vsize / 4u64
+    let verts = Vec.with_capacity<(f64, f64)>(nv)
+    for i in 0u64..nv {
+        let x = rd_i16(w.data, voff + i * 4u64).to_f64()
+        let y = rd_i16(w.data, voff + i * 4u64 + 2u64).to_f64()
+        verts.push((x, y))
+        if i == 0u64 {
+            m.min_x = x; m.max_x = x; m.min_y = y; m.max_y = y
+        } else {
+            if x < m.min_x { m.min_x = x }
+            if x > m.max_x { m.max_x = x }
+            if y < m.min_y { m.min_y = y }
+            if y > m.max_y { m.max_y = y }
+        }
+    }
+
+    // Sectors.
+    let (soff, ssize) = lump_at(w, base + 8)
+    let ns = ssize / 26u64
+    let si: u64 = 0
+    while si < ns {
+        let o = soff + si * 26u64
+        let fh = rd_i16(w.data, o).to_f64()
+        let ch = rd_i16(w.data, o + 2u64).to_f64()
+        let fnum = ascii_name(w.data, o + 4u64, 8u64)
+        let cnum = ascii_name(w.data, o + 12u64, 8u64)
+        let li = rd_i16(w.data, o + 20u64)
+        let sp = rd_i16(w.data, o + 22u64)
+        let tg = rd_i16(w.data, o + 24u64)
+        let ftex = if fnum == "F_SKY1" { SKY_FLAT } else { find_flat(a, fnum) }
+        let ctex = if cnum == "F_SKY1" { SKY_FLAT } else { find_flat(a, cnum) }
+        m.sectors.push(Sector {
+            floor_h: fh, ceil_h: ch, floor_now: fh, ceil_now: ch,
+            floor_tex: ftex, ceil_tex: ctex,
+            light: li, light_now: li, special: sp, tag: tg,
+            lines: Vec.with_capacity<u32>(8u64),
+        })
+        si += 1
+    }
+
+    // SideDefs.
+    let (sdoff, sdsize) = lump_at(w, base + 3)
+    let nsd = sdsize / 30u64
+    let di: u64 = 0
+    while di < nsd {
+        let o = sdoff + di * 30u64
+        let texoff = rd_i16(w.data, o).to_f64()
+        let rowoff = rd_i16(w.data, o + 2u64).to_f64()
+        let topn = ascii_name(w.data, o + 4u64, 8u64)
+        let botn = ascii_name(w.data, o + 12u64, 8u64)
+        let midn = ascii_name(w.data, o + 20u64, 8u64)
+        let sec = rd_i16(w.data, o + 28u64)
+        m.sides.push(SideDef {
+            sector: sec, texoff, rowoff,
+            top: find_tex(a, topn), mid: find_tex(a, midn), bot: find_tex(a, botn),
+        })
+        di += 1
+    }
+
+    // LineDefs.
+    let (loff, lsize) = lump_at(w, base + 2)
+    let nl = lsize / 14u64
+    let li2: u64 = 0
+    while li2 < nl {
+        let o = loff + li2 * 14u64
+        let a1 = rd_u16(w.data, o).to_u64()
+        let a2 = rd_u16(w.data, o + 2u64).to_u64()
+        let fl = rd_u16(w.data, o + 4u64)
+        let sp = rd_i16(w.data, o + 6u64)
+        let tg = rd_i16(w.data, o + 8u64)
+        let sd1 = rd_i16(w.data, o + 10u64)
+        let sd2 = rd_i16(w.data, o + 12u64)
+        let x1 = if a1 < nv { verts[a1].0 } else { 0.0 }
+        let y1 = if a1 < nv { verts[a1].1 } else { 0.0 }
+        let x2 = if a2 < nv { verts[a2].0 } else { 0.0 }
+        let y2 = if a2 < nv { verts[a2].1 } else { 0.0 }
+        let dx = x2 - x1
+        let dy = y2 - y1
+        let len = std.f64.sqrt(dx * dx + dy * dy)
+        m.lines.push(LineDef {
+            x1, y1, x2, y2, dx, dy, len,
+            flags: fl, special: sp, tag: tg, s1: sd1, s2: sd2,
+        })
+        li2 += 1
+    }
+
+    // Segs.
+    let (goff, gsize) = lump_at(w, base + 5)
+    let ng = gsize / 12u64
+    let gi: u64 = 0
+    while gi < ng {
+        let o = goff + gi * 12u64
+        let ln = rd_u16(w.data, o + 6u64)
+        let sd = rd_u16(w.data, o + 8u64)
+        m.segs.push(Seg { line: ln, side: sd })
+        gi += 1
+    }
+
+    // SubSectors.
+    let (ssoff, sssize) = lump_at(w, base + 6)
+    let nss = sssize / 4u64
+    let ssi: u64 = 0
+    while ssi < nss {
+        let o = ssoff + ssi * 4u64
+        let cnt = rd_u16(w.data, o).to_u64()
+        let first = rd_u16(w.data, o + 2u64).to_u64()
+        let sec: i32 = 0i32
+        if cnt > 0u64 && first < ng {
+            let sg = m.segs[first]
+            let lin = sg.line.to_u64()
+            if lin < nl {
+                let l = m.lines[lin]
+                let sdi = if sg.side == 0u32 { l.s1 } else { l.s2 }
+                if sdi >= 0 && sdi.to_u64() < nsd {
+                    sec = m.sides[sdi.to_u64()].sector
+                }
+            }
+        }
+        m.subsectors.push(SubSector { first: first.to_u32(), count: cnt.to_u32(), sector: sec })
+        ssi += 1
+    }
+
+    // Nodes.
+    let (noff, nsize) = lump_at(w, base + 7)
+    let nn = nsize / 28u64
+    let ni: u64 = 0
+    while ni < nn {
+        let o = noff + ni * 28u64
+        let x = rd_i16(w.data, o).to_f64()
+        let y = rd_i16(w.data, o + 2u64).to_f64()
+        let dx = rd_i16(w.data, o + 4u64).to_f64()
+        let dy = rd_i16(w.data, o + 6u64).to_f64()
+        // Skip the 8 bounding-box shorts (16 bytes) at offset 8.
+        let c0 = rd_u16(w.data, o + 24u64)
+        let c1 = rd_u16(w.data, o + 26u64)
+        m.nodes.push(Node { x, y, dx, dy, c0, c1 })
+        ni += 1
+    }
+
+    // Things.
+    let (toff, tsize) = lump_at(w, base + 1)
+    let nt = tsize / 10u64
+    let ti: u64 = 0
+    while ti < nt {
+        let o = toff + ti * 10u64
+        let x = rd_i16(w.data, o).to_f64()
+        let y = rd_i16(w.data, o + 2u64).to_f64()
+        let ang = rd_i16(w.data, o + 4u64)
+        let kind = rd_i16(w.data, o + 6u64)
+        let fl = rd_u16(w.data, o + 8u64)
+        // Map things store degrees: 0 = east, 90 = south.
+        m.things.push(ThingSpawn { x, y, angle: deg_to_rad(ang.to_f64()), kind, flags: fl })
+        ti += 1
+    }
+
+    // Build sector -> boundary linedefs adjacency (once per line per sector).
+    let i: u64 = 0
+    while i < nl {
+        let l = m.lines[i]
+        if l.s1 >= 0 && l.s1.to_u64() < nsd {
+            let sec = m.sides[l.s1.to_u64()].sector
+            if sec >= 0 && sec.to_u64() < ns {
+                m.sectors[sec.to_u64()].lines.push(i.to_u32())
+            }
+        }
+        if l.s2 >= 0 && l.s2.to_u64() < nsd {
+            let sec = m.sides[l.s2.to_u64()].sector
+            if sec >= 0 && sec.to_u64() < ns && l.s1 != l.s2 {
+                m.sectors[sec.to_u64()].lines.push(i.to_u32())
+            }
+        }
+        i += 1
+    }
+    m
+}
+
+/// DOOM's `R_PointOnSide`/`P_PointOnLineSide` predicate: 0 = front, 1 = back.
+pub fn point_on_side(px: f64, py: f64, nx: f64, ny: f64, ndx: f64, ndy: f64) -> u32 {
+    if ndx == 0.0 {
+        if px <= nx { if ndy > 0.0 { return 1u32 } else { return 0u32 } }
+        if ndy < 0.0 { return 1u32 } else { return 0u32 }
+    }
+    if ndy == 0.0 {
+        if py <= ny { if ndx < 0.0 { return 1u32 } else { return 0u32 } }
+        if ndx > 0.0 { return 1u32 } else { return 0u32 }
+    }
+    let dx = px - nx
+    let dy = py - ny
+    let left = ndy * dx
+    let right = dy * ndx
+    if right < left { 0u32 } else { 1u32 }
+}
+
+/// Finds the sector containing world point (x, y) via the BSP tree.
+pub fn point_sector(m: Map, x: f64, y: f64) -> i32 {
+    if m.nodes.len() == 0u64 { return 0i32 }
+    let node: i32 = (m.nodes.len() - 1u64).to_i32()
+    let guard: u32 = 0u32
+    while node >= 0 && guard < 4096u32 {
+        guard += 1u32
+        let n = m.nodes[node.to_u64()]
+        let side = point_on_side(x, y, n.x, n.y, n.dx, n.dy)
+        let child = if side == 0u32 { n.c0 } else { n.c1 }
+        if (child & 32768u32) != 0u32 {
+            let sub = child & 32767u32
+            if sub.to_u64() < m.subsectors.len() { return m.subsectors[sub.to_u64()].sector }
+            return 0i32
+        }
+        node = child.to_i32()
+    }
+    0i32
+}
+
+/// The sidedef number (0 or 1) with which `line` faces `sector`, or -1 if the line is not
+/// a boundary of that sector.
+pub fn line_side_for(m: Map, line_idx: u32, sector: i32) -> i32 {
+    let l = m.lines[line_idx.to_u64()]
+    let s1_sec = if l.s1 >= 0 && l.s1.to_u64() < m.sides.len() { m.sides[l.s1.to_u64()].sector } else { -1i32 }
+    let s2_sec = if l.s2 >= 0 && l.s2.to_u64() < m.sides.len() { m.sides[l.s2.to_u64()].sector } else { -1i32 }
+    if s1_sec == sector && s2_sec != sector { return 0i32 }
+    if s2_sec == sector && s1_sec != sector { return 1i32 }
+    -1i32
+}
+
+/// Given the current side (0/1), returns the sidedef index on the far side, or -1 if solid.
+pub fn other_side(m: Map, line_idx: u32, cur_side: i32) -> i32 {
+    let l = m.lines[line_idx.to_u64()]
+    if cur_side == 0 { l.s2 } else { l.s1 }
+}
+
+pub fn line_contains_projection(l: LineDef, x: f64, y: f64, eps: f64) -> bool {
+    if l.len <= 0.0 { return false }
+    let t = ((x - l.x1) * l.dx + (y - l.y1) * l.dy) / l.len
+    t >= -eps && t <= l.len + eps
+}

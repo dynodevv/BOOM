@@ -111,12 +111,34 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             std.Malformed { .. } => { std.sys.Stdio.eprintln("BOOM: ${wad_path} is not a valid WAD file"); return 1u8 },
         }
         let assets = assets_load(wad)
+        if has_flag(args, "--nosky") { assets.sky_tex = -1i32 }
         let fb = Vec.filled(FB_W.to_u64() * FB_H.to_u64(), 0xFF000000u32)
-        let ti = find_ui(assets, "TITLEPIC")
-        if ti >= 0 {
-            draw_patch_opaque(mut fb, assets, assets.ui[ti.to_u64()], 0i32, 0i32, 0u32)
+        let map_name = arg_after(args, "--map") ?? ""
+        if map_name.len() > 0u64 {
+            let map = map_load(wad, assets, map_name)
+            let sx = 0.0f64
+            let sy = 0.0f64
+            let sang = 0.0f64
+            for th in map.things {
+                if th.kind == 1 { sx = th.x; sy = th.y; sang = th.angle }
+            }
+            if arg_after(args, "--ang") is .Some(angs) { sang = deg_to_rad(std.num.parse_f64(angs) ?? 0.0) }
+            let sec = point_sector(map, sx, sy)
+            let cam = Camera {
+                x: sx, y: sy, z: map.sectors[sec.to_u64()].floor_h + 41.0, angle: sang,
+                view_h: VIEW_H, cy: VIEW_CY, focal: FOCAL, sector: sec,
+            }
+            let zbuf = Vec.filled(FB_W.to_u64() * FB_H.to_u64(), 4000000000u32)
+            render_world(mut fb, mut zbuf, assets, map, cam)
+            let sprites = Vec.with_capacity<SpriteDraw>(0u64)
+            render_sprites(mut fb, mut zbuf, assets, cam, sprites)
         } else {
-            fill_rect(mut fb, 0i32, 0i32, 320i32, 200i32, 0xFF202020u32)
+            let ti = find_ui(assets, "TITLEPIC")
+            if ti >= 0 {
+                draw_patch_opaque(mut fb, assets, assets.ui[ti.to_u64()], 0i32, 0i32, 0u32)
+            } else {
+                fill_rect(mut fb, 0i32, 0i32, 320i32, 200i32, 0xFF202020u32)
+            }
         }
         if arg_after(args, "--screenshot") is .Some(shot) {
             try { write_ppm(shot, fb, FB_W, FB_H)? } catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("BOOM: cannot write ${shot}"); return 1u8 } }
