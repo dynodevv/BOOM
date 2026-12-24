@@ -1,0 +1,7 @@
+# BOOM binaries and local caches
+/boom
+/blood-out
+/.blood/
+*.ppm
+*.wad
+*.WAD

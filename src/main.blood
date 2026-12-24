@@ -1,0 +1,144 @@
+// BOOM entry point and boot/title shell.
+namespace boom
+
+pub const FB_W: u32 = 320u32
+pub const FB_H: u32 = 200u32
+
+pub fn write_ppm(path: str, fb: [u32], w: u32, h: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = Vec.with_capacity<u8>(w.to_u64() * h.to_u64() * 3u64 + 32u64)
+    let header = "P6\n${w} ${h}\n255\n"
+    for i in 0u64..header.len() { out.push(header.byte(i)) }
+    let n = w.to_u64() * h.to_u64()
+    for i in 0u64..n {
+        let c = fb[i]
+        out.push(((c >> 16) & 255u32).to_u8())
+        out.push(((c >> 8) & 255u32).to_u8())
+        out.push((c & 255u32).to_u8())
+    }
+    std.sys.Fs.write(path, out)?
+}
+
+fn fill_rect(mut fb: Vec<u32>, x: i32, y: i32, w: i32, h: i32, color: u32) {
+    let yy = y
+    while yy < y + h {
+        if yy >= 0 && yy.to_u32() < FB_H {
+            let xx = x
+            while xx < x + w {
+                if xx >= 0 && xx.to_u32() < FB_W {
+                    fb[yy.to_u64() * FB_W.to_u64() + xx.to_u64()] = color
+                }
+                xx += 1
+            }
+        }
+        yy += 1
+    }
+}
+
+pub fn draw_patch_opaque(mut fb: Vec<u32>, a: Assets, p: PatchTex, x0: i32, y0: i32, light: u32) {
+    let pw = p.w.to_u64()
+    let ph = p.h.to_u64()
+    let lvl = clamp_i32(light.to_i32(), 0i32, 31i32).to_u64()
+    let y: u64 = 0
+    while y < ph {
+        let dy = y0 + y.to_i32()
+        if dy >= 0 && dy.to_u32() < FB_H {
+            let x: u64 = 0
+            while x < pw {
+                let dx = x0 + x.to_i32()
+                if dx >= 0 && dx.to_u32() < FB_W {
+                    let v = p.px[y * pw + x]
+                    let c = if v == 0u16 { a.light_lut[0u64] } else { a.light_lut[lvl * 256u64 + (v.to_u32() - 1u32).to_u64()] }
+                    fb[dy.to_u64() * FB_W.to_u64() + dx.to_u64()] = c
+                }
+                x += 1
+            }
+        }
+        y += 1
+    }
+}
+
+fn arg_after(args: Vec<str>, flag: str) -> Option<str> {
+    let i: u64 = 0
+    let n = args.len()
+    while i + 1u64 < n {
+        if args[i] == flag { return .Some(args[i + 1u64].clone()) }
+        i += 1
+    }
+    .None
+}
+
+fn has_flag(args: Vec<str>, flag: str) -> bool {
+    let i: u64 = 0
+    let n = args.len()
+    while i < n {
+        if args[i] == flag { return true }
+        i += 1
+    }
+    false
+}
+
+fn locate_wad(args: Vec<str>) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    if arg_after(args, "--wad") is .Some(p) { return .Some(p) }
+    let tries = [
+        "doom1.wad", "DOOM1.WAD", "doom.wad", "DOOM.WAD", "doom1u.wad", "DOOM1U.WAD",
+        "freedoom1.wad", "freedoom1.wad", "assets/doom1.wad", "wads/doom1.wad",
+        "freedoom-0.13.0/freedoom1.wad", "freedoom1/freedoom1.wad"
+    ]
+    for c in tries {
+        if std.sys.Fs.exists(c) ?? false { return .Some(c.clone()) }
+    }
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let p1 = "${home}/.local/share/boom/doom1.wad"
+        if std.sys.Fs.exists(p1) ?? false { return .Some(p1) }
+        let p2 = "${home}/.local/share/boom/DOOM1.WAD"
+        if std.sys.Fs.exists(p2) ?? false { return .Some(p2) }
+    }
+    .None
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    provide { Sdl } {
+        let args = std.os.args()
+        let wad_path: str = ""
+        if locate_wad(args) is .Some(p) {
+            wad_path = p
+        } else {
+            std.sys.Stdio.eprintln("BOOM: no DOOM WAD found. Put doom1.wad (shareware) or Freedoom's freedoom1.wad in this folder, or pass --wad PATH.")
+            return 1u8
+        }
+        let wad = try { wad_open(wad_path)? } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("BOOM: cannot read ${wad_path}"); return 1u8 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("BOOM: ${wad_path} is not a valid WAD file"); return 1u8 },
+        }
+        let assets = assets_load(wad)
+        let fb = Vec.filled(FB_W.to_u64() * FB_H.to_u64(), 0xFF000000u32)
+        let ti = find_ui(assets, "TITLEPIC")
+        if ti >= 0 {
+            draw_patch_opaque(mut fb, assets, assets.ui[ti.to_u64()], 0i32, 0i32, 0u32)
+        } else {
+            fill_rect(mut fb, 0i32, 0i32, 320i32, 200i32, 0xFF202020u32)
+        }
+        if arg_after(args, "--screenshot") is .Some(shot) {
+            try { write_ppm(shot, fb, FB_W, FB_H)? } catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("BOOM: cannot write ${shot}"); return 1u8 } }
+            if has_flag(args, "--screenshot-only") { return 0u8 }
+        }
+        if has_flag(args, "--headless") { return 0u8 }
+        if Sdl.init(FB_W, FB_H) != 0 {
+            std.sys.Stdio.eprintln("BOOM: SDL init failed")
+            return 1u8
+        }
+        let now = Sdl.ticks()
+        while Sdl.ticks() - now < 4000u64 {
+            Sdl.present(fb)
+            let ev: [i32; 4] = [0i32; 4]
+            let quit = false
+            while Sdl.next_event(mut ev) != 0 {
+                if ev[0] == EV_KEYDOWN || ev[0] == EV_QUIT { quit = true }
+            }
+            if quit { break }
+            Sdl.delay(16u32)
+        }
+        Sdl.shutdown()
+    }
+    0u8
+}

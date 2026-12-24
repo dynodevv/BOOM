@@ -1,0 +1,47 @@
+// SDL2 host bindings for BOOM. Every `boom_sdl_*` symbol is implemented in sdl_shim.c.
+namespace boom
+
+pub const KEY_UP: i32 = 1073741906
+pub const KEY_DOWN: i32 = 1073741905
+pub const KEY_LEFT: i32 = 1073741904
+pub const KEY_RIGHT: i32 = 1073741903
+pub const KEY_SHIFT: i32 = 1073742049
+pub const KEY_CTRL: i32 = 1073742048
+pub const KEY_RSHIFT: i32 = 1073742053
+pub const KEY_RCTRL: i32 = 1073742050
+pub const KEY_ESC: i32 = 27
+pub const KEY_ENTER: i32 = 13
+pub const KEY_TAB: i32 = 9
+pub const KEY_SPACE: i32 = 32
+pub const KEY_BACKSPACE: i32 = 8
+pub const KEY_F1: i32 = 1073741882
+pub const KEY_F2: i32 = 1073741883
+pub const KEY_F3: i32 = 1073741884
+
+pub const EV_NONE: i32 = 0
+pub const EV_KEYDOWN: i32 = 1
+pub const EV_KEYUP: i32 = 2
+pub const EV_MOUSEMOVE: i32 = 3
+pub const EV_MOUSEDOWN: i32 = 4
+pub const EV_MOUSEUP: i32 = 5
+pub const EV_QUIT: i32 = 6
+
+pub const MOUSE_LEFT: i32 = 1
+pub const MOUSE_MIDDLE: i32 = 2
+pub const MOUSE_RIGHT: i32 = 3
+
+pub extern service Sdl {
+    fn init(w: u32, h: u32) -> i32 = "boom_sdl_init"
+    fn shutdown() = "boom_sdl_shutdown"
+    fn present(px: [u32]) -> i32 = "boom_sdl_present"
+    fn next_event(mut out: [i32]) -> i32 = "boom_sdl_next_event"
+    fn key_down(key: i32) -> i32 = "boom_sdl_key_down"
+    fn set_mouse(capture: i32) = "boom_sdl_set_mouse"
+    fn ticks() -> u64 = "boom_sdl_ticks"
+    fn delay(ms: u32) = "boom_sdl_delay"
+    fn audio_open(freq: u32, samples: u32) -> i32 = "boom_sdl_audio_open"
+    fn audio_queue(pcm: [i16]) -> i32 = "boom_sdl_audio_queue"
+    fn audio_queued() -> u32 = "boom_sdl_audio_queued"
+    fn audio_clear() = "boom_sdl_audio_clear"
+    fn audio_close() = "boom_sdl_audio_close"
+}

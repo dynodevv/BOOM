@@ -1,0 +1,15 @@
+// BOOM — a DOOM rewrite in Blood.
+Package {
+    name: "boom"
+    version: "0.1.0"
+    src: "src"
+    entry: "boom.main"
+    ffi: Ffi {
+        symbols: ["boom_*"]
+        linux: Link {
+            c_sources: ["src/sdl_shim.c"]
+            c_flags: ["-std=c11", "-O2", "-I/usr/include/SDL2"]
+            libs: ["SDL2", "m"]
+        }
+    }
+}

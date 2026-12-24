@@ -1,0 +1,69 @@
+// Shared small helpers: little-endian reads, ASCII names, clamping, angle math.
+namespace boom
+
+pub fn rd_u16(data: [u8], off: u64) -> u32 {
+    data[off].to_u32() | (data[off + 1u64].to_u32() << 8)
+}
+
+pub fn rd_i16(data: [u8], off: u64) -> i32 {
+    let v = rd_u16(data, off)
+    if v >= 32768u32 { v.to_i32() - 65536 } else { v.to_i32() }
+}
+
+pub fn rd_u32(data: [u8], off: u64) -> u32 {
+    data[off].to_u32() | (data[off + 1u64].to_u32() << 8) | (data[off + 2u64].to_u32() << 16) | (data[off + 3u64].to_u32() << 24)
+}
+
+/// Reads up to `max` bytes as ASCII, stopping at the first NUL.
+pub fn ascii_name(data: [u8], off: u64, max: u64) -> str {
+    let b = std.bytes.Bytes.with_capacity(max)
+    let i: u64 = 0
+    while i < max {
+        let c = data[off + i]
+        if c == 0u8 { break }
+        b.push_byte(c)
+        i += 1
+    }
+    b.to_str() ?? ""
+}
+
+pub fn clamp_i32(v: i32, lo: i32, hi: i32) -> i32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+pub fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+pub fn f64_abs(v: f64) -> f64 { if v < 0.0 { -v } else { v } }
+
+pub fn deg_to_rad(d: f64) -> f64 { d * 0.017453292519943295 }
+
+/// Wraps an angle into [0, 2*pi).
+pub fn wrap_tau(a: f64) -> f64 {
+    let tau = 6.283185307179586
+    let r = a % tau
+    if r < 0.0 { r += tau }
+    r
+}
+
+/// Smallest signed difference a - b in (-pi, pi].
+pub fn angle_delta(a: f64, b: f64) -> f64 {
+    let d = wrap_tau(a - b)
+    if d > 3.141592653589793 { d -= 6.283185307179586 }
+    d
+}
+
+/// Positive modulo for float, used for texture coordinates.
+pub fn fposmod(v: f64, m: f64) -> f64 {
+    let r = v % m
+    if r < 0.0 { r += m }
+    r
+}
+
+/// Positive integer modulo (u64 avoids negative operands).
+pub fn imod(a: i64, m: i64) -> u64 {
+    let r = a % m
+    if r < 0 { r += m }
+    r.to_u64()
+}

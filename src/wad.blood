@@ -1,0 +1,370 @@
+// WAD reading, palettes, colormaps, textures, flats, sprites and UI graphics.
+namespace boom
+
+pub struct Lump {
+    pub name: str
+    pub off: u32
+    pub size: u32
+}
+
+pub struct Wad {
+    pub data: Vec<u8>
+    pub lumps: Vec<Lump>
+}
+
+pub struct PatchTex {
+    pub w: u32
+    pub h: u32
+    pub left: i32
+    pub top: i32
+    // 0 = transparent, otherwise palette index + 1
+    pub px: Vec<u16>
+}
+
+pub struct Texture {
+    pub name: str
+    pub w: u32
+    pub h: u32
+    pub px: Vec<u8>
+}
+
+pub struct Flat {
+    pub name: str
+    pub px: Vec<u8>
+}
+
+pub struct Assets {
+    pub pal: Vec<u32>
+    pub pal_raw: Vec<u8>
+    pub colormap: Vec<u8>
+    pub light_lut: Vec<u32>
+    pub textures: Vec<Texture>
+    pub tex_names: Vec<str>
+    pub flats: Vec<Flat>
+    pub sprites: Vec<PatchTex>
+    pub sprite_names: Vec<str>
+    pub ui: Vec<PatchTex>
+    pub ui_names: Vec<str>
+    pub sky_tex: i32
+}
+
+pub fn wad_open(path: str) -> Wad needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let data = std.sys.Fs.read(path)?
+    if data.len() < 12u64 { fail std.Malformed { at: 0u64 } }
+    let ident = ascii_name(data, 0u64, 4u64)
+    if ident != "IWAD" && ident != "PWAD" { fail std.Malformed { at: 0u64 } }
+    let num = rd_u32(data, 4u64).to_u64()
+    let dirofs = rd_u32(data, 8u64).to_u64()
+    if num > 50000u64 || dirofs + num * 16u64 > data.len() { fail std.Malformed { at: 8u64 } }
+    let lumps = Vec.with_capacity<Lump>(num)
+    for i in 0u64..num {
+        let e = dirofs + i * 16u64
+        let off = rd_u32(data, e)
+        let size = rd_u32(data, e + 4u64)
+        let name = ascii_name(data, e + 8u64, 8u64)
+        lumps.push(Lump { name, off, size })
+    }
+    Wad { data: move data, lumps: move lumps }
+}
+
+pub fn wad_find(w: Wad, name: str) -> i32 {
+    let i: u64 = 0
+    let n = w.lumps.len()
+    while i < n {
+        if w.lumps[i].name == name { return i.to_i32() }
+        i += 1
+    }
+    -1i32
+}
+
+pub fn wad_has(w: Wad, name: str) -> bool {
+    wad_find(w, name) >= 0
+}
+
+/// Decodes a DOOM picture-format patch into a rectangle of palette indices.
+pub fn decode_patch(data: [u8], off: u64, size: u64) -> Option<PatchTex> {
+    if size < 8u64 || off + 8u64 > data.len() { return .None }
+    let wi = rd_u16(data, off).to_i32()
+    let hi = rd_u16(data, off + 2u64).to_i32()
+    let left = rd_i16(data, off + 4u64)
+    let top = rd_i16(data, off + 6u64)
+    if wi <= 0 || hi <= 0 || wi > 2048 || hi > 2048 { return .None }
+    let ww = wi.to_u64()
+    let hh = hi.to_u64()
+    if 8u64 + ww * 4u64 > size { return .None }
+    let px = Vec.filled(ww * hh, 0u16)
+    let x: u64 = 0
+    while x < ww {
+        let colofs = rd_u32(data, off + 8u64 + x * 4u64).to_u64()
+        if colofs >= size { x += 1; continue }
+        let p = off + colofs
+        let end = off + size
+        while p < end {
+            let topdelta = data[p].to_u64()
+            if topdelta == 255u64 { break }
+            p += 1
+            if p >= end { break }
+            let len = data[p].to_u64()
+            p += 1
+            if p < end { p += 1 } // unused byte
+            let k: u64 = 0
+            while k < len {
+                if p >= end { break }
+                let row = topdelta + k
+                if row < hh {
+                    let v = data[p].to_u32() + 1u32
+                    px[row * ww + x] = v.to_u16()
+                }
+                p += 1
+                k += 1
+            }
+            if p < end { p += 1 } // trailing pad byte
+        }
+        x += 1
+    }
+    .Some(PatchTex { w: wi.to_u32(), h: hi.to_u32(), left, top, px: move px })
+}
+
+fn parse_pnames(w: Wad, idx: i32) -> Vec<str> {
+    let names = Vec.with_capacity<str>(128u64)
+    if idx < 0 { return names }
+    let l = w.lumps[idx.to_u64()]
+    if l.size < 4u32 { return names }
+    let off = l.off.to_u64()
+    let count = rd_u32(w.data, off).to_u64()
+    if count > 4096u64 || 4u64 + count * 8u64 > l.size.to_u64() { return names }
+    for i in 0u64..count {
+        names.push(ascii_name(w.data, off + 4u64 + i * 8u64, 8u64))
+    }
+    names
+}
+
+fn find_in_names(names: Vec<str>, name: str) -> i32 {
+    let i: u64 = 0
+    let n = names.len()
+    while i < n {
+        if names[i] == name { return i.to_i32() }
+        i += 1
+    }
+    -1i32
+}
+
+fn build_textures(w: Wad, mut assets: Assets) {
+    let t_idx = wad_find(w, "TEXTURE1")
+    let p_idx = wad_find(w, "PNAMES")
+    if t_idx < 0 || p_idx < 0 { return }
+    let pnames = parse_pnames(w, p_idx)
+    let tl = w.lumps[t_idx.to_u64()]
+    let toff = tl.off.to_u64()
+    let tsize = tl.size.to_u64()
+    if tsize < 4u64 { return }
+    let num = rd_u32(w.data, toff).to_u64()
+    if num > 4096u64 || 4u64 + num * 4u64 > tsize { return }
+    for ti in 0u64..num {
+        let eoff = rd_u32(w.data, toff + 4u64 + ti * 4u64).to_u64()
+        if eoff + 22u64 > tsize { continue }
+        let name = ascii_name(w.data, toff + eoff, 8u64)
+        let tw = rd_u16(w.data, toff + eoff + 12u64).to_u64()
+        let th = rd_u16(w.data, toff + eoff + 14u64).to_u64()
+        let pcount = rd_u16(w.data, toff + eoff + 20u64).to_u64()
+        if tw == 0u64 || th == 0u64 || tw > 1024u64 || th > 1024u64 || eoff + 22u64 + pcount * 10u64 > tsize { continue }
+        let px = Vec.filled(tw * th, 0u8)
+        for pi in 0u64..pcount {
+            let po = toff + eoff + 22u64 + pi * 10u64
+            let ox = rd_i16(w.data, po)
+            let oy = rd_i16(w.data, po + 2u64)
+            let patchnum = rd_u16(w.data, po + 4u64).to_u64()
+            if patchnum >= pnames.len() { continue }
+            let pl = wad_find(w, pnames[patchnum])
+            if pl < 0 { continue }
+            let lump = w.lumps[pl.to_u64()]
+            let p = decode_patch(w.data, lump.off.to_u64(), lump.size.to_u64()) ?? PatchTex { w: 0u32, h: 0u32, left: 0i32, top: 0i32, px: Vec.with_capacity<u16>(0u64) }
+            if p.w == 0u32 { continue }
+            let pw = p.w.to_u64()
+            let ph = p.h.to_u64()
+            let y: u64 = 0
+            while y < ph {
+                let dy = oy + y.to_i32()
+                if dy >= 0 && dy.to_u64() < th {
+                    let x: u64 = 0
+                    while x < pw {
+                        let dx = ox + x.to_i32()
+                        if dx >= 0 && dx.to_u64() < tw {
+                            let v = p.px[y * pw + x]
+                            if v != 0u16 {
+                                px[dy.to_u64() * tw + dx.to_u64()] = (v.to_u32() - 1u32).to_u8()
+                            }
+                        }
+                        x += 1
+                    }
+                }
+                y += 1
+            }
+        }
+        assets.tex_names.push(name.clone())
+        assets.textures.push(Texture { name: name.clone(), w: tw.to_u32(), h: th.to_u32(), px: move px })
+    }
+}
+
+fn build_flats(w: Wad, mut assets: Assets) {
+    let inside = false
+    let i: u64 = 0
+    let n = w.lumps.len()
+    while i < n {
+        let name = w.lumps[i].name
+        if name == "F_START" || name == "FF_START" { inside = true; i += 1; continue }
+        if name == "F_END" || name == "FF_END" { if inside { inside = false }; i += 1; continue }
+        if inside {
+            let l = w.lumps[i]
+            if l.size == 4096u32 && name != "F_SKY1" {
+                let px = Vec.with_capacity<u8>(4096u64)
+                let off = l.off.to_u64()
+                for k in 0u64..4096u64 { px.push(w.data[off + k]) }
+                assets.flats.push(Flat { name: name.clone(), px: move px })
+            }
+        }
+        i += 1
+    }
+}
+
+fn build_sprites(w: Wad, mut assets: Assets) {
+    let s0 = wad_find(w, "S_START")
+    let s1 = wad_find(w, "S_END")
+    if s0 < 0 || s1 <= s0 { return }
+    let i = (s0 + 1).to_u64()
+    let end = s1.to_u64()
+    while i < end {
+        let l = w.lumps[i]
+        if decode_patch(w.data, l.off.to_u64(), l.size.to_u64()) is .Some(p) {
+            assets.sprite_names.push(l.name.clone())
+            assets.sprites.push(p)
+        }
+        i += 1
+    }
+}
+
+fn ui_wanted(name: str) -> bool {
+    if name == "TITLEPIC" || name == "HELP1" || name == "HELP2" || name == "CREDIT" || name == "VICTORY2" || name == "INTERPIC" || name == "DMENUPIC" || name == "BOSSBACK" { return true }
+    if name.starts_with("ST") || name.starts_with("WI") || name.starts_with("M_") { return true }
+    false
+}
+
+fn build_ui(w: Wad, mut assets: Assets) {
+    let i: u64 = 0
+    let n = w.lumps.len()
+    while i < n {
+        let l = w.lumps[i]
+        if l.size >= 8u32 && ui_wanted(l.name) {
+            if decode_patch(w.data, l.off.to_u64(), l.size.to_u64()) is .Some(p) {
+                assets.ui_names.push(l.name.clone())
+                assets.ui.push(p)
+            }
+        }
+        i += 1
+    }
+}
+
+pub fn assets_load(w: Wad) -> Assets {
+    let pal = Vec.with_capacity<u32>(256u64)
+    let pal_raw = Vec.with_capacity<u8>(768u64)
+    let has_pal = false
+    let pi = wad_find(w, "PLAYPAL")
+    if pi >= 0 && w.lumps[pi.to_u64()].size >= 768u32 {
+        has_pal = true
+        let off = w.lumps[pi.to_u64()].off.to_u64()
+        for i in 0u64..768u64 { pal_raw.push(w.data[off + i]) }
+        for i in 0u64..256u64 {
+            let r = w.data[off + i * 3u64].to_u32()
+            let g = w.data[off + i * 3u64 + 1u64].to_u32()
+            let b = w.data[off + i * 3u64 + 2u64].to_u32()
+            pal.push(4278190080u32 | (r << 16) | (g << 8) | b)
+        }
+    } else {
+        for i in 0u64..768u64 { pal_raw.push(0u8) }
+        for i in 0u64..256u64 { pal.push(4278190080u32 | (i.to_u32() << 16) | (i.to_u32() << 8) | i.to_u32()) }
+    }
+    let colormap = Vec.with_capacity<u8>(34u64 * 256u64)
+    let ci = wad_find(w, "COLORMAP")
+    if ci >= 0 && w.lumps[ci.to_u64()].size >= 34u32 * 256u32 {
+        let off = w.lumps[ci.to_u64()].off.to_u64()
+        for i in 0u64..(34u64 * 256u64) { colormap.push(w.data[off + i]) }
+    } else {
+        for lvl in 0u32..32u32 {
+            for i in 0u32..256u32 {
+                let v = ((i * (32u32 - lvl)) / 32u32).to_u8()
+                colormap.push(v)
+            }
+        }
+    }
+    let light_lut = Vec.filled(32u64 * 256u64, 4278190080u32)
+    for lvl in 0u64..32u64 {
+        for i in 0u64..256u64 {
+            let pidx = colormap[lvl * 256u64 + i].to_u64()
+            light_lut[lvl * 256u64 + i] = pal[pidx]
+        }
+    }
+    let assets = Assets {
+        pal,
+        pal_raw,
+        colormap,
+        light_lut,
+        textures: Vec.with_capacity<Texture>(128u64),
+        tex_names: Vec.with_capacity<str>(128u64),
+        flats: Vec.with_capacity<Flat>(64u64),
+        sprites: Vec.with_capacity<PatchTex>(512u64),
+        sprite_names: Vec.with_capacity<str>(512u64),
+        ui: Vec.with_capacity<PatchTex>(512u64),
+        ui_names: Vec.with_capacity<str>(512u64),
+        sky_tex: -1i32,
+    }
+    if has_pal {
+        build_textures(w, mut assets)
+        build_flats(w, mut assets)
+        build_sprites(w, mut assets)
+        build_ui(w, mut assets)
+        assets.sky_tex = find_tex(assets, "SKY1")
+    }
+    assets
+}
+
+pub fn find_tex(a: Assets, name: str) -> i32 {
+    find_in_names(a.tex_names, name)
+}
+
+pub fn find_flat(a: Assets, name: str) -> i32 {
+    let i: u64 = 0
+    let n = a.flats.len()
+    while i < n {
+        if a.flats[i].name == name { return i.to_i32() }
+        i += 1
+    }
+    -1i32
+}
+
+pub fn find_ui(a: Assets, name: str) -> i32 {
+    find_in_names(a.ui_names, name)
+}
+
+/// Finds the sprite patch for sprites `<4-char name><frame letter><rotation 1..8>`,
+/// honouring DOOM's 8-character shared rotation lumps such as `TROOA2A8`.
+pub fn find_sprite(a: Assets, spr: str, frame: u8, rot: u8) -> i32 {
+    if spr.len() < 4u64 { return -1i32 }
+    let fc = (65u32 + frame.to_u32()).to_u8()
+    let rc = (48u32 + rot.to_u32()).to_u8()
+    let s0 = spr.byte(0u64)
+    let s1 = spr.byte(1u64)
+    let s2 = spr.byte(2u64)
+    let s3 = spr.byte(3u64)
+    let i: u64 = 0
+    let n = a.sprite_names.len()
+    while i < n {
+        let nm = a.sprite_names[i]
+        let l = nm.len()
+        if l >= 6u64 && nm.byte(0u64) == s0 && nm.byte(1u64) == s1 && nm.byte(2u64) == s2 && nm.byte(3u64) == s3 && nm.byte(4u64) == fc {
+            if nm.byte(5u64) == rc { return i.to_i32() }
+            if l >= 8u64 && nm.byte(6u64) == fc && nm.byte(7u64) == rc { return i.to_i32() }
+        }
+        i += 1
+    }
+    -1i32
+}
