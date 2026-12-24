@@ -1,6 +1,11 @@
-// Vanilla DOOM 1.10 simulation core (mobj thinker, map spawning, movement,
-// state machines, actions, weapons, pickups and AI) ported function-for-function
-// from linuxdoom-1.10. Data tables live in doomdata.blood.
+// SPDX-License-Identifier: GPL-2.0-only
+// BOOM — vanilla DOOM 1.10 simulation core in Blood.
+// Translated/adapted from id Software's linuxdoom-1.10 source.
+// Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) ZeniMax Media Inc.
+// Copyright (C) 2026 dynodevv (Blood translation/adaptation).
+// Licensed under the GNU General Public License version 2 (see LICENSE and NOTICE).
+// Changes: translated from C to Blood and adapted for BOOM, 2026.
+// Data tables live in doomdata.blood.
 namespace boom
 
 pub const DI_EAST: i32 = 0i32

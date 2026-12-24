@@ -1,4 +1,8 @@
-// Game state machine, player, physics, triggers, doors/lifts, weapons and pickups.
+// SPDX-License-Identifier: GPL-2.0-only
+// BOOM — game state machine, player, physics, triggers, doors/lifts, weapons and pickups.
+// Includes DOOM simulation logic translated/adapted from id Software's linuxdoom-1.10 source.
+// Copyright (C) 1993-1996 id Software, Inc.; Copyright (C) ZeniMax Media Inc.
+// Copyright (C) 2026 dynodevv. Licensed under GNU GPL version 2 (see LICENSE and NOTICE).
 namespace boom
 
 pub const MODE_TITLE: u8 = 0u8

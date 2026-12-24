@@ -1,0 +1,14 @@
+DOOM1.WAD — Shareware DOOM Episode 1
+====================================
+
+DOOM1.WAD is the shareware episode of DOOM.
+
+Copyright (C) 1993 id Software, Inc. All rights reserved.
+DOOM is a trademark of id Software LLC, a ZeniMax Media company.
+
+This file is the original, unmodified shareware DOOM1.WAD and is included in
+BOOM release archives for free redistribution under id Software's shareware
+terms. It is NOT covered by BOOM's GPLv2 license.
+
+If you do not wish to use the bundled shareware WAD, you can remove it and
+supply your own legally obtained DOOM1.WAD or Freedoom's freedoom1.wad.

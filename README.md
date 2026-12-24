@@ -1,15 +1,18 @@
 # BOOM — DOOM rewritten in Blood
 
-**BOOM** (Blood DOOM) is DOOM, rewritten from scratch in the [Blood](https://blood-lang.org)
+**BOOM** (Blood DOOM) is DOOM, rewritten in the [Blood](https://blood-lang.org)
 programming language. It loads the original DOOM WAD format and renders its maps, textures, flats,
 sprites, palette, colormap and sky with a pure-Blood software renderer and game simulation. SDL2 is
 used only as a thin host shim for a window, input events, and an audio device.
 
 ![Title screen](docs/screenshot-title.png)
 
-> BOOM is an independent rewrite. No DOOM source code is compiled or linked into BOOM, and no DOOM
-> assets are included in this repository. Release archives bundle the freely redistributable
-> shareware `DOOM1.WAD` and SDL2 runtime libraries so they run out of the box.
+> BOOM is an independent project, not affiliated with or endorsed by id Software or ZeniMax Media.
+> Its DOOM 1.10 simulation core is a Blood translation/adaptation of id Software's GPLv2-released
+> DOOM source code, so BOOM is distributed under the GNU General Public License version 2 (see
+> `LICENSE` and `NOTICE`). No DOOM assets are included in this source repository; release archives
+> bundle the freely redistributable shareware `DOOM1.WAD` under id Software's shareware terms and
+> the SDL2 runtime under its zlib license.
 
 ## Download v0.1.0
 
@@ -21,7 +24,9 @@ GitHub Releases ships ready-to-run archives for:
 | macOS arm64 | `boom-0.1.0-macos-arm64.tar.gz` | Apple Silicon, macOS 15+. SDL2.framework is bundled. |
 | Windows x86-64 | `boom-0.1.0-windows-x86_64.zip` | Windows 10/11 x86-64. SDL2.dll is bundled. |
 
-Each archive contains the game binary, `doom1.wad`, `README.md`, `LICENSE`, and the SDL2 runtime.
+Each archive contains the game binary, `doom1.wad`, `README.md`, `LICENSE` (GPLv2), `NOTICE`,
+`SHAREWARE_NOTICE.txt`, `licenses/` (SDL2, Blood runtime and shareware-WAD notices), and the SDL2
+runtime.
 Unpack it and run `./boom` (Linux/macOS) or `boom.exe` (Windows).
 
 The Linux and Windows binaries are built and smoke-tested in this environment (Windows under
@@ -207,8 +212,16 @@ The WAD-backed tests use `doom1.wad` from the repo root when present (`scripts/f
 
 ## License and credits
 
-BOOM's source is MIT-licensed (see `LICENSE`). DOOM is a trademark of id Software LLC, a ZeniMax
-Media company; DOOM and its assets remain the property of their owners. BOOM ships no DOOM assets
-in its source repository. Release archives bundle the shareware `DOOM1.WAD`, which is
-redistributable under id Software's shareware terms, plus SDL2 under its zlib license. Thanks to id
-Software for DOOM and to the Blood project for the language and toolchain.
+BOOM is free software: you can redistribute it and/or modify it under the terms of the **GNU
+General Public License, version 2** (see `LICENSE`). Portions of the code, including
+`src/doom.blood`, `src/doomdata.blood` and the DOOM simulation logic in `src/game.blood`, are
+translated/adapted from id Software's GPLv2 `linuxdoom-1.10` source. See `NOTICE` for the full
+attribution and modification notice, and `licenses/` for the bundled third-party licenses.
+
+DOOM is a trademark of id Software LLC, a ZeniMax Media company; DOOM and its assets remain the
+property of their owners. BOOM's source repository ships no DOOM assets. Release archives bundle
+the original, unmodified shareware `DOOM1.WAD`, which is redistributable under id Software's
+shareware terms and is not covered by BOOM's GPLv2 license (`licenses/DOOM1_WAD_NOTICE.txt`), plus
+SDL2 under its zlib license (`licenses/SDL2.txt`) and the Blood runtime under the MIT license
+(`licenses/Blood.txt`). Thanks to id Software for DOOM and to the Blood project for the language
+and toolchain.
