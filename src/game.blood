@@ -211,6 +211,8 @@ pub struct Game {
 }
 
 pub fn game_new(w: Wad) -> Game {
+    let snd = sound_load(w)
+    music_start(mut snd, w, "D_INTRO")
     Game {
         mode: MODE_TITLE,
         paused: false, menu_sel: 0i32, pause_sel: 0i32, dead_sel: 0i32, dead_tics: 0i32, difficulty: 2i32,
@@ -222,7 +224,7 @@ pub fn game_new(w: Wad) -> Game {
         projectiles: Vec.with_capacity<Projectile>(32u64),
         effects: Vec.with_capacity<Effect>(64u64),
         movers: Vec.with_capacity<Mover>(64u64),
-        snd: sound_load(w),
+        snd: move snd,
         message: "", message_tics: 0i32,
         tic: 0u32, level_tics: 0u32,
         kills: 0i32, total_kills: 0i32, items: 0i32, total_items: 0i32,
@@ -414,6 +416,8 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
     }
     g.mode = MODE_PLAY
     level_set_message(mut g, name)
+    let song = "D_${name}"
+    music_start(mut g.snd, w, song)
 }
 
 fn spawn_pickup(mut g: Game, m: Map, kind: u8, sub: u8, amount: i32, spr_name: str, count_item: bool, x: f64, y: f64) {
@@ -1613,6 +1617,7 @@ pub fn damage_player(mut g: Game, dmg_in: i32, sx: f64, sy: f64) {
         g.dead_tics = 0i32
         g.dead_sel = 0i32
         g.paused = false
+        music_stop(mut g.snd)
         sound_play(mut g.snd, "PDIEHI")
     }
     g.player = p
@@ -1949,9 +1954,9 @@ fn sector_effects(mut g: Game, mut m: Map) {
 }
 
 pub fn finish_level(mut g: Game, w: Wad, a: Assets, mut m: Map) {
-    let _ = w
     let _ = a
     let _ = m
+    music_start(mut g.snd, w, "D_INTER")
     g.mode = MODE_INTER
     g.inter_tics = 0i32
     g.paused = false
@@ -2195,6 +2200,7 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
                     g.paused = false
                     g.mode = MODE_TITLE
                     g.menu_sel = 0i32
+                    music_start(mut g.snd, w, "D_INTRO")
                 }
             }
         } else {
@@ -2212,10 +2218,12 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
                 } else {
                     g.mode = MODE_TITLE
                     g.menu_sel = 0i32
+                    music_start(mut g.snd, w, "D_INTRO")
                 }
             } else if key_hit(inp, KEY_ESC) {
                 g.mode = MODE_TITLE
                 g.menu_sel = 0i32
+                music_start(mut g.snd, w, "D_INTRO")
             }
         }
     } else if g.mode == MODE_INTER {
@@ -2228,6 +2236,7 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
             } else {
                 g.mode = MODE_VICTORY
                 g.victory_tics = 0i32
+                music_start(mut g.snd, w, "D_VICTOR")
             }
         }
     } else if g.mode == MODE_VICTORY {
@@ -2235,6 +2244,7 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
         if g.victory_tics > 15i32 && (key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE) || key_hit(inp, KEY_ESC)) {
             g.mode = MODE_TITLE
             g.menu_sel = 0i32
+            music_start(mut g.snd, w, "D_INTRO")
         }
     }
 }

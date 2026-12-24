@@ -1,0 +1,274 @@
+// MUS music parser and a small real-time wavetable/noise synthesizer.
+namespace boom
+
+@derive(Copy)
+pub struct MusEvent {
+    pub at: u64
+    pub kind: u8
+    pub chan: u8
+    pub a: u8
+    pub b: u8
+}
+
+@derive(Copy)
+pub struct MusChan {
+    pub active: bool
+    pub note: u8
+    pub freq: f64
+    pub vol: f64
+    pub env: f64
+    pub phase: f64
+    pub wave: u8
+    pub perc: bool
+}
+
+pub struct MusicPlayer {
+    pub active: bool
+    pub events: Vec<MusEvent>
+    pub pos: u64
+    pub elapsed: u64
+    pub total: u64
+    pub chans: Vec<MusChan>
+    pub noise: u32
+    pub freqs: Vec<f64>
+    pub last_played: str
+}
+
+pub fn music_new() -> MusicPlayer {
+    let freqs = Vec.with_capacity<f64>(128u64)
+    let f = 8.175798915643707f64
+    for _ in 0i32..128i32 {
+        freqs.push(f)
+        f *= 1.0594630943592953f64
+    }
+    let chans = Vec.with_capacity<MusChan>(16u64)
+    for _ in 0i32..16i32 {
+        chans.push(MusChan { active: false, note: 0u8, freq: 0.0, vol: 0.0, env: 0.0, phase: 0.0, wave: 0u8, perc: false })
+    }
+    MusicPlayer {
+        active: false, events: Vec.with_capacity<MusEvent>(256u64), pos: 0u64, elapsed: 0u64, total: 0u64,
+        chans, noise: 2463534242u32, freqs, last_played: "",
+    }
+}
+
+fn mus_is_magic(data: [u8], off: u64) -> bool {
+    data[off] == 77u8 && data[off + 1u64] == 85u8 && data[off + 2u64] == 83u8 && data[off + 3u64] == 26u8
+}
+
+fn music_parse(w: Wad, name: str, mut mp: MusicPlayer) {
+    mp.events.clear()
+    mp.active = false
+    mp.pos = 0u64; mp.elapsed = 0u64; mp.total = 0u64
+    let ci: u64 = 0
+    while ci < mp.chans.len() {
+        mp.chans[ci].active = false
+        ci += 1u64
+    }
+    let li = wad_find(w, name)
+    if li < 0 { return }
+    let lump = w.lumps[li.to_u64()]
+    if lump.size < 16u32 { return }
+    let off = lump.off.to_u64()
+    let size = lump.size.to_u64()
+    if !mus_is_magic(w.data, off) { return }
+    let scorelen = rd_u16(w.data, off + 4u64).to_u64()
+    let scorestart = rd_u16(w.data, off + 6u64).to_u64()
+    let p = off + scorestart
+    let end = p + scorelen
+    if end > off + size { end = off + size }
+    let tick: u64 = 0
+    let guard: u32 = 0u32
+    while p < end && guard < 40000u32 {
+        guard += 1u32
+        let b = w.data[p]
+        p += 1
+        let typ = (b & 112u8) >> 4u8
+        let chan = b & 15u8
+        let last = (b & 128u8) != 0u8
+        let kind = 3u8
+        let a: u8 = 0u8
+        let bv: u8 = 0u8
+        if typ == 0u8 {
+            if p >= end { break }
+            a = w.data[p] & 127u8
+            p += 1
+            kind = 0u8
+        } else if typ == 1u8 {
+            if p >= end { break }
+            a = w.data[p]
+            p += 1
+            kind = 1u8
+            if (a & 128u8) != 0u8 {
+                a = a & 127u8
+                if p >= end { break }
+                bv = w.data[p] & 127u8
+                p += 1
+            } else {
+                bv = 100u8
+            }
+        } else if typ == 2u8 {
+            if p >= end { break }
+            p += 1
+        } else if typ == 3u8 {
+            if p >= end { break }
+            p += 1
+        } else if typ == 4u8 {
+            if p + 1 >= end { break }
+            a = w.data[p]
+            bv = w.data[p + 1]
+            p += 2
+            kind = 2u8
+        } else if typ == 6u8 {
+            break
+        }
+        if kind == 0u8 || kind == 1u8 || (kind == 2u8 && a == 2u8) {
+            let at = (tick * 11025u64) / 140u64
+            mp.events.push(MusEvent { at, kind, chan, a, b: bv })
+        }
+        if last {
+            let delta: u64 = 0
+            let done = false
+            let dguard: u32 = 0u32
+            while p < end && !done && dguard < 8u32 {
+                dguard += 1u32
+                let d = w.data[p]
+                p += 1
+                delta = delta * 128u64 + (d & 127u8).to_u64()
+                if (d & 128u8) == 0u8 { done = true }
+            }
+            tick += delta
+        }
+    }
+    if mp.events.len() == 0u64 { return }
+    let last_at = mp.events[mp.events.len() - 1u64].at
+    mp.total = last_at + 22050u64
+    if mp.total < 11025u64 * 4u64 { mp.total = 11025u64 * 4u64 }
+    mp.active = true
+    mp.last_played = name.clone()
+}
+
+pub fn music_start(mut snd: SoundBank, w: Wad, name: str) {
+    if snd.music.last_played == name && snd.music.active { return }
+    music_parse(w, name, mut snd.music)
+}
+
+pub fn music_stop(mut snd: SoundBank) {
+    snd.music.active = false
+    snd.music.last_played = ""
+    let i: u64 = 0
+    while i < snd.music.chans.len() {
+        snd.music.chans[i].active = false
+        i += 1u64
+    }
+}
+
+fn music_apply(mut mp: MusicPlayer, ev: MusEvent) {
+    let ci = ev.chan.to_u64()
+    if ci >= 16u64 { return }
+    if ev.kind == 1u8 {
+        let c = mp.chans[ci]
+        c.active = true
+        c.note = ev.a
+        let nt = ev.a.to_u64()
+        c.freq = if nt < 128u64 { mp.freqs[nt] } else { 440.0 }
+        c.vol = ev.b.to_f64() / 127.0
+        c.env = 0.0
+        c.phase = 0.0
+        c.perc = ev.chan == 15u8
+        if c.perc {
+            c.wave = 5u8
+            c.env = 1.0
+        } else {
+            // Assign timbres that give bass, lead and chords distinct colour.
+            let m = ev.chan % 6u8
+            if m == 0u8 { c.wave = 4u8 }
+            else if m == 1u8 { c.wave = 0u8 }
+            else if m == 2u8 { c.wave = 1u8 }
+            else if m == 3u8 { c.wave = 2u8 }
+            else if m == 4u8 { c.wave = 0u8 }
+            else { c.wave = 1u8 }
+        }
+        mp.chans[ci] = c
+    } else if ev.kind == 0u8 {
+        let c = mp.chans[ci]
+        if c.active && c.note == ev.a {
+            // Quick release via volume target; retire on next note.
+            c.vol = c.vol * 0.35
+            if c.vol < 0.03 { c.active = false }
+            mp.chans[ci] = c
+        }
+    } else if ev.kind == 2u8 && ev.a == 2u8 {
+        let c = mp.chans[ci]
+        let v = ev.b.to_f64() / 127.0
+        if !c.perc { c.vol = v }
+        mp.chans[ci] = c
+    }
+}
+
+fn wave_sample(wave: u8, phase: f64) -> f64 {
+    if wave == 0u8 { if phase < 0.5 { 1.0 } else { -1.0 } }
+    else if wave == 1u8 { 4.0 * f64_abs(phase - 0.5) - 1.0 }
+    else if wave == 2u8 { 2.0 * phase - 1.0 }
+    else if wave == 4u8 { if phase < 0.25 { 1.0 } else { -1.0 } }
+    else { 1.0 }
+}
+
+pub fn music_mix(mut mp: MusicPlayer, mut out: Vec<i16>, count: u64) {
+    if !mp.active { return }
+    let k: u64 = 0
+    while k < count {
+        // Fire all events due at this sample.
+        let guard: u32 = 0u32
+        while mp.pos < mp.events.len() && mp.elapsed >= mp.events[mp.pos].at && guard < 64u32 {
+            guard += 1u32
+            let ev = mp.events[mp.pos]
+            music_apply(mut mp, ev)
+            mp.pos += 1u64
+        }
+        let sum = 0.0f64
+        let ci: u64 = 0
+        while ci < 16u64 {
+            let c = mp.chans[ci]
+            if c.active {
+                if c.perc {
+                    // White-noise percussion with a fast exponential decay.
+                    let x = mp.noise
+                    let x1 = x ^ (x << 13u32)
+                    let x2 = x1 ^ (x1 >> 17u32)
+                    let x3 = x2 ^ (x2 << 5u32)
+                    mp.noise = x3
+                    let nv = ((x3 & 65535u32).to_f64() / 32768.0) - 1.0
+                    sum += nv * c.env * c.vol * 0.30
+                    let nc = c
+                    nc.env = c.env * 0.9990
+                    if nc.env < 0.004 { nc.active = false }
+                    mp.chans[ci] = nc
+                } else {
+                    let s = wave_sample(c.wave, c.phase)
+                    let nc = c
+                    nc.env = c.env + (1.0 - c.env) * 0.002
+                    nc.phase = c.phase + c.freq / 11025.0
+                    if nc.phase >= 1.0 { nc.phase -= 1.0 }
+                    mp.chans[ci] = nc
+                    sum += s * nc.env * c.vol * 0.115
+                }
+            }
+            ci += 1u64
+        }
+        let add = (sum * 32767.0).to_i64()
+        let cur = out[k].to_i64() + add
+        let clamped = if cur > 32767i64 { 32767i64 } else if cur < -32768i64 { -32768i64 } else { cur }
+        out[k] = clamped.to_i16()
+        k += 1u64
+        mp.elapsed += 1u64
+        if mp.elapsed >= mp.total {
+            mp.elapsed = 0u64
+            mp.pos = 0u64
+            let r: u64 = 0
+            while r < 16u64 {
+                mp.chans[r].active = false
+                r += 1u64
+            }
+        }
+    }
+}

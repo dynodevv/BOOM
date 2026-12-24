@@ -401,7 +401,8 @@ fn draw_help(mut fb: Vec<u32>, g: Game, a: Assets) {
         let _ = draw_text_shadow(mut fb, a, 20i32, 68i32, "1-6 - WEAPONS   TAB - AUTOMAP")
         let _ = draw_text_shadow(mut fb, a, 20i32, 84i32, "ESC - PAUSE")
     }
-    draw_text_centered(mut fb, a, 160i32, 186i32, "PRESS ENTER TO RETURN")
+    fill_box(mut fb, 0i32, 186i32, 320i32, 14i32, 0xFF080808u32)
+    draw_text_centered(mut fb, a, 160i32, 190i32, "PRESS ENTER TO RETURN")
 }
 
 fn clock_text(tics: i32) -> str {
@@ -534,7 +535,7 @@ pub fn game_render(mut fb: Vec<u32>, mut zbuf: Vec<u32>, g: Game, w: Wad, a: Ass
     let drop = if g.mode == MODE_DEAD { clamp_f64(g.dead_tics.to_f64() * 0.5, 0.0, 24.0) } else { 0.0 }
     let cam = Camera {
         x: p.x, y: p.y, z: p.view_z - drop, angle: p.angle,
-        view_h: VIEW_H, cy: VIEW_CY, focal: FOCAL, sector: p.sector,
+        view_h: VIEW_H, cy: VIEW_CY, focal: FOCAL, sector: p.sector, tic: g.tic,
     }
     if g.mode == MODE_PLAY && g.automap {
         draw_automap(mut fb, g, a, m)

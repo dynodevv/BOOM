@@ -360,3 +360,112 @@ test "light_level stays in colormap range and gets darker with distance" {
     assert bright <= near
     }
 }
+
+test "MUS music parses and synthesizes audible samples" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let sb = sound_load(wad)
+    music_start(mut sb, wad, "D_E1M1")
+    assert sb.music.active
+    assert sb.music.events.len() > 100u64
+    let out = Vec.filled(2048u64, 0i16)
+    music_mix(mut sb.music, mut out, 2048u64)
+    let nz: u64 = 0
+    let i: u64 = 0
+    while i < 2048u64 {
+        if out[i] != 0i16 { nz += 1u64 }
+        i += 1u64
+    }
+    assert nz > 100u64
+    let sb2 = sound_load(wad)
+    sound_play(mut sb2, "PISTOL")
+    let out2 = Vec.filled(512u64, 0i16)
+    mix_chunk(mut sb2, mut out2, 512u64)
+    let nz2: u64 = 0
+    i = 0u64
+    while i < 512u64 {
+        if out2[i] != 0i16 { nz2 += 1u64 }
+        i += 1u64
+    }
+    assert nz2 > 100u64
+    }
+}
+
+test "E1M3 stairs special and E1M2 walk-over platform create movers" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M3", 2i32, true)
+    let li: i64 = -1i64
+    let i: u64 = 0
+    while i < map.lines.len() {
+        if map.lines[i].special == 8i32 && li < 0i64 { li = i.to_i64() }
+        i += 1u64
+    }
+    assert li >= 0i64
+    cross_special(mut g, assets, mut map, li.to_u32(), 0u32)
+    let found = false
+    let mi: u64 = 0
+    while mi < g.movers.len() {
+        if g.movers[mi].active && g.movers[mi].kind == M_FLOOR { found = true }
+        mi += 1u64
+    }
+    assert found
+    // E1M2 walk-over platform (special 88).
+    game_start_level(mut g, wad, assets, mut map, "E1M2", 2i32, true)
+    li = -1i64
+    i = 0u64
+    while i < map.lines.len() {
+        if map.lines[i].special == 88i32 && li < 0i64 { li = i.to_i64() }
+        i += 1u64
+    }
+    assert li >= 0i64
+    cross_special(mut g, assets, mut map, li.to_u32(), 0u32)
+    found = false
+    mi = 0u64
+    while mi < g.movers.len() {
+        if g.movers[mi].active && g.movers[mi].kind == M_PLAT { found = true }
+        mi += 1u64
+    }
+    assert found
+    }
+}
+
+test "rocket launcher fires a projectile that explodes and damages enemies" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    let p = g.player
+    let dirx = std.f64.cos(p.angle)
+    let diry = std.f64.sin(p.angle)
+    spawn_enemy(mut g, map, EK_IMP, p.x + dirx * 110.0, p.y + diry * 110.0, 0.0)
+    let ei = g.enemies.len() - 1u64
+    g.player.weapons = 63u32
+    g.player.weapon = W_ROCKET
+    g.player.ammo[2u64] = 5i32
+    g.player.weapon_cd = 0i32
+    fire_weapon(mut g, wad, assets, mut map)
+    assert g.player.ammo[2u64] == 4i32
+    assert g.projectiles.len() > 0u64
+    let inp = input_empty()
+    let t: u32 = 0u32
+    while t < 20u32 {
+        update_projectiles(mut g, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.enemies[ei].health < 60i32
+    // Player can take splash damage from their own rocket at this close range, but must not trap.
+    assert g.player.health <= 100i32
+    }
+}

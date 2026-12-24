@@ -138,6 +138,20 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             if play_name.len() > 0u64 {
                 game_start_level(mut g, wad, assets, mut map, play_name, skill, true)
             }
+            if arg_after(args, "--cam") is .Some(cs) {
+                let parts = cs.split(",")
+                if parts.len() == 3u64 {
+                    let cx = std.num.parse_f64(parts[0u64]) ?? 0.0
+                    let cy = std.num.parse_f64(parts[1u64]) ?? 0.0
+                    let ca = std.num.parse_f64(parts[2u64]) ?? 0.0
+                    g.player.x = cx; g.player.y = cy
+                    g.player.angle = deg_to_rad(ca)
+                    let sec = point_sector(map, cx, cy)
+                    g.player.sector = sec
+                    g.player.z = map.sectors[sec.to_u64()].floor_now
+                    g.player.view_z = g.player.z + 41.0
+                }
+            }
             let n: u64 = 0u64
             while n < ticks {
                 let inp = input_empty()
@@ -149,6 +163,30 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                 }
                 game_update(mut g, inp, wad, assets, mut map)
                 n += 1u64
+            }
+            if arg_after(args, "--screen") is .Some(scr) {
+                if scr == "inter" {
+                    if map.lines.len() == 0u64 { game_start_level(mut g, wad, assets, mut map, "E1M1", skill, true) }
+                    g.kills = 37i32; g.items = 41i32; g.secrets = 1i32
+                    finish_level(mut g, wad, assets, mut map)
+                    g.inter_tics = 24i32
+                } else if scr == "victory" {
+                    g.mode = MODE_VICTORY
+                    g.victory_tics = 24i32
+                } else if scr == "help" {
+                    g.mode = MODE_HELP
+                    g.help_return = MODE_TITLE
+                } else if scr == "dead" {
+                    if map.lines.len() == 0u64 { game_start_level(mut g, wad, assets, mut map, "E1M1", skill, true) }
+                    g.player.dead = true; g.player.health = 0i32
+                    g.mode = MODE_DEAD; g.dead_tics = 32i32; g.dead_sel = 0i32
+                } else if scr == "pause" {
+                    if map.lines.len() == 0u64 { game_start_level(mut g, wad, assets, mut map, "E1M1", skill, true) }
+                    g.paused = true; g.pause_sel = 0i32
+                } else if scr == "automap" {
+                    if map.lines.len() == 0u64 { game_start_level(mut g, wad, assets, mut map, "E1M1", skill, true) }
+                    g.automap = true
+                }
             }
             game_render(mut fb, mut zbuf, g, wad, assets, map)
             if arg_after(args, "--screenshot") is .Some(shot) {

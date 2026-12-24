@@ -18,6 +18,7 @@ pub struct Camera {
     pub cy: f64
     pub focal: f64
     pub sector: i32
+    pub tic: u32
 }
 
 @derive(Copy)
@@ -217,6 +218,23 @@ fn draw_sky(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, cam: Camera) {
     }
 }
 
+fn anim_flat(a: Assets, idx: i32, tic: u32) -> i32 {
+    if idx < 0 || idx.to_u64() >= a.flats.len() { return idx }
+    let nm = a.flats[idx.to_u64()].name
+    if nm == "NUKAGE1" || nm == "FWATER1" || nm == "LAVA1" || nm == "BLOOD1" {
+        let base = "NUKAGE"
+        let frames = 3u32
+        if nm == "FWATER1" { base = "FWATER"; frames = 4u32 }
+        else if nm == "LAVA1" { base = "LAVA"; frames = 4u32 }
+        else if nm == "BLOOD1" { base = "BLOOD"; frames = 3u32 }
+        let fr = ((tic / 8u32) % frames) + 1u32
+        let want = "${base}${fr}"
+        let r = find_flat(a, want)
+        if r >= 0 { return r }
+    }
+    idx
+}
+
 /// Renders sky, all wall/floor/ceiling columns, and depth. Sprites are drawn afterwards.
 pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam: Camera) {
     draw_sky(mut fb, mut zbuf, a, cam)
@@ -288,11 +306,13 @@ pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam
             let s = m.sectors[seg.sector.to_u64()]
             // Ceiling plane (sky is already in the background).
             if s.ceil_tex != SKY_FLAT {
-                draw_plane_col(mut fb, mut zbuf, a, s.ceil_tex, x, rdx, rdy, seg.t_in, seg.t_out, s.ceil_now, s.light_now, cam)
+                let cf = anim_flat(a, s.ceil_tex, cam.tic)
+                draw_plane_col(mut fb, mut zbuf, a, cf, x, rdx, rdy, seg.t_in, seg.t_out, s.ceil_now, s.light_now, cam)
             }
             // Floor plane.
             if s.floor_tex != SKY_FLAT {
-                draw_plane_col(mut fb, mut zbuf, a, s.floor_tex, x, rdx, rdy, seg.t_in, seg.t_out, s.floor_now, s.light_now, cam)
+                let ff = anim_flat(a, s.floor_tex, cam.tic)
+                draw_plane_col(mut fb, mut zbuf, a, ff, x, rdx, rdy, seg.t_in, seg.t_out, s.floor_now, s.light_now, cam)
             }
             if seg.line >= 0 {
                 let li = seg.line.to_u32()
@@ -305,7 +325,7 @@ pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam
                     let wyp = cam.y + t * rdy
                     let along = ((wxp - l.x1) * l.dx + (wyp - l.y1) * l.dy) / (if l.len > 0.0 { l.len } else { 1.0 })
                     let u_world = if seg.cur_side == 0 { along } else { l.len - along }
-                    let u_all = u_world + sd.texoff
+                    let u_all = u_world + sd.texoff + (if l.special == 48i32 { cam.tic.to_f64() * 0.75 } else { 0.0 })
                     // Keep fractional coordinate; draw_wall_region takes integer column in texels modulo width.
                     let f_light = s.light_now
                     if l.y1 == l.y2 { f_light -= 16 } else if l.x1 == l.x2 { f_light += 16 }
