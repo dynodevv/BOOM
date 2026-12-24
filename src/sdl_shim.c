@@ -53,6 +53,7 @@ void boom_sdl_shutdown(void) {
 }
 
 int boom_sdl_present(const uint32_t *px, size_t len) {
+    // len is the number of u32 pixels.
     if (!g_tex || !g_ren || !px) return -1;
     if (len < (size_t)g_w * (size_t)g_h) return -2;
     SDL_UpdateTexture(g_tex, NULL, px, g_w * 4);
@@ -153,9 +154,10 @@ int boom_sdl_audio_open(uint32_t freq, uint32_t samples) {
     return 0;
 }
 
-int boom_sdl_audio_queue(const int16_t *pcm, size_t len_bytes) {
+// Blood passes slice lengths as element counts: len_elems is the number of int16 samples.
+int boom_sdl_audio_queue(const int16_t *pcm, size_t len_elems) {
     if (!g_audio_ok) return -1;
-    if (SDL_QueueAudio(g_audio, pcm, (Uint32)len_bytes) != 0) return -2;
+    if (SDL_QueueAudio(g_audio, pcm, (Uint32)(len_elems * sizeof(int16_t))) != 0) return -2;
     return 0;
 }
 

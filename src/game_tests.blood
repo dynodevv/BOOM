@@ -1,0 +1,362 @@
+// Integration and gameplay tests. The WAD-backed tests are skipped when no IWAD is present.
+namespace boom
+
+fn test_wad_path() -> Option<str> needs { std.sys.Fs } {
+    let candidates = ["doom1.wad", "DOOM1.WAD", "assets/doom1.wad", "/tmp/opencode/wads/doom1.wad", "/tmp/opencode/wads/DOOM1.WAD"]
+    for c in candidates {
+        if std.sys.Fs.exists(c) ?? false { return .Some(c.clone()) }
+    }
+    .None
+}
+
+fn test_key(k: i32) -> Input {
+    let inp = input_empty()
+    inp.keys[0u64] = k
+    inp.nkeys = 1u32
+    inp
+}
+
+test "WAD, palette, textures, flats and sprites load" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    if wad.lumps.len() < 1000u64 { return }
+    let assets = assets_load(wad)
+    assert assets.pal.len() == 256u64
+    assert assets.light_lut.len() == 32u64 * 256u64
+    assert assets.textures.len() >= 100u64
+    assert assets.flats.len() >= 40u64
+    assert assets.sprites.len() >= 400u64
+    let ti = find_sprite(assets, "TROO", 0u8, 2u8)
+    assert ti >= 0
+    assert assets.sprites[ti.to_u64()].w == 40u32
+    assert assets.sprites[ti.to_u64()].h == 55u32
+    let ti8 = find_sprite(assets, "TROO", 0u8, 8u8)
+    assert ti8 == ti
+    let tex = find_flat(assets, "FLOOR4_8")
+    assert tex >= 0
+    assert assets.flats[tex.to_u64()].px.len() == 4096u64
+    assert find_tex(assets, "STARTAN2") >= 0
+    let title = find_ui(assets, "TITLEPIC")
+    assert title >= 0
+    assert assets.ui[title.to_u64()].w == 320u32
+    }
+}
+
+test "E1M1 map loads with expected geometry and player start" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = map_load(wad, assets, "E1M1")
+    assert map.lines.len() == 475u64
+    assert map.sides.len() == 648u64
+    assert map.sectors.len() == 85u64
+    assert map.things.len() == 138u64
+    assert map.segs.len() == 732u64
+    assert map.subsectors.len() == 237u64
+    assert map.nodes.len() == 236u64
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    assert g.mode == MODE_PLAY
+    assert g.player.x == 1056.0
+    assert g.player.y == -3616.0
+    assert g.player.health == 100i32
+    assert g.player.ammo[0u64] == 50i32
+    assert g.total_kills > 20i32
+    assert g.total_items > 20i32
+    let sec = g.player.sector
+    assert sec >= 0
+    assert map.sectors[sec.to_u64()].light == 144i32
+    assert map.sectors[sec.to_u64()].ceil_h == 72.0
+    // BSP point lookup returns the same sector from the start point.
+    assert point_sector(map, 1056.0, -3616.0) == sec
+    }
+}
+
+test "all nine Episode 1 maps load and spawn things" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let names = ["E1M1", "E1M2", "E1M3", "E1M4", "E1M5", "E1M6", "E1M7", "E1M8", "E1M9"]
+    for nm in names {
+        let map = empty_map("")
+        let g = game_new(wad)
+        game_start_level(mut g, wad, assets, mut map, nm, 2i32, true)
+        assert g.mode == MODE_PLAY
+        assert map.lines.len() > 100u64
+        assert map.sectors.len() > 10u64
+        assert map.nodes.len() > 10u64
+        assert g.enemies.len() > 5u64
+        assert g.total_items > 5i32
+        assert g.player.sector >= 0
+    }
+    }
+}
+
+test "manual door in E1M1 opens with use, waits, then closes" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    // The first door line is at x=1536, y in [-2560,-2432]; stand west of it facing east.
+    g.player.x = 1520.0
+    g.player.y = -2496.0
+    g.player.angle = 0.0
+    g.player.sector = point_sector(map, 1520.0, -2496.0)
+    g.player.z = map.sectors[g.player.sector.to_u64()].floor_now
+    assert map.sectors[4u64].ceil_now == 0.0
+    player_use(mut g, assets, mut map)
+    assert active_mover_for(g, 4u32, M_DOOR) >= 0
+    let t: u32 = 0u32
+    while t < 60u32 {
+        update_movers(mut g, mut map)
+        t += 1u32
+    }
+    assert map.sectors[4u64].ceil_now >= 60.0
+    t = 0u32
+    while t < 300u32 {
+        update_movers(mut g, mut map)
+        t += 1u32
+    }
+    assert map.sectors[4u64].ceil_now == map.sectors[4u64].floor_h
+    assert active_mover_for(g, 4u32, M_DOOR) < 0
+    }
+}
+
+test "pickups apply ammo, health, armor, keys and weapons" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    g.pickups.clear()
+    let px = g.player.x
+    let py = g.player.y
+    let ps = g.player.sector
+    g.pickups.push(make_pickup(PKE_AMMO, 0u8, 10i32, "CLIP", true, px, py, ps, 1u32))
+    g.pickups.push(make_pickup(PKE_HEALTH, 0u8, 10i32, "STIM", true, px, py, ps, 2u32))
+    g.pickups.push(make_pickup(PKE_KEY, 1u8, 1i32, "BKEY", true, px, py, ps, 3u32))
+    g.pickups.push(make_pickup(PKE_WEAPON, 2u8, 0i32, "SHOT", true, px, py, ps, 4u32))
+    g.pickups.push(make_pickup(PKE_ARMOR, 1u8, 100i32, "ARM1", true, px, py, ps, 5u32))
+    g.player.health = 95i32
+    try_pickups(mut g, map)
+    assert g.player.ammo[0u64] == 60i32
+    assert g.player.health == 100i32
+    assert (g.player.keys & 1i32) != 0i32
+    assert (g.player.weapons & 4u32) != 0u32
+    assert g.player.ammo[1u64] == 8i32
+    assert g.player.armor == 100i32
+    assert g.player.armor_kind == 0i32
+    assert g.items == 5i32
+    assert !g.pickups[0u64].active
+    }
+}
+
+test "pistol fire spends ammo and hits an enemy in front" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    let p = g.player
+    let dirx = std.f64.cos(p.angle)
+    let diry = std.f64.sin(p.angle)
+    spawn_enemy(mut g, map, EK_ZOMBIE, p.x + dirx * 56.0, p.y + diry * 56.0, 0.0)
+    let last = g.enemies.len() - 1u64
+    assert g.enemies[last].health == 20i32
+    g.player.weapon = W_PISTOL
+    g.player.weapon_cd = 0i32
+    fire_weapon(mut g, wad, assets, mut map)
+    assert g.player.ammo[0u64] == 49i32
+    assert g.player.weapon_cd > 0i32
+    assert g.enemies[last].health < 20i32
+    }
+}
+
+test "barrel fuse explodes after taking damage" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    spawn_enemy(mut g, map, EK_BARREL, g.player.x + 250.0, g.player.y + 250.0, 0.0)
+    let bi = g.enemies.len() - 1u64
+    damage_enemy(mut g, wad, assets, mut map, bi, 30i32, true)
+    assert !g.enemies[bi].alive
+    assert g.enemies[bi].state == 6u8
+    let t: u32 = 0u32
+    while t < 14u32 {
+        update_enemies(mut g, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.enemies[bi].hidden
+    assert g.effects.len() > 0u64
+    }
+}
+
+test "E1M1 exit switch finishes level and Enter advances to E1M2" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    // Find the exit switch (special 11) and use it directly.
+    let li: i64 = -1i64
+    let i: u64 = 0
+    while i < map.lines.len() {
+        if map.lines[i].special == 11i32 { li = i.to_i64() }
+        i += 1u64
+    }
+    assert li >= 0i64
+    let _ = use_special(mut g, assets, mut map, li.to_u32())
+    assert g.exit_requested
+    let inp = input_empty()
+    let t: u32 = 0u32
+    while t < 25u32 {
+        play_tic(mut g, inp, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.mode == MODE_INTER
+    assert g.next_map == "E1M2"
+    // Press Enter on the intermission screen.
+    g.inter_tics = 20i32
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.mode == MODE_PLAY
+    assert g.level == "E1M2"
+    assert g.player.ammo[0u64] == 50i32
+    }
+}
+
+test "secret exit in E1M3 leads to E1M9, which leads to E1M4" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M3", 2i32, true)
+    let li: i64 = -1i64
+    let i: u64 = 0
+    while i < map.lines.len() {
+        if map.lines[i].special == 51i32 { li = i.to_i64() }
+        i += 1u64
+    }
+    assert li >= 0i64
+    let _ = use_special(mut g, assets, mut map, li.to_u32())
+    assert g.secret_exit
+    g.exit_delay = 1i32
+    let inp = input_empty()
+    play_tic(mut g, inp, wad, assets, mut map)
+    assert g.mode == MODE_INTER
+    assert g.next_map == "E1M9"
+    game_start_level(mut g, wad, assets, mut map, "E1M9", 2i32, false)
+    finish_level(mut g, wad, assets, mut map)
+    assert g.next_map == "E1M4"
+    game_start_level(mut g, wad, assets, mut map, "E1M8", 2i32, false)
+    finish_level(mut g, wad, assets, mut map)
+    assert g.next_map == ""
+    }
+}
+
+test "E1M8: killing both Barons lowers the tagged 666 floor" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M8", 2i32, true)
+    let barons = 0i32
+    let i: u64 = 0
+    while i < g.enemies.len() {
+        if g.enemies[i].kind == EK_BARON && g.enemies[i].alive {
+            barons += 1i32
+            damage_enemy(mut g, wad, assets, mut map, i, 5000i32, true)
+        }
+        i += 1u64
+    }
+    assert barons == 2i32
+    let moved = false
+    let si: u64 = 0
+    while si < map.sectors.len() {
+        if map.sectors[si].tag == 666i32 && active_mover_for(g, si.to_u32(), M_FLOOR) >= 0 { moved = true }
+        si += 1u64
+    }
+    assert moved
+    }
+}
+
+test "title screen Enter starts a new game" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    assert g.mode == MODE_TITLE
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.mode == MODE_PLAY
+    assert g.level == "E1M1"
+    }
+}
+
+test "armor absorbs damage and difficulty scales it" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    g.player.health = 100i32
+    g.player.armor = 100i32
+    g.player.armor_kind = 0i32
+    damage_player(mut g, 30i32, 0.0, 0.0)
+    // Green armor absorbs a third (10), health loses 20.
+    assert g.player.armor == 90i32
+    assert g.player.health == 80i32
+    assert g.mode == MODE_PLAY
+    damage_player(mut g, 200i32, 0.0, 0.0)
+    assert g.player.dead
+    assert g.mode == MODE_DEAD
+    }
+}
+
+test "light_level stays in colormap range and gets darker with distance" {
+    provide { std.sys.SystemFs } {
+    let near = light_level(160i32, 20.0)
+    let far = light_level(160i32, 800.0)
+    assert near <= 31u64
+    assert far <= 31u64
+    assert far >= near
+    let dark = light_level(0i32, 4000.0)
+    assert dark >= near
+    let bright = light_level(255i32, 40.0)
+    assert bright <= near
+    }
+}

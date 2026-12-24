@@ -1080,7 +1080,7 @@ fn try_teleport(mut g: Game, m: Map, tag: i32, side_before: u32) -> bool {
                 g.player.view_z = g.player.z + 41.0
                 g.player.vx = 0.0; g.player.vy = 0.0
                 spawn_effect(mut g, th.x, th.y, g.player.z + 32.0, "TFOG", 0u8, 4u8, 3i32, true)
-                sound_play(mut g.snd, "TELPT")
+                sound_play(mut g.snd, "TELEPT")
                 return true
             }
         }
@@ -1653,6 +1653,20 @@ pub fn damage_enemy(mut g: Game, w: Wad, a: Assets, mut m: Map, ei: u64, dmg: i3
             }
         }
         g.enemies[ei] = ne
+        // E1M8: when both Barons of Hell are dead, lower the floor tagged 666 to reveal the exit.
+        if e.kind == EK_BARON && g.level == "E1M8" {
+            let any_alive = false
+            let bi: u64 = 0
+            while bi < g.enemies.len() {
+                let be = g.enemies[bi]
+                if be.alive && be.kind == EK_BARON { any_alive = true }
+                bi += 1u64
+            }
+            if !any_alive {
+                sectors_apply_floor(mut g, mut m, 666i32, 2u8, -1i32)
+                sound_play(mut g.snd, "PSTART")
+            }
+        }
         return
     }
     // Wake and possibly flinch.
