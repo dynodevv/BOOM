@@ -418,7 +418,7 @@ test "E1M3 stairs special and E1M2 walk-over platform create movers" {
         i += 1u64
     }
     assert li >= 0i64
-    cross_special(mut g, assets, mut map, li.to_u32(), 0u32)
+    cross_special(mut g, mut map, li.to_u32(), 0u32)
     let found = false
     let mi: u64 = 0
     while mi < g.movers.len() {
@@ -435,7 +435,7 @@ test "E1M3 stairs special and E1M2 walk-over platform create movers" {
         i += 1u64
     }
     assert li >= 0i64
-    cross_special(mut g, assets, mut map, li.to_u32(), 0u32)
+    cross_special(mut g, mut map, li.to_u32(), 0u32)
     found = false
     mi = 0u64
     while mi < g.movers.len() {
@@ -462,10 +462,10 @@ test "rocket launcher fires a projectile that explodes and damages enemies" {
     let ei = g.enemies.len() - 1u64
     g.player.weapons = 63u32
     g.player.weapon = W_ROCKET
-    g.player.ammo[2u64] = 5i32
+    g.player.ammo[3u64] = 5i32
     g.player.weapon_cd = 0i32
     fire_weapon(mut g, wad, assets, mut map)
-    assert g.player.ammo[2u64] == 4i32
+    assert g.player.ammo[3u64] == 4i32
     assert g.projectiles.len() > 0u64
     let t: u32 = 0u32
     while t < 20u32 {
@@ -567,7 +567,7 @@ test "all Episode 1 special lines trigger and simulate without trapping" {
         while i < map.lines.len() {
             if map.lines[i].special != 0i32 {
                 let _ = use_special(mut g, assets, mut map, i.to_u32())
-                cross_special(mut g, assets, mut map, i.to_u32(), 0u32)
+                cross_special(mut g, mut map, i.to_u32(), 0u32)
                 g.exit_requested = false
                 g.exit_delay = 0i32
                 g.secret_exit = false

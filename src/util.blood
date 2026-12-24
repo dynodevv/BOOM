@@ -48,7 +48,7 @@ pub fn wrap_tau(a: f64) -> f64 {
 }
 
 /// Smallest signed difference a - b in (-pi, pi].
-pub fn angle_delta(a: f64, b: f64) -> f64 {
+priv fn angle_delta(a: f64, b: f64) -> f64 {
     let d = wrap_tau(a - b)
     if d > 3.141592653589793 { d -= 6.283185307179586 }
     d

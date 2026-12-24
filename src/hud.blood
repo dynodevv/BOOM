@@ -161,7 +161,7 @@ fn small_num(mut fb: Vec<u32>, a: Assets, x_right: i32, y: i32, value: i32, owne
 fn weapon_ammo_type(slot: i32) -> i32 {
     if slot == W_PISTOL || slot == W_CHAINGUN || slot == W_FIST || slot == W_CHAINSAW { 0i32 }
     else if slot == W_SHOTGUN { 1i32 }
-    else if slot == W_ROCKET { 2i32 }
+    else if slot == W_ROCKET { 3i32 }
     else { 0i32 }
 }
 
@@ -255,58 +255,26 @@ fn blit_patch_scaled(mut fb: Vec<u32>, a: Assets, p: PatchTex, x0f: f64, y0f: f6
     }
 }
 
-fn draw_psprite(mut fb: Vec<u32>, a: Assets, spr_name: str, frame: u8, bobx: f64, boby: f64, wx: i32, wy: i32, cx: f64, cy: f64, scale: f64) {
-    if spr_name.len() < 4u64 { return }
-    let code = sprite_code(spr_name)
-    let pi = find_sprite_code_pub(a, code, frame, 0u8)
-    if pi < 0 { return }
-    let p = a.sprites[pi.to_u64()]
-    let x0 = wx.to_f64() + cx + (1.0 + bobx - 160.0 - p.left.to_f64()) * scale
-    let y0 = wy.to_f64() + cy - (68.5 + p.top.to_f64()) * scale + boby * scale
-    blit_patch_scaled(mut fb, a, p, x0, y0, scale)
-}
-
 pub fn draw_weapon(mut fb: Vec<u32>, g: Game, a: Assets, wx: i32, wy: i32, cx: f64, cy: f64, scale: f64) {
-    if g.player.dead { return }
+    if g.player.dead || g.player.player_state == 1u8 { return }
     let p = g.player
-    let bx = std.f64.sin(p.bob_phase * 0.5) * 2.2 * p.bob_amt
-    let by = f64_abs(std.f64.cos(p.bob_phase * 0.5)) * 1.8 * p.bob_amt
-    let slot = p.weapon
-    let anim = p.weapon_anim
-    let flash = p.weapon_flash
-    if slot == W_PISTOL {
-        draw_psprite(mut fb, a, "PISG", 0u8, bx, by, wx, wy, cx, cy, scale)
-        if flash > 0i32 { draw_psprite(mut fb, a, "PISF", 0u8, bx, by, wx, wy, cx, cy, scale) }
-    } else if slot == W_SHOTGUN {
-        let frame: u8 = 0u8
-        if anim > 0i32 && flash <= 0i32 {
-            if anim > 22i32 { frame = 1u8 } else if anim > 12i32 { frame = 2u8 } else { frame = 3u8 }
+    let i: u32 = 0u32
+    while i < 2u32 {
+        if p.psp_active[i.to_u64()] && p.psp_state[i.to_u64()] != 0u16 {
+            let st = state_of(p.psp_state[i.to_u64()])
+            if st.spr_code != 0u32 {
+                let pi = find_sprite_code_pub(a, st.spr_code, st.frame, 0u8)
+                if pi >= 0 {
+                    let patch = a.sprites[pi.to_u64()]
+                    let sx = p.psp_sx[i.to_u64()].to_f64() / 65536.0
+                    let sy = p.psp_sy[i.to_u64()].to_f64() / 65536.0
+                    let x0 = wx.to_f64() + cx + (sx - 160.0 - patch.left.to_f64()) * scale
+                    let y0 = wy.to_f64() + cy - (100.5 - sy + patch.top.to_f64()) * scale
+                    blit_patch_scaled(mut fb, a, patch, x0, y0, scale)
+                }
+            }
         }
-        draw_psprite(mut fb, a, "SHTG", frame, bx, by, wx, wy, cx, cy, scale)
-        if flash > 0i32 {
-            let ff: u8 = if flash >= 3i32 { 0u8 } else { 1u8 }
-            draw_psprite(mut fb, a, "SHTF", ff, bx, by, wx, wy, cx, cy, scale)
-        }
-    } else if slot == W_CHAINGUN {
-        let frame: u8 = if anim > 0i32 { ((g.tic / 2u32) & 1u32).to_u8() } else { 0u8 }
-        draw_psprite(mut fb, a, "CHGG", frame, bx, by, wx, wy, cx, cy, scale)
-        if flash > 0i32 {
-            let ff: u8 = if flash >= 2i32 { 0u8 } else { 1u8 }
-            draw_psprite(mut fb, a, "CHGF", ff, bx, by, wx, wy, cx, cy, scale)
-        }
-    } else if slot == W_ROCKET {
-        let frame: u8 = if anim > 8i32 { 1u8 } else { 0u8 }
-        draw_psprite(mut fb, a, "MISG", frame, bx, by, wx, wy, cx, cy, scale)
-        if flash > 0i32 {
-            let ff: u8 = if flash >= 4i32 { 0u8 } else if flash >= 3i32 { 1u8 } else if flash >= 2i32 { 2u8 } else { 3u8 }
-            draw_psprite(mut fb, a, "MISF", ff, bx, by, wx, wy, cx, cy, scale)
-        }
-    } else if slot == W_CHAINSAW {
-        let frame: u8 = if anim > 0i32 { ((g.tic / 2u32) & 1u32).to_u8() } else { 2u8 + ((g.tic / 4u32) & 1u32).to_u8() }
-        draw_psprite(mut fb, a, "SAWG", frame, bx, by, wx, wy, cx, cy, scale)
-    } else {
-        let frame: u8 = if anim > 8i32 { 1u8 } else if anim > 0i32 { 2u8 } else { 0u8 }
-        draw_psprite(mut fb, a, "PUNG", frame, bx, by, wx, wy, cx, cy, scale)
+        i += 1u32
     }
 }
 

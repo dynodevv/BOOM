@@ -8,97 +8,117 @@ used only as a thin host shim for a window, input events, and an audio device.
 ![Title screen](docs/screenshot-title.png)
 
 > BOOM is an independent rewrite. No DOOM source code is compiled or linked into BOOM, and no DOOM
-> assets are included in this repository.
+> assets are included in this repository. Release archives bundle the freely redistributable
+> shareware `DOOM1.WAD` and SDL2 runtime libraries so they run out of the box.
+
+## Download v0.1.0
+
+GitHub Releases ships ready-to-run archives for:
+
+| Platform | Archive | Requirements |
+| --- | --- | --- |
+| Linux x86-64 | `boom-0.1.0-linux-x86_64.tar.gz` | glibc 2.28+ x86-64. SDL2 is bundled. |
+| macOS arm64 | `boom-0.1.0-macos-arm64.tar.gz` | Apple Silicon, macOS 15+. SDL2.framework is bundled. |
+| Windows x86-64 | `boom-0.1.0-windows-x86_64.zip` | Windows 10/11 x86-64. SDL2.dll is bundled. |
+
+Each archive contains the game binary, `doom1.wad`, `README.md`, `LICENSE`, and the SDL2 runtime.
+Unpack it and run `./boom` (Linux/macOS) or `boom.exe` (Windows).
+
+The Linux and Windows binaries are built and smoke-tested in this environment (Windows under
+Wine). The macOS arm64 binary is cross-compiled and its Mach-O linkage/rpath checked, but it has not
+been run on Apple hardware here.
+
+## What changed in v0.1.0
+
+This release is a large gameplay/engine pass and a round of essential playability fixes:
+
+- **Maps are no longer mirrored.** The renderer's camera right vector was opposite DOOM's; E1M1's
+  opening view now matches vanilla DOOM's orientation.
+- **Turning and strafing match DOOM's left/right conventions.** Right arrow / mouse-right turn
+  right, left turns left, and A/D strafe correctly.
+- **Weapons fire and animate again.** Player weapon sprites are now driven by DOOM's real psprite
+  state machine, including muzzle flashes, raise/lower, and weapon switching. A quick mouse click
+  is latched instead of being dropped between frames.
+- **Monsters, pickups, projectiles, blood, puffs and corpses are drawn from the real DOOM mobj
+  simulation** rather than the old placeholder arrays.
+- **Level exits work again.** Exit switches trigger the intermission, and Enter advances to the
+  next map (including E1M3's secret exit to E1M9).
+- **Window scaling no longer crops the UI.** The 320x200 frame fills the whole window at any size
+  (classic 4:3 stretch by default) instead of using SDL's overscan mode.
+- **New vanilla DOOM 1.10 simulation core** in `src/doom.blood`: exact `P_Random`/`RNDTABLE`,
+  fixed-point mobjs, DOOM state tables/actions, blockmap thing/line traversal, REJECT-matrix sight
+  checks, `P_TryMove`/`P_SlideMove`, hitscan/puffs/blood, missiles/explosions, pickups, damage,
+  enemy AI, and psprite weapon logic.
+- **Linux, macOS and Windows builds** are configured in `package.blood`; release archives bundle
+  the matching SDL2 runtime and shareware WAD.
+
+Verified against a headless vanilla DOOM 1.10 reference build: BOOM's DEMO1 player position, angle,
+health, armor, ammo, weapon and RNG call sequence match the reference through **tic 3982**. The
+next known divergence (tic 3983) is a one-tic lift/platform height timing difference.
 
 ## Current parity status
 
-BOOM is being brought toward 1:1 parity with vanilla DOOM 1.10, but it is **not there yet**. The
-latest pass fixed several clear mismatches:
+BOOM is being brought toward 1:1 parity with vanilla DOOM 1.10, but it is **not there yet**.
 
-- Diagonal walls no longer let you walk through them (the collision broad-phase rejected most of a
-  diagonal line's length).
-- Texture lookup is case-insensitive like DOOM's WAD lookup, so lowercase map sidedef names such as
-  `support2`, `shawn2`, `stone` and `doorstop` resolve instead of rendering as holes.
-- Monsters use DOOM's front-180° sight cone (`P_LookForPlayers(actor, false)`) instead of waking
-  360° around themselves, so E1M1 no longer spawns a rush of shotgun guys behind your back.
-- The title and pause menus now use DOOM's own `M_*` graphics at DOOM's coordinates and flow:
-  main menu → skill select → episode select → level, plus Read This (`HELP1`/`HELP2`), the Options
-  screen with working messages/mouse-sensitivity controls, and the Y/N quit confirmation.
-- Weapon slots follow DOOM (1 fist, 2 pistol, 3 shotgun/chainsaw toggle, 4 chaingun, 5 rocket
-  launcher) and the ARMS panel shows DOOM's 2–7 slot numbers instead of custom 1–6 numbers.
-- Dying sinks the view to the floor and USE/Enter respawns the level instead of showing a custom
-  "YOU DIED" dialog.
-- A headless vanilla DOOM 1.10 reference build (in `/tmp`, not committed) is now used to compare
-  frames and counts directly.
-- THINGS skill bits are honoured (ITYTD/HNTR easy, HMP medium, UV/Nightmare hard) and `MF_AMBUSH`
-  monsters no longer wake from gunfire without sight. E1M1 now spawns DOOM's actual 6 monsters on
-  Hurt Me Plenty (verified against vanilla DOOM 1.10: 6 kills / 37 items / 3 secrets).
-- Only `MF_COUNTITEM` things count toward the item total (health/armor bonuses, soul sphere,
-  invulnerability, computer map, light amplification visor), not weapons/ammo/keys. Monster pain
-  chances and the Baron fireball speed now match `info.c`; only ITYTD halves incoming damage.
-- Screen size now uses DOOM's `screenblocks` geometry: default `screenblocks=9` gives the 288x144
-  view with `FLOOR7_2`/`BRDR_*` border, and the weapon sprite scales with the view width. The
-  Options screen-size thermometer now controls this.
-- The custom "E1M1: Hangar" start message was removed (vanilla DOOM does not print it on spawn).
-- DEMO lump playback (`--demo DEMO1|DEMO2|DEMO3`) reads DOOM's 4-byte demo ticcmds directly
-  (`forwardmove`, `sidemove`, `angleturn`, `buttons`) and runs them through the same fixed 35 Hz
-  simulation, so demos can be compared frame-by-frame against vanilla DOOM. At tic 1 and tic 10
-  BOOM's player position/angle match the reference to sub-0.01 unit; E1M5 DEMO1 starts at
-  (-224,-624) facing 90°, turret-skill HMP, pistol.
+Working and reference-verified in the new engine:
 
-Still approximate or missing (not 1:1 yet): DOOM's full monster state tables and AI (reaction time,
-sound propagation, blockmap movement, exact attack timings), save/load slots, the exact DOOM
-software renderer (BSP/visplanes vs this portal renderer), exact status-bar face logic, DOOM's
-intermission/finale screens, demo playback, and OPL-accurate music (the MUS player is a
-from-scratch synth).
+- DOOM fixed-point player movement, `finesine`/`finecosine` tables, `P_SlideMove`, friction and
+  air control; blockmap collision and pickup touching.
+- Exact DOOM RNG, mobj state machine and `info.c` tables (states, mobjinfo, sounds, flags, damage,
+  pain chances, speeds, radii, heights).
+- Map thing spawning by skill bits, `MF_AMBUSH`, sound propagation (`P_NoiseAlert`), REJECT-based
+  sight rejection, enemy chase/movement/attack actions for shareware monsters, pain/death/drops.
+- Hitscan aiming/traces, puffs, blood, bullet/shotgun/chaingun/rocket/punch/chainsaw psprite
+  actions, ammo and weapon switching.
+- Doors/platforms/floor movers (still partly legacy), line specials, switches, teleporters,
+  damaging floors, secrets, lights, intermission and level flow.
+- Rendering: walls/floors/ceilings/sky/sprites/psprites, palette/colormap lighting, HUD, menus,
+  automap, title/help/intermission/victory screens.
+
+Still approximate or missing (not 1:1 yet):
+
+- The renderer is a portal column renderer, not DOOM's exact BSP/visplane renderer; sprite frame
+  flipping for mirrored rotations and some lighting/sky details differ.
+- Legacy sector movers are still updated after thinkers instead of being exact `p_doors.c` /
+  `p_plats.c` / `p_floor.c` thinkers; this causes the DEMO1 divergence at tic 3983 and some
+  crusher/platform edge cases.
+- `P_CheckSight` uses the REJECT matrix plus a line loop rather than DOOM's full BSP sight
+  traversal.
+- Non-shareware monster actions (and some boss/keen specials) are incomplete stubs.
+- Death currently freezes the world on the death screen instead of running DOOM's full
+  `P_DeathThink` world simulation.
+- Save/load slots, full intermission/finale parity, exact status-bar face logic, attract-demo loop,
+  and OPL-accurate music (the MUS player is a from-scratch synth) are not done.
 
 ## What is in the box
 
-- **Real WAD support** — reads shareware `DOOM1.WAD` (and Freedoom's `freedoom1.wad`), including the
-  WAD directory, `PLAYPAL`, `COLORMAP`, `TEXTURE1` + `PNAMES` patch composition, flats, all sprite
-  lumps, UI graphics, DMX sound effects and MUS music.
-- **All nine Episode 1 maps** — E1M1 through E1M9, loaded from `VERTEXES`, `LINEDEFS`, `SIDEDEFS`,
-  `SECTORS`, `THINGS`, `SEGS`, `SSECTORS` and `NODES`. The BSP tree is used for point-in-sector
-  lookup and the original sector geometry drives movement, collision, sight and rendering.
-- **Software renderer** — 320×200, 90° FOV, per-column portal traversal over the real map geometry:
-  textured walls (upper, lower and masked mid textures, pegging flags), animated floors and
-  ceilings, animated nukage/water/lava flats, scrolling textures, sky, palette + colormap lighting
-  with Doom's distance falloff and fake wall contrast, and depth-buffered billboard sprites with
-  all eight rotations.
-- **DOOM gameplay** — WASD + mouse, id-style acceleration/friction, wall sliding and step height,
-  walking/running, weapon bob, view bob, pickups with Doom's item/health/armor/ammo rules, keys,
-  power-ups, backpack and auto-switch when out of ammo.
-- **Weapons** — fist (with Berserk strength), pistol, shotgun (seven pellets), chaingun, rocket
-  launcher (splash damage and self-damage) and chainsaw, with original first-person sprites and
-  muzzle flashes.
-- **Monsters and props** — zombiemen, shotgun guys, imps (fireballs + melee), demons, spectres,
-  1000-HP Barons of Hell (fireballs + melee), explosive barrels with chain reactions, dropped
-  ammo/weapons, blood and bullet puffs. Monsters wake on sight and gunfire, navigate toward the
-  player, flinch, attack with wind-ups and leave corpses.
-- **Map specials** — manual and automatic doors (stay-open, timed, locked, blazing, shootable),
-  platforms and lifts, floor raises/lowers, stairs, donuts, switches with `SW1`→`SW2` texture
-  changes, teleporters, damaging floors, flickering/strobing lights, secret sectors, secret exits
-  (E1M3 → E1M9) and the E1M8 Baron-triggered floor (tag 666).
-- **HUD and screens** — classic 32-pixel status bar with Doom's own patches (animated health face,
-  big/small numbers, weapon slots, key cards), pickup/level messages, automap, title screen with
-  skill selection, how-to-play screen, pause/death menus, between-level intermission stats,
-  episode ending, and a full-screen automap.
-- **Audio** — a Blood mixer for all DMX sound effects (11025 Hz, 16-bit) and a from-scratch MUS
-  parser + wavetable/noise synthesizer that plays the original `D_E1M*`, `D_INTRO`, `D_INTER` and
-  `D_VICTOR` tracks.
-- **Difficulty** — five skill levels that scale damage taken and monster attack cooldowns.
-- **Cheats** — type `iddqd` (god mode), `idkfa` (all weapons, ammo and keys), `idclip` or
-  `idspispopd` (noclip) during play.
-- **Automation hooks** — headless simulation, screenshots, fixed-camera inspection, and 22 tests.
+- **Real WAD support** — reads shareware `DOOM1.WAD` (and Freedoom's `freedoom1.wad`), including
+  WAD directory, `PLAYPAL`, `COLORMAP`, `TEXTURE1` + `PNAMES`, flats, sprites, UI graphics, DMX
+  sounds and MUS music.
+- **All nine Episode 1 maps** — E1M1 through E1M9, with BSP point lookup, blockmap, REJECT matrix,
+  sector geometry, line specials, doors, lifts, stairs, switches, teleporters, secrets, E1M8 boss
+  floor and E1M3's secret exit.
+- **DOOM gameplay core** — fixed-point player/mobj physics, exact DOOM RNG and state tables,
+  shareware monsters (zombiemen, shotgun guys, imps, demons, spectres, Barons), barrels, projectiles,
+  hitscan weapons, pickups, keys, power-ups, armor, damage and drops.
+- **Software renderer** — 320×200, 90° FOV, textured walls (upper/lower/masked mid), floors/ceilings,
+  animated flats, scrolling textures, sky, palette/colormap lighting, depth-buffered sprites and
+  DOOM psprite weapon rendering.
+- **HUD and screens** — status bar with DOOM patches, messages, automap, title/skill/episode menus,
+  help, options, pause, death/respawn, intermission and episode ending.
+- **Audio** — Blood mixer for DMX sound effects and a from-scratch MUS parser + synthesizer for
+  `D_E1M*`, `D_INTRO`, `D_INTER` and `D_VICTOR`.
+- **Automation hooks** — headless simulation, screenshots, fixed camera, demo playback, and 24
+  tests.
 
 | | |
 | --- | --- |
 | ![E1M1](docs/screenshot-e1m1.png) | ![Action](docs/screenshot-action.png) |
 | ![Combat](docs/screenshot-combat.png) | ![Automap](docs/screenshot-automap.png) |
 
-## Running
+## Running from source
 
-Requirements: Linux x86-64, Blood 0.0.19, Clang 16+, SDL2 headers and library.
+Requirements on Linux: Blood 0.0.19, Clang 16+, SDL2 headers and library.
 
 ```sh
 ./scripts/fetch_wad.sh          # downloads shareware DOOM1.WAD into ./doom1.wad
@@ -111,8 +131,8 @@ BOOM looks for `doom1.wad`, `DOOM1.WAD`, `doom.wad`, `freedoom1.wad`, `assets/do
 Freedoom Phase 1 (`freedoom1.wad`) also works.
 
 Other flags: `--play E1M3` (skip the title), `--skill 0..4`, `--nosound`, `--headless`,
-`--ticks N`, `--screenshot out.ppm`, and for development `--auto`, `--cam x,y,angle`,
-`--screen inter|victory|help|dead|pause|automap`.
+`--ticks N`, `--demo DEMO1`, `--screenshot out.ppm`, and for development `--auto`,
+`--cam x,y,angle`, `--trace`, `--dumpstate`, `--screen inter|victory|help|dead|pause|automap`.
 
 ### Controls
 
@@ -120,7 +140,7 @@ Other flags: `--play E1M3` (skip the title), `--skill 0..4`, `--nosound`, `--hea
 | --- | --- |
 | `W` / `S` or `Up` / `Down` | Move forward / back |
 | `A` / `D` | Strafe left / right |
-| Left / Right arrows | Turn |
+| Left / Right arrows | Turn left / right |
 | Mouse | Turn (captured while playing) |
 | Left mouse / `Ctrl` | Fire |
 | `Shift` | Run |
@@ -131,6 +151,20 @@ Other flags: `--play E1M3` (skip the title), `--skill 0..4`, `--nosound`, `--hea
 | `Esc` | DOOM menu (pause) / back |
 | `Enter` | Confirm menus, advance intermission |
 
+## Cross-platform builds
+
+`package.blood` has Linux, macOS and Windows `Ffi.Link` sections. Cross builds use SDL2 headers and
+runtime libraries under `.deps/sdl2/` (git-ignored):
+
+- **Linux:** uses system SDL2; the release binary is linked with `RUNPATH=$ORIGIN` and ships
+  `libSDL2-2.0.so.0` beside it.
+- **macOS arm64:** `BLOOD_MACOSX_SDK=<MacOSX15.5.sdk> BLOOD_CC=<clang wrapper with -fuse-ld=lld and
+  -isysroot>`; `blood build boom.main --target aarch64-apple-darwin -o boom`. The binary links
+  `@rpath/SDL2.framework/Versions/A/SDL2` with rpath `@executable_path`; ship `SDL2.framework` next
+  to it.
+- **Windows x86-64:** `blood build boom.main --target x86_64-pc-windows-msvc -o boom.exe` with
+  Windows SDK libs on `LIB` and headers under `.deps/winsdk/`; ship `SDL2.dll` next to it.
+
 ## How it is built
 
 Everything except `src/sdl_shim.c` is Blood. The package has no external dependencies beyond
@@ -139,16 +173,19 @@ Everything except `src/sdl_shim.c` is Blood. The package has no external depende
 | File | Responsibility |
 | --- | --- |
 | `src/wad.blood` | WAD directory, palettes, colormaps, patch decoding, texture composition, flats, sprites, UI patches |
-| `src/map.blood` | Map lumps → vertices, lines, sides, sectors, BSP nodes/subsectors, things; BSP point lookup |
+| `src/map.blood` | Map lumps → vertices, lines, sides, sectors, BSP nodes/subsectors, things, blockmap, REJECT |
+| `src/doomdata.blood` | Generated DOOM 1.10 tables: states, mobjinfo, flags, action IDs, sounds, RNG table, tantoangle, sprite names |
+| `src/doom.blood` | Vanilla DOOM simulation core: RNG, mobjs, thinkers, movement, hitscan, missiles, damage, pickups, AI, psprite weapons, sight |
 | `src/render.blood` | Column portal renderer, walls/floors/ceilings/sky, lighting, animated flats, masked sprites |
-| `src/actors.blood` | Monster/projectile/effect state, AI ticks, explosions, sprite collection |
-| `src/game.blood` | Input model, player physics and collision, doors/lifts/triggers, weapons, damage, pickups, line specials, mode machine |
-| `src/hud.blood` | Status bar, weapon view, font, messages, automap, title/help/pause/death/intermission/victory screens |
+| `src/actors.blood` | Sprite collection for the DOOM mobj simulation |
+| `src/game.blood` | Game/player state, input model, level flow, legacy movers/specials, psprite/weapon glue |
+| `src/hud.blood` | Status bar, DOOM psprite weapon view, font, messages, automap, title/help/pause/death/intermission/victory screens |
 | `src/audio.blood` | DMX loading, voice mixer, SDL audio queue pump |
 | `src/music.blood` | MUS parsing and real-time synthesis |
 | `src/sdl.blood`, `src/sdl_shim.c` | SDL2 window/renderer/texture/input/audio bridge |
 | `src/main.blood` | WAD discovery, CLI, fixed 35 Hz game loop, headless screenshot runner |
 | `src/game_tests.blood` | WAD, map, door, pickup, weapon, explosion, boss, exit, music and audio tests |
+| `scripts/gen_doomdata.py` | Regenerates `src/doomdata.blood` from original DOOM 1.10 sources |
 
 ### Blood notes
 
@@ -161,7 +198,7 @@ library is organized.
 ## Tests and checks
 
 ```sh
-blood test        # 22 tests; WAD-backed tests skip automatically when no IWAD is present
+blood test        # 24 tests; WAD-backed tests skip automatically when no IWAD is present
 blood check
 blood lint        # 0 findings
 ```
@@ -171,7 +208,7 @@ The WAD-backed tests use `doom1.wad` from the repo root when present (`scripts/f
 ## License and credits
 
 BOOM's source is MIT-licensed (see `LICENSE`). DOOM is a trademark of id Software LLC, a ZeniMax
-Media company; DOOM and its assets remain the property of their owners. BOOM ships no DOOM assets.
-The shareware `DOOM1.WAD` is redistributable under id Software's shareware terms; Freedoom is
-available under its own BSD-style license. Thanks to id Software for DOOM and to the Blood project
-for the language and toolchain.
+Media company; DOOM and its assets remain the property of their owners. BOOM ships no DOOM assets
+in its source repository. Release archives bundle the shareware `DOOM1.WAD`, which is
+redistributable under id Software's shareware terms, plus SDL2 under its zlib license. Thanks to id
+Software for DOOM and to the Blood project for the language and toolchain.

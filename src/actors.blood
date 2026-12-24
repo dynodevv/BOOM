@@ -95,7 +95,7 @@ pub fn spawn_effect(mut g: Game, x: f64, y: f64, z: f64, spr_name: str, f0: u8, 
     })
 }
 
-pub fn update_effects(mut g: Game) {
+priv fn update_effects(mut g: Game) {
     let i: u64 = 0
     let n = g.effects.len()
     while i < n {
@@ -141,7 +141,7 @@ fn pain_chance_for(kind: u8) -> i32 {
     else { 40i32 }
 }
 
-fn enemy_attack(mut g: Game, w: Wad, a: Assets, mut m: Map, ei: u64) {
+priv fn enemy_attack(mut g: Game, w: Wad, a: Assets, mut m: Map, ei: u64) {
     let e = g.enemies[ei]
     let p = g.player
     let dx = p.x - e.x
@@ -220,7 +220,7 @@ fn enemy_attack(mut g: Game, w: Wad, a: Assets, mut m: Map, ei: u64) {
     g.enemies[ei] = ne
 }
 
-pub fn update_enemies(mut g: Game, w: Wad, a: Assets, mut m: Map) {
+priv fn update_enemies(mut g: Game, w: Wad, a: Assets, mut m: Map) {
     let n = g.enemies.len()
     let i: u64 = 0
     while i < n {
@@ -364,7 +364,7 @@ pub fn update_enemies(mut g: Game, w: Wad, a: Assets, mut m: Map) {
     }
 }
 
-pub fn spawn_projectile(mut g: Game, m: Map, kind: u8, x: f64, y: f64, z: f64, vx: f64, vy: f64, dmg: i32, from_player: bool) {
+priv fn spawn_projectile(mut g: Game, m: Map, kind: u8, x: f64, y: f64, z: f64, vx: f64, vy: f64, dmg: i32, from_player: bool) {
     let sec = point_sector(m, x, y)
     let seed = g.projectiles.len().to_u32()
     g.projectiles.push(Projectile {
@@ -386,7 +386,7 @@ fn seg_hits_line(ox: f64, oy: f64, nx: f64, ny: f64, l: LineDef) -> (bool, f64, 
     (false, ox, oy)
 }
 
-fn projectile_hits_wall(m: Map, ox: f64, oy: f64, nx: f64, ny: f64, z: f64) -> (bool, f64, f64) {
+priv fn projectile_hits_wall(m: Map, ox: f64, oy: f64, nx: f64, ny: f64, z: f64) -> (bool, f64, f64) {
     let best_s = 1.0001f64
     let hx = nx
     let hy = ny
@@ -412,7 +412,7 @@ fn projectile_hits_wall(m: Map, ox: f64, oy: f64, nx: f64, ny: f64, z: f64) -> (
     (hit, hx, hy)
 }
 
-pub fn update_projectiles(mut g: Game, w: Wad, a: Assets, mut m: Map) {
+priv fn update_projectiles(mut g: Game, w: Wad, a: Assets, mut m: Map) {
     let n = g.projectiles.len()
     let i: u64 = 0
     while i < n {
@@ -514,99 +514,39 @@ fn pickup_anim_frame(pk: Pickup, tic: u32) -> u8 {
 }
 
 pub fn game_sprites(g: Game, a: Assets, m: Map, camx: f64, camy: f64) -> Vec<SpriteDraw> {
-    let out = Vec.with_capacity<SpriteDraw>(g.enemies.len() + g.pickups.len() + g.props.len() + g.projectiles.len() + g.effects.len() + 8u64)
-    // Enemies and corpses.
-    let i: u64 = 0
-    while i < g.enemies.len() {
-        let e = g.enemies[i]
+    let _ = a
+    let out = Vec.with_capacity<SpriteDraw>(g.mobjs.len() + 8u64)
+    let camxf = to_fixed(camx)
+    let camyf = to_fixed(camy)
+    let i: u64 = 0u64
+    while i < g.mobjs.len() {
+        let mo = g.mobjs[i]
         i += 1u64
-        if e.hidden { continue }
-        let light = 160i32
-        let z = e.z
-        if e.sec >= 0 && e.sec.to_u64() < m.sectors.len() {
-            light = m.sectors[e.sec.to_u64()].light_now
-            z = m.sectors[e.sec.to_u64()].floor_now
-        }
-        let code = sprite_code(enemy_code(e.kind))
+        if !mo.exists || mo.is_player { continue }
+        if mo.state == S_NULL { continue }
+        let st = state_of(mo.state)
+        let code = st.spr_code
         if code == 0u32 { continue }
-        // Rotation 1..8 from the monster's facing toward the viewer.
-        let to_cam = std.f64.atan2(camy - e.y, camx - e.x)
-        let rel = wrap_tau(to_cam - e.angle)
-        let ri = (rel / 0.7853981633974483 + 0.5).floor().to_i64()
-        if ri < 0i64 { ri = 0i64 }
-        let rot = ((ri % 8i64) + 1i64).to_u8()
-        let frame: u8 = 0u8
-        if e.kind == EK_BARREL {
-            if e.state == 6u8 { frame = ((g.tic / 2u32) & 1u32).to_u8() }
-            else { frame = ((g.tic / 6u32 + e.seed) & 1u32).to_u8() }
-        } else if e.state == 4u8 {
-            let total = e.death_total
-            if total > 0i32 {
-                let elapsed = total - e.tics
-                let df = death_frames(e.kind).to_i32()
-                let idx = (elapsed * (df - 1i32)) / total
-                if idx < 0i32 { idx = 0i32 }
-                if idx >= df { idx = df - 1i32 }
-                frame = death_start_frame(e.kind) + idx.to_u8()
-            }
-        } else if e.state == 5u8 {
-            frame = death_start_frame(e.kind) + death_frames(e.kind) - 1u8
-        } else if e.state == 0u8 {
-            frame = ((g.tic / 9u32 + e.seed) & 1u32).to_u8()
-        } else if e.state == 3u8 {
-            if e.kind == EK_ZOMBIE || e.kind == EK_SHOTGUN { frame = 6u8 } else { frame = 7u8 }
-        } else if e.state == 2u8 {
-            if e.kind == EK_ZOMBIE || e.kind == EK_SHOTGUN { frame = 4u8 + ((g.tic / 2u32) & 1u32).to_u8() }
-            else { frame = 4u8 + ((g.tic / 2u32) % 3u32).to_u8() }
-        } else {
-            frame = ((g.tic / 4u32 + e.seed) & 3u32).to_u8()
+        let mut_light = 160i32
+        if mo.sec >= 0i32 && mo.sec.to_u64() < m.sectors.len() {
+            mut_light = m.sectors[mo.sec.to_u64()].light_now
         }
-        out.push(SpriteDraw { x: e.x, y: e.y, z, code, frame, rot, light, fullbright: false })
-    }
-    // Pickups.
-    i = 0u64
-    while i < g.pickups.len() {
-        let pk = g.pickups[i]
-        i += 1u64
-        if !pk.active { continue }
-        if pk.sec < 0 || pk.sec.to_u64() >= m.sectors.len() { continue }
-        let light = m.sectors[pk.sec.to_u64()].light_now
-        let z = m.sectors[pk.sec.to_u64()].floor_now
-        out.push(SpriteDraw { x: pk.x, y: pk.y, z, code: pk.spr, frame: pickup_anim_frame(pk, g.tic), rot: 1u8, light, fullbright: false })
-    }
-    // Decorative props.
-    i = 0u64
-    let tred = sprite_code("TRED")
-    while i < g.props.len() {
-        let p = g.props[i]
-        i += 1u64
-        if p.sec < 0 || p.sec.to_u64() >= m.sectors.len() { continue }
-        let light = m.sectors[p.sec.to_u64()].light_now
-        let z = m.sectors[p.sec.to_u64()].floor_now
-        let fr = p.frame
-        if p.spr == tred { fr = ((g.tic / 4u32 + p.seed) & 3u32).to_u8() }
-        out.push(SpriteDraw { x: p.x, y: p.y, z, code: p.spr, frame: fr, rot: 1u8, light, fullbright: false })
-    }
-    // Projectiles.
-    i = 0u64
-    while i < g.projectiles.len() {
-        let pr = g.projectiles[i]
-        i += 1u64
-        if !pr.active { continue }
-        let code = sprite_code("BAL1")
-        let frame = (((g.tic / 3u32) + pr.seed) & 1u32).to_u8()
-        let fb = true
-        if pr.kind == PK_BARON { code = sprite_code("BAL7"); frame = 2u8 + (((g.tic / 3u32) + pr.seed) & 1u32).to_u8() }
-        else if pr.kind == PK_ROCKET { code = sprite_code("MISL"); frame = 1u8; fb = false }
-        out.push(SpriteDraw { x: pr.x, y: pr.y, z: pr.z, code, frame, rot: 1u8, light: 220i32, fullbright: fb })
-    }
-    // Effects.
-    i = 0u64
-    while i < g.effects.len() {
-        let e = g.effects[i]
-        i += 1u64
-        if !e.active { continue }
-        out.push(SpriteDraw { x: e.x, y: e.y, z: e.z, code: e.code, frame: e.frame, rot: 1u8, light: 200i32, fullbright: e.fullbright })
+        let mut_full = st.fullbright
+        if (mo.flags & MF_SHADOW) != 0u32 {
+            // Spectres are drawn as dark silhouettes in this renderer.
+            mut_light = 0i32
+            mut_full = false
+        }
+        // DOOM R_ProjectSprite rotation: angle from viewer to thing, minus
+        // the thing's facing angle, rounded by half a rotation sector.
+        let ang = fixed_vec_angle_bam(mo.x - camxf, mo.y - camyf)
+        let diff = wrap_u32_sub(ang, mo.angle)
+        let rot0 = ((diff.to_u64() + 0x90000000u64) & 0xffffffffu64) >> 29u64
+        let rot = (rot0 + 1u64).to_u8()
+        out.push(SpriteDraw {
+            x: ftox(mo.x), y: ftox(mo.y), z: ftox(mo.z),
+            code, frame: st.frame, rot, light: mut_light, fullbright: mut_full,
+        })
     }
     out
 }

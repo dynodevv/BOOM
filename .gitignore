@@ -5,3 +5,5 @@
 *.ppm
 *.wad
 *.WAD
+/.deps/
+/dist/

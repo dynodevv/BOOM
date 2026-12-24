@@ -152,7 +152,7 @@ pub fn music_start(mut snd: SoundBank, w: Wad, name: str) {
     music_parse(w, name, mut snd.music)
 }
 
-pub fn music_stop(mut snd: SoundBank) {
+priv fn music_stop(mut snd: SoundBank) {
     snd.music.active = false
     snd.music.last_played = ""
     let i: u64 = 0

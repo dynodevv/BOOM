@@ -189,8 +189,8 @@ fn draw_sky(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, cam: Camera) {
     let sky_i = a.sky_tex
     let dx = std.f64.cos(cam.angle)
     let dy = std.f64.sin(cam.angle)
-    let px = -dy
-    let py = dx
+    let px = dy
+    let py = -dx
     let cx = w.to_f64() * 0.5
     let stride = SCR_W.to_u64()
     while x < w {
@@ -247,8 +247,8 @@ pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam
     draw_sky(mut fb, mut zbuf, a, cam)
     let dx = std.f64.cos(cam.angle)
     let dy = std.f64.sin(cam.angle)
-    let px = -dy
-    let py = dx
+    let px = dy
+    let py = -dx
     let segs = Vec.with_capacity<ColSeg>(32u64)
     let x: u64 = 0
     let vw = cam.view_w.to_u64()
@@ -400,8 +400,8 @@ pub fn render_sprites(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, cam: Came
     if n == 0u64 { return }
     let dx = std.f64.cos(cam.angle)
     let dy = std.f64.sin(cam.angle)
-    let rx = -dy
-    let ry = dx
+    let rx = dy
+    let ry = -dx
     let depth = Vec.with_capacity<f64>(n)
     for i in 0u64..n {
         let s = sprites[i]

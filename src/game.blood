@@ -13,8 +13,8 @@ pub const W_PISTOL: i32 = 1i32
 pub const W_SHOTGUN: i32 = 2i32
 pub const W_CHAINGUN: i32 = 3i32
 pub const W_ROCKET: i32 = 4i32
-pub const W_CHAINSAW: i32 = 5i32
-pub const W_COUNT: i32 = 6i32
+pub const W_CHAINSAW: i32 = 7i32
+pub const W_COUNT: i32 = 8i32
 
 pub const M_DOOR: u8 = 1u8
 pub const M_PLAT: u8 = 2u8
@@ -113,6 +113,7 @@ pub struct Input {
     pub raw_fire: bool
     pub raw_use: bool
     pub raw_change: i32
+    pub raw_buttons: u32
 }
 
 pub fn input_empty() -> Input {
@@ -121,7 +122,7 @@ pub fn input_empty() -> Input {
         run: false, fire: false, use_edge: false, mouse_left_down: false,
         keys: [0i32; 8], nkeys: 0u32, quit: false,
         raw: false, raw_fwd: 0i32, raw_side: 0i32, raw_turn: 0.0, raw_turn_bam: 0u32,
-        raw_fire: false, raw_use: false, raw_change: -1i32,
+        raw_fire: false, raw_use: false, raw_change: -1i32, raw_buttons: 0u32,
     }
 }
 
@@ -169,6 +170,23 @@ pub struct Player {
     pub ceil_z: f64
     pub bob_phase: f64
     pub bob_amt: f64
+    pub mo_idx: i32
+    pub psp_state: [u16; 2]
+    pub psp_tics: [i32; 2]
+    pub psp_sx: [i64; 2]
+    pub psp_sy: [i64; 2]
+    pub psp_active: [bool; 2]
+    pub refire: i32
+    pub attackdown: bool
+    pub usedown: bool
+    pub extralight: i32
+    pub player_state: u8
+    pub powers: [i32; 6]
+    pub cards: [bool; 6]
+    pub bob: i64
+    pub cmd_buttons: u32
+    pub cmd_fwd: i32
+    pub cmd_side: i32
     pub face_attack: i32
     pub face_pain: i32
     pub face_evil: i32
@@ -182,7 +200,7 @@ pub fn player_new() -> Player {
         x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, angle: 0.0, sector: 0i32,
         health: 100i32, armor: 0i32, armor_kind: -1i32,
         ammo: [50i32, 0i32, 0i32, 0i32],
-        max_ammo: [200i32, 50i32, 50i32, 300i32],
+        max_ammo: [200i32, 50i32, 300i32, 50i32],
         weapons: 3u32,
         weapon: W_PISTOL, pending_weapon: -1i32,
         weapon_cd: 0i32, weapon_anim: 0i32, weapon_flash: 0i32,
@@ -193,6 +211,11 @@ pub fn player_new() -> Player {
         fx: 0i64, fy: 0i64, fz: 0i64, fmx: 0i64, fmy: 0i64, fmz: 0i64, bang: 0u32,
         view_height: 2686976i64, view_delta: 0i64, floor_z: 0.0, ceil_z: 128.0,
         bob_phase: 0.0, bob_amt: 0.0,
+        mo_idx: -1i32, psp_state: [0u16, 0u16], psp_tics: [0i32, 0i32],
+        psp_sx: [0i64, 0i64], psp_sy: [0i64, 0i64], psp_active: [false, false],
+        refire: 0i32, attackdown: false, usedown: false, extralight: 0i32, player_state: 0u8,
+        powers: [0i32, 0i32, 0i32, 0i32, 0i32, 0i32], cards: [false, false, false, false, false, false],
+        bob: 0i64, cmd_buttons: 0u32, cmd_fwd: 0i32, cmd_side: 0i32,
         face_attack: 0i32, face_pain: 0i32, face_evil: 0i32,
         god: false, noclip: false, dead: false,
     }
@@ -296,6 +319,42 @@ pub struct Game {
     pub demo_data: Vec<u8>
     pub demo_pos: u64
     pub demo_lump: str
+    pub mobjs: Vec<Mobj>
+    pub soundtarget: Vec<i32>
+    pub sound_stamp: Vec<u32>
+    pub sound_traversed: Vec<i32>
+    pub sound_valid: u32
+    pub psprite_ready: bool
+    pub tmv_floorz: i64
+    pub tmv_ceilz: i64
+    pub tmv_dropoffz: i64
+    pub tmv_floatok: bool
+    pub tmv_ceilingline: i32
+    pub tmv_nspec: u32
+    pub tmv_spec: [i32; 8]
+    pub shootthing: i32
+    pub shootz: i64
+    pub la_damage: i32
+    pub attackrange: i64
+    pub aimslope: i64
+    pub topslope: i64
+    pub bottomslope: i64
+    pub linetarget: i32
+    pub shoot_trace_x: i64
+    pub shoot_trace_y: i64
+    pub shoot_trace_dx: i64
+    pub shoot_trace_dy: i64
+    pub bulletslope: i64
+    pub lights: Vec<LightThinker>
+    pub think_mob_count: u64
+    pub pending_cross_n: u32
+    pub pending_cross_line: [i32; 32]
+    pub pending_cross_side: [u32; 32]
+    pub block_head: Vec<i32>
+    pub block_next: Vec<i32>
+    pub block_prev: Vec<i32>
+    pub line_valid: Vec<u32>
+    pub validcount: u32
 }
 
 pub fn game_new(w: Wad) -> Game {
@@ -325,6 +384,26 @@ pub fn game_new(w: Wad) -> Game {
         rng: 88172645463325252u64,
         cheat_buf: "", quit_app: false, muted: false,
         demo_active: false, demo_data: Vec.with_capacity<u8>(0u64), demo_pos: 0u64, demo_lump: "",
+        mobjs: Vec.with_capacity<Mobj>(256u64),
+        soundtarget: Vec.with_capacity<i32>(0u64),
+        sound_stamp: Vec.with_capacity<u32>(0u64),
+        sound_traversed: Vec.with_capacity<i32>(0u64),
+        sound_valid: 0u32,
+        psprite_ready: false,
+        tmv_floorz: 0i64, tmv_ceilz: 0i64, tmv_dropoffz: 0i64, tmv_floatok: false,
+        tmv_ceilingline: -1i32, tmv_nspec: 0u32, tmv_spec: [0i32; 8],
+        shootthing: -1i32, shootz: 0i64, la_damage: 0i32, attackrange: 0i64,
+        aimslope: 0i64, topslope: 0i64, bottomslope: 0i64, linetarget: -1i32,
+        shoot_trace_x: 0i64, shoot_trace_y: 0i64, shoot_trace_dx: 0i64, shoot_trace_dy: 0i64,
+        bulletslope: 0i64,
+        lights: Vec.with_capacity<LightThinker>(32u64),
+        think_mob_count: 0u64,
+        pending_cross_n: 0u32, pending_cross_line: [0i32; 32], pending_cross_side: [0u32; 32],
+        block_head: Vec.with_capacity<i32>(0u64),
+        block_next: Vec.with_capacity<i32>(0u64),
+        block_prev: Vec.with_capacity<i32>(0u64),
+        line_valid: Vec.with_capacity<u32>(0u64),
+        validcount: 0u32,
     }
 }
 
@@ -518,6 +597,10 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
     g.mode = MODE_PLAY
     g.message = ""
     g.message_tics = 0i32
+    // Vanilla DOOM simulation state (mobjs, player proxy, psprites) for this level.
+    // Legacy approximate arrays above are kept only for legacy unit tests/fallbacks;
+    // their RNG draws are discarded by the P_ClearRandom inside doom_spawn_level.
+    doom_spawn_level(mut g, mut m, difficulty)
     let song = "D_${name}"
     music_start(mut g.snd, w, song)
 }
@@ -538,7 +621,7 @@ fn spawn_prop(mut g: Game, m: Map, spr_name: str, frame: u8, x: f64, y: f64) {
 // Collision and movement
 // ---------------------------------------------------------------------------
 
-pub fn line_blocks(m: Map, li: u32, cur_sec: i32, height: f64, step_h: f64, for_monster: bool) -> bool {
+priv fn line_blocks(m: Map, li: u32, cur_sec: i32, height: f64, step_h: f64, for_monster: bool) -> bool {
     let l = m.lines[li.to_u64()]
     let cs = line_side_for(m, li, cur_sec)
     if cs < 0 { return false }
@@ -558,7 +641,7 @@ pub fn line_blocks(m: Map, li: u32, cur_sec: i32, height: f64, step_h: f64, for_
 }
 
 /// Returns the index of the first blocking linedef touched by a circle at (x, y), or -1.
-pub fn collide_at(m: Map, sec: i32, x: f64, y: f64, radius: f64, height: f64, step_h: f64, for_monster: bool) -> i32 {
+priv fn collide_at(m: Map, sec: i32, x: f64, y: f64, radius: f64, height: f64, step_h: f64, for_monster: bool) -> i32 {
     if sec < 0 || sec.to_u64() >= m.sectors.len() { return -1i32 }
     let lines_n = m.lines.len()
     let li: u64 = 0
@@ -590,7 +673,7 @@ pub fn collide_at(m: Map, sec: i32, x: f64, y: f64, radius: f64, height: f64, st
 }
 
 /// Moves a circle with wall sliding. Returns (new_x, new_y, new_sector).
-pub fn move_circle(m: Map, sec: i32, x: f64, y: f64, dx: f64, dy: f64, radius: f64, height: f64, step_h: f64, for_monster: bool, noclip: bool) -> (f64, f64, i32) {
+priv fn move_circle(m: Map, sec: i32, x: f64, y: f64, dx: f64, dy: f64, radius: f64, height: f64, step_h: f64, for_monster: bool, noclip: bool) -> (f64, f64, i32) {
     let nx = x + dx
     let ny = y + dy
     if noclip {
@@ -1302,7 +1385,7 @@ fn player_use(mut g: Game, a: Assets, mut m: Map) {
     }
 }
 
-fn cross_special(mut g: Game, a: Assets, mut m: Map, li: u32, side_before: u32) {
+fn cross_special(mut g: Game, mut m: Map, li: u32, side_before: u32) {
     let l = m.lines[li.to_u64()]
     let sp = l.special
     let tg = l.tag
@@ -1349,10 +1432,25 @@ fn cross_special(mut g: Game, a: Assets, mut m: Map, li: u32, side_before: u32) 
     else if sp == 129i32 || sp == 130i32 { sectors_apply_floor(mut g, mut m, tg, 7u8, -1i32) }
     else if sp == 35i32 {}
     if clear { m.lines[li.to_u64()].special = 0i32 }
-    let _ = a
+}
+
+fn doom_flush_special_queue(mut g: Game, mut m: Map) {
+    let n = g.pending_cross_n
+    if n == 0u32 { return }
+    let i: u32 = 0u32
+    while i < n {
+        let li = g.pending_cross_line[i.to_u64()]
+        let side = g.pending_cross_side[i.to_u64()]
+        if li >= 0i32 && li.to_u64() < m.lines.len() {
+            cross_special(mut g, mut m, li.to_u32(), side)
+        }
+        i += 1u32
+    }
+    g.pending_cross_n = 0u32
 }
 
 pub fn check_cross(mut g: Game, a: Assets, mut m: Map, ax: f64, ay: f64, bx: f64, by: f64) {
+    let _ = a
     let rdx = bx - ax
     let rdy = by - ay
     if rdx == 0.0 && rdy == 0.0 { return }
@@ -1368,7 +1466,7 @@ pub fn check_cross(mut g: Game, a: Assets, mut m: Map, ax: f64, ay: f64, bx: f64
                     let u = ((l.x1 - ax) * rdy - (l.y1 - ay) * rdx) / denom
                     if u >= -0.0002 && u <= 1.0002 {
                         let side = point_on_side(ax, ay, l.x1, l.y1, l.dx, l.dy)
-                        cross_special(mut g, a, mut m, li.to_u32(), side)
+                        cross_special(mut g, mut m, li.to_u32(), side)
                     }
                 }
             }
@@ -1381,7 +1479,7 @@ pub fn check_cross(mut g: Game, a: Assets, mut m: Map, ax: f64, ay: f64, bx: f64
 // Line of sight, weapon fire, damage
 // ---------------------------------------------------------------------------
 
-pub fn has_los(m: Map, x1: f64, y1: f64, z1: f64, x2: f64, y2: f64, z2: f64) -> bool {
+priv fn has_los(m: Map, x1: f64, y1: f64, z1: f64, x2: f64, y2: f64, z2: f64) -> bool {
     let dx = x2 - x1
     let dy = y2 - y1
     let dist = std.f64.sqrt(dx * dx + dy * dy)
@@ -1432,7 +1530,7 @@ pub fn has_los(m: Map, x1: f64, y1: f64, z1: f64, x2: f64, y2: f64, z2: f64) -> 
     true
 }
 
-fn shot_blocked_at(m: Map, l: LineDef, z: f64) -> bool {
+priv fn shot_blocked_at(m: Map, l: LineDef, z: f64) -> bool {
     if l.s1 < 0 || l.s2 < 0 { return true }
     let s1 = m.sides[l.s1.to_u64()].sector
     let s2 = m.sides[l.s2.to_u64()].sector
@@ -1445,7 +1543,7 @@ fn shot_blocked_at(m: Map, l: LineDef, z: f64) -> bool {
 }
 
 /// Nearest wall hit along a 2D ray; returns (distance, line index or -1).
-pub fn wall_trace(m: Map, ox: f64, oy: f64, oz: f64, rdx: f64, rdy: f64, maxd: f64) -> (f64, i32) {
+priv fn wall_trace(m: Map, ox: f64, oy: f64, oz: f64, rdx: f64, rdy: f64, maxd: f64) -> (f64, i32) {
     let best = maxd
     let best_li = -1i32
     let li: u64 = 0
@@ -1468,7 +1566,7 @@ pub fn wall_trace(m: Map, ox: f64, oy: f64, oz: f64, rdx: f64, rdy: f64, maxd: f
     (best, best_li)
 }
 
-pub fn fire_hitscan(mut g: Game, w: Wad, a: Assets, mut m: Map, ox: f64, oy: f64, oz: f64, ang: f64, dmg: i32) {
+priv fn fire_hitscan(mut g: Game, w: Wad, a: Assets, mut m: Map, ox: f64, oy: f64, oz: f64, ang: f64, dmg: i32) {
     let dirx = std.f64.cos(ang)
     let diry = std.f64.sin(ang)
     let (wall_d, wall_li) = wall_trace(m, ox, oy, oz, dirx, diry, 2400.0)
@@ -1510,20 +1608,20 @@ pub fn fire_hitscan(mut g: Game, w: Wad, a: Assets, mut m: Map, ox: f64, oy: f64
     }
 }
 
-fn enemy_sight_sound(kind: u8) -> str {
+priv fn enemy_sight_sound(kind: u8) -> str {
     if kind == EK_ZOMBIE { "POSIT1" } else if kind == EK_SHOTGUN { "POSIT2" } else if kind == EK_IMP { "BGSIT1" } else if kind == EK_DEMON || kind == EK_SPECTRE { "SGTSIT" } else if kind == EK_BARON { "BRSSIT" } else { "" }
 }
 
-fn enemy_death_sound(kind: u8) -> str {
+priv fn enemy_death_sound(kind: u8) -> str {
     if kind == EK_ZOMBIE { "PODTH1" } else if kind == EK_SHOTGUN { "PODTH2" } else if kind == EK_IMP { "BRSDTH" } else if kind == EK_DEMON || kind == EK_SPECTRE { "SGTDTH" } else if kind == EK_BARON { "BRSDTH" } else { "" }
 }
 
-fn death_total_for(kind: u8) -> i32 {
+priv fn death_total_for(kind: u8) -> i32 {
     if kind == EK_ZOMBIE || kind == EK_SHOTGUN { 40i32 } else if kind == EK_IMP { 48i32 } else if kind == EK_DEMON || kind == EK_SPECTRE { 48i32 } else { 64i32 }
 }
 
 /// Wakes nearby idle monsters (gunfire noise).
-pub fn wake_noise(mut g: Game, m: Map, x: f64, y: f64, radius: f64) {
+priv fn wake_noise(mut g: Game, m: Map, x: f64, y: f64, radius: f64) {
     let r2 = radius * radius
     let i: u64 = 0
     while i < g.enemies.len() {
@@ -1545,7 +1643,7 @@ pub fn wake_noise(mut g: Game, m: Map, x: f64, y: f64, radius: f64) {
     }
 }
 
-fn fire_weapon(mut g: Game, w: Wad, a: Assets, mut m: Map) {
+priv fn fire_weapon(mut g: Game, w: Wad, a: Assets, mut m: Map) {
     let p = g.player
     if p.weapon_cd > 0i32 { return }
     let slot = p.weapon
@@ -1604,8 +1702,8 @@ fn fire_weapon(mut g: Game, w: Wad, a: Assets, mut m: Map) {
         fire_hitscan(mut g, w, a, mut m, p.x, p.y, eye, ang, dmg)
         sound_play(mut g.snd, "PISTOL")
         gp.weapon_cd = 4i32; gp.weapon_anim = 6i32; gp.weapon_flash = 2i32; gp.face_attack = 20i32
-    } else if slot == W_ROCKET && p.ammo[2] > 0i32 {
-        gp.ammo[2] -= 1i32
+    } else if slot == W_ROCKET && p.ammo[3] > 0i32 {
+        gp.ammo[3] -= 1i32
         spawn_projectile(mut g, m, PK_ROCKET, p.x + dirx * 18.0, p.y + diry * 18.0, p.z + 32.0, dirx * 20.0, diry * 20.0, 0i32, true)
         sound_play(mut g.snd, "RLAUNC")
         gp.weapon_cd = 20i32; gp.weapon_anim = 16i32; gp.weapon_flash = 5i32; gp.face_attack = 25i32
@@ -1614,15 +1712,15 @@ fn fire_weapon(mut g: Game, w: Wad, a: Assets, mut m: Map) {
     wake_noise(mut g, m, p.x, p.y, 1100.0)
 }
 
-pub fn weapon_has_ammo(p: Player, slot: i32) -> bool {
+priv fn weapon_has_ammo(p: Player, slot: i32) -> bool {
     if slot == W_FIST || slot == W_CHAINSAW { return true }
     if slot == W_PISTOL || slot == W_CHAINGUN { return p.ammo[0] > 0i32 }
     if slot == W_SHOTGUN { return p.ammo[1] > 0i32 }
-    if slot == W_ROCKET { return p.ammo[2] > 0i32 }
+    if slot == W_ROCKET { return p.ammo[3] > 0i32 }
     false
 }
 
-fn melee_target(g: Game, m: Map, px: f64, py: f64, dirx: f64, diry: f64, reach: f64) -> i64 {
+priv fn melee_target(g: Game, m: Map, px: f64, py: f64, dirx: f64, diry: f64, reach: f64) -> i64 {
     let best = -1i64
     let best_d = reach + 64.0
     let i: u64 = 0
@@ -1648,7 +1746,7 @@ fn melee_target(g: Game, m: Map, px: f64, py: f64, dirx: f64, diry: f64, reach: 
     best
 }
 
-pub fn auto_switch(mut g: Game) {
+priv fn auto_switch(mut g: Game) {
     let p = g.player
     let order = [5i32, 4i32, 3i32, 2i32, 1i32, 0i32]
     for slot in order {
@@ -1661,7 +1759,7 @@ pub fn auto_switch(mut g: Game) {
     }
 }
 
-pub fn damage_player(mut g: Game, dmg_in: i32, sx: f64, sy: f64) {
+priv fn damage_player(mut g: Game, dmg_in: i32, sx: f64, sy: f64) {
     let _ = sx
     let _ = sy
     let p = g.player
@@ -1693,7 +1791,7 @@ pub fn damage_player(mut g: Game, dmg_in: i32, sx: f64, sy: f64) {
     g.player = p
 }
 
-pub fn damage_enemy(mut g: Game, w: Wad, a: Assets, mut m: Map, ei: u64, dmg: i32, from_player: bool) {
+priv fn damage_enemy(mut g: Game, w: Wad, a: Assets, mut m: Map, ei: u64, dmg: i32, from_player: bool) {
     if ei >= g.enemies.len() { return }
     let e = g.enemies[ei]
     if !e.alive || e.state >= 4u8 { return }
@@ -1756,7 +1854,7 @@ pub fn damage_enemy(mut g: Game, w: Wad, a: Assets, mut m: Map, ei: u64, dmg: i3
     g.enemies[ei] = ne
 }
 
-pub fn explode(mut g: Game, w: Wad, a: Assets, mut m: Map, x: f64, y: f64, z: f64, radius: f64, max_dmg: i32, from_player: bool, spr_name: str, f0: u8, f1: u8, snd_name: str) {
+priv fn explode(mut g: Game, w: Wad, a: Assets, mut m: Map, x: f64, y: f64, z: f64, radius: f64, max_dmg: i32, from_player: bool, spr_name: str, f0: u8, f1: u8, snd_name: str) {
     spawn_effect(mut g, x, y, z, spr_name, f0, f1, 4i32, true)
     if snd_name.len() > 0u64 { sound_play(mut g.snd, snd_name) }
     let i: u64 = 0
@@ -1790,7 +1888,7 @@ pub fn explode(mut g: Game, w: Wad, a: Assets, mut m: Map, x: f64, y: f64, z: f6
 // Pickups
 // ---------------------------------------------------------------------------
 
-fn apply_pickup(mut g: Game, pk: Pickup) -> bool {
+priv fn apply_pickup(mut g: Game, pk: Pickup) -> bool {
     let p = g.player
     if pk.kind == PKE_AMMO {
         let ty = pk.sub.to_u64()
@@ -1937,7 +2035,7 @@ fn apply_pickup(mut g: Game, pk: Pickup) -> bool {
     false
 }
 
-fn try_pickups(mut g: Game, m: Map) {
+priv fn try_pickups(mut g: Game, m: Map) {
     let p = g.player
     if p.dead { return }
     let i: u64 = 0
@@ -2113,19 +2211,11 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
     g.level_tics += 1u32
     if g.message_tics > 0i32 { g.message_tics -= 1i32 }
     let pp = g.player
-    if pp.weapon_cd > 0i32 { pp.weapon_cd -= 1i32 }
-    if pp.weapon_anim > 0i32 { pp.weapon_anim -= 1i32 }
-    if pp.weapon_flash > 0i32 { pp.weapon_flash -= 1i32 }
-    if pp.damage_flash > 0i32 { pp.damage_flash -= 1i32 }
     if pp.pickup_flash > 0i32 { pp.pickup_flash -= 1i32 }
     if pp.bonus_flash > 0i32 { pp.bonus_flash -= 1i32 }
-    if pp.face_attack > 0i32 { pp.face_attack -= 1i32 }
-    if pp.face_pain > 0i32 { pp.face_pain -= 1i32 }
-    if pp.invuln > 0i32 { pp.invuln -= 1i32 }
-    if pp.light_amp > 0i32 { pp.light_amp -= 1i32 }
     g.player = pp
 
-    // Key-down actions.
+    // Key-down actions (interactive play; demo inputs have no keys).
     let ki: u32 = 0u32
     while ki < inp.nkeys {
         let k = inp.keys[ki.to_u64()]
@@ -2137,8 +2227,6 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
         } else if k == KEY_TAB {
             g.automap = !g.automap
         } else if k >= 49i32 && k <= 57i32 {
-            // DOOM weapon slots: 1 fist, 2 pistol, 3 shotgun/chainsaw toggle,
-            // 4 chaingun, 5 rocket launcher (6 plasma and 7 BFG are not in shareware).
             let p = g.player
             let want = -1i32
             if k == 49i32 { want = W_FIST }
@@ -2165,194 +2253,401 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
         ki += 1u32
     }
     if !inp.raw { apply_cheat_keys(mut g, inp) }
-    if inp.raw && inp.raw_change >= 0i32 {
-        // DOOM weapon indices in BT_CHANGE: 0 fist, 1 pistol, 2 shotgun, 3 chaingun,
-        // 4 rocket, 5 plasma, 6 BFG, 7 chainsaw. Shareware has 0..4 and 7.
-        let p = g.player
-        let want = -1i32
-        if inp.raw_change == 0i32 { want = W_FIST }
-        else if inp.raw_change == 1i32 { want = W_PISTOL }
-        else if inp.raw_change == 2i32 { want = W_SHOTGUN }
-        else if inp.raw_change == 3i32 { want = W_CHAINGUN }
-        else if inp.raw_change == 4i32 { want = W_ROCKET }
-        else if inp.raw_change == 7i32 { want = W_CHAINSAW }
-        if want >= 0i32 && (p.weapons & (1u32 << want.to_u32())) != 0u32 && want != p.weapon {
-            g.player.pending_weapon = want
-        }
-    }
 
-    update_sector_lights(mut g, mut m)
-    update_movers(mut g, mut m)
-
-    // Pending weapon switch.
-    if g.player.pending_weapon >= 0i32 && g.player.weapon_cd <= 0i32 {
-        let slot = g.player.pending_weapon
-        g.player.weapon = slot
-        g.player.pending_weapon = -1i32
-        g.player.weapon_cd = 8i32
-        g.player.weapon_anim = 8i32
-        g.player.weapon_flash = 0i32
-    }
-
-    // Player turning and movement (P_PlayerThink / P_MovePlayer / P_XYMovement /
-    // P_ZMovement / P_CalcHeight, in vanilla DOOM's order).
-    let p = g.player
-    // Sync fixed state if external code (tests, --cam, teleport) moved the f64 mirrors.
-    if to_fixed(p.x) != p.fx { p.fx = to_fixed(p.x); p.fmx = to_fixed(p.vx) }
-    if to_fixed(p.y) != p.fy { p.fy = to_fixed(p.y); p.fmy = to_fixed(p.vy) }
-    if to_fixed(p.z) != p.fz { p.fz = to_fixed(p.z); p.fmz = to_fixed(p.vz) }
-    // P_ThingHeightClip-like refresh for moving sectors.
-    let hc = check_position(m, g, p.x, p.y, 16.0, 56.0, true, -1i64, p.z)
-    if hc.ok {
-        let was_on = p.fz == to_fixed(p.floor_z)
-        p.floor_z = hc.floor_z
-        p.ceil_z = hc.ceil_z
-        if was_on { p.fz = to_fixed(p.floor_z) }
-    }
-    let onground = p.fz <= to_fixed(p.floor_z)
-    // --- P_PlayerThink / P_MovePlayer: turn and thrust (only while onground). ---
-    if inp.raw {
-        p.bang = ((p.bang.to_u64() + inp.raw_turn_bam.to_u64()) & 0xffffffffu64).to_u32()
-        p.angle = bam_to_rad(p.bang)
-        if onground {
-            if inp.raw_fwd != 0i32 { player_thrust(mut p, p.bang, inp.raw_fwd.to_i64() * 2048i64) }
-            if inp.raw_side != 0i32 {
-                let side_ang = ((p.bang.to_u64() + 0xffffffffc0000000u64) & 0xffffffffu64).to_u32()
-                player_thrust(mut p, side_ang, inp.raw_side.to_i64() * 2048i64)
-            }
-        }
-    } else {
+    // Build vanilla ticcmd fields.
+    let cmd_fwd = if inp.raw { inp.raw_fwd } else { (inp.forward * (if inp.run { 50.0 } else { 25.0 })).to_i32() }
+    let cmd_side = if inp.raw { inp.raw_side } else { (inp.strafe * (if inp.run { 40.0 } else { 24.0 })).to_i32() }
+    let cmd_turn = if inp.raw { inp.raw_turn_bam } else {
         let mdx = clamp_f64(inp.mouse_dx, -300.0, 300.0)
         let mouse_scale = 0.0010 + g.sensitivity.to_f64() * 0.00045
-        p.angle = wrap_tau(p.angle + inp.turn * 0.055 + mdx * mouse_scale)
-        p.bang = rad_to_bam(p.angle)
-        if onground {
-            let fw = if inp.run { 50.0 } else { 25.0 }
-            let sw = if inp.run { 40.0 } else { 20.0 }
-            let fm = (inp.forward * fw * 2048.0).to_i64()
-            let sm = (inp.strafe * sw * 2048.0).to_i64()
-            if fm != 0i64 { player_thrust(mut p, p.bang, fm) }
-            if sm != 0i64 {
-                let side_ang = ((p.bang.to_u64() + 0xffffffffc0000000u64) & 0xffffffffu64).to_u32()
-                player_thrust(mut p, side_ang, sm)
-            }
-        }
+        let rad = -(inp.turn * 0.055 + mdx * mouse_scale)
+        rad_to_bam(rad)
     }
-    // --- P_CalcHeight (runs in P_PlayerThink before thinkers move the mobj). ---
-    let bb = fmul(p.fmx, p.fmx) + fmul(p.fmy, p.fmy)
-    let bob = bb >> 2
-    if bob > 1048576i64 { bob = 1048576i64 }
-    if !onground {
-        let vz = p.fz + 2686976i64
-        let cap = to_fixed(p.ceil_z) - 4i64 * 65536i64
-        if vz > cap { vz = cap }
-        vz = p.fz + p.view_height
-        p.view_z = vz.to_f64() / 65536.0
-    } else {
-        let ang = (409u32 * (g.level_tics - 1u32)) & 8191u32
-        let bob_off = fmul(bob / 2i64, doom_finesine(ang).to_i64())
-        p.view_height += p.view_delta
-        if p.view_height > 2686976i64 { p.view_height = 2686976i64; p.view_delta = 0i64 }
-        if p.view_height < 1343488i64 { p.view_height = 1343488i64; if p.view_delta <= 0i64 { p.view_delta = 65536i64 } }
-        if p.view_delta != 0i64 { p.view_delta += 16384i64 }
-        let vz = p.fz + p.view_height + bob_off
-        let cap = to_fixed(p.ceil_z) - 4i64 * 65536i64
-        if vz > cap { vz = cap }
-        p.view_z = vz.to_f64() / 65536.0
+    let cmd_buttons = if inp.raw { inp.raw_buttons } else {
+        let b0 = if inp.fire { 1u32 } else { 0u32 }
+        let b1 = if inp.use_edge { 2u32 } else { 0u32 }
+        let b2 = if g.player.pending_weapon >= 0i32 { 4u32 | (g.player.pending_weapon.to_u32() << 3u32) } else { 0u32 }
+        b0 | b1 | b2
     }
-    // keep legacy bob fields for weapon sprite code
-    let sp2 = (p.fmx.to_f64() / 65536.0) * (p.fmx.to_f64() / 65536.0) + (p.fmy.to_f64() / 65536.0) * (p.fmy.to_f64() / 65536.0)
-    p.bob_phase += 0.28 + sp2 * 0.008
-    let tb = if sp2 > 1.0 { 1.0f64 } else { 0.0f64 }
-    p.bob_amt += (tb - p.bob_amt) * 0.2
-    p.angle = wrap_tau(p.angle)
-    let oldx = p.x
-    let oldy = p.y
-    g.player = p
-    // --- P_RunThinkers: P_XYMovement then P_ZMovement ---
-    if p.fmx != 0i64 || p.fmy != 0i64 {
-        player_xy_move(mut g, m)
-    }
-    p = g.player
-    if p.x != oldx || p.y != oldy {
-        check_cross(mut g, a, mut m, oldx, oldy, p.x, p.y)
-    }
-    // P_XYMovement friction/stopping. No friction while airborne (z > floorz).
-    p = g.player
-    let no_input = if inp.raw { inp.raw_fwd == 0i32 && inp.raw_side == 0i32 } else { inp.forward == 0.0 && inp.strafe == 0.0 }
-    if p.fz <= to_fixed(p.floor_z) {
-        if p.fmx > -4096i64 && p.fmx < 4096i64 && p.fmy > -4096i64 && p.fmy < 4096i64 && no_input {
-            p.fmx = 0i64
-            p.fmy = 0i64
-        } else {
-            p.fmx = fmul(p.fmx, 0xe800i64)
-            p.fmy = fmul(p.fmy, 0xe800i64)
-        }
-    }
-    // --- P_ZMovement ---
-    let floor_f = to_fixed(p.floor_z)
-    if p.fz < floor_f {
-        p.view_height -= floor_f - p.fz
-        p.view_delta = (2686976i64 - p.view_height) >> 3
-    }
-    p.fz += p.fmz
-    if p.fz <= floor_f {
-        if p.fmz < 0i64 {
-            if p.fmz < -524288i64 {
-                p.view_delta = p.fmz >> 3
-                sound_play(mut g.snd, "OOF")
-            }
-            p.fmz = 0i64
-        }
-        p.fz = floor_f
-    } else {
-        if p.fmz == 0i64 { p.fmz = -131072i64 } else { p.fmz -= 65536i64 }
-    }
-    let ceil_f = to_fixed(p.ceil_z)
-    if p.fz + 3670016i64 > ceil_f {
-        if p.fmz > 0i64 { p.fmz = 0i64 }
-        p.fz = ceil_f - 3670016i64
-    }
-    // sync f64 mirrors
-    p.x = p.fx.to_f64() / 65536.0
-    p.y = p.fy.to_f64() / 65536.0
-    p.z = p.fz.to_f64() / 65536.0
-    p.vx = p.fmx.to_f64() / 65536.0
-    p.vy = p.fmy.to_f64() / 65536.0
-    p.vz = p.fmz.to_f64() / 65536.0
-    g.player = p
-
-    if g.exit_requested {
+    doom_gameplay_tic(mut g, cmd_fwd, cmd_side, cmd_turn, cmd_buttons, w, a, mut m)
+    if g.mode == MODE_PLAY && g.exit_requested {
         g.exit_delay -= 1i32
         if g.exit_delay <= 0i32 {
             finish_level(mut g, w, a, mut m)
-            return
         }
     }
+}
 
-    // Damage floors and secrets.
-    sector_effects(mut g, mut m)
-    if g.mode != MODE_PLAY { return }
-
-    // Use / fire.
-    let want_use = if inp.raw { inp.raw_use } else { inp.use_edge }
-    let want_fire = if inp.raw { inp.raw_fire } else { inp.fire }
-    if want_use && !g.exit_requested {
-        player_use(mut g, a, mut m)
+fn doom_thing_height_clip(mut g: Game, m: Map, idx: i32) -> bool {
+    let mo = g.mobjs[idx.to_u64()]
+    if !mo.exists { return true }
+    let onfloor = mo.z == mo.floorz
+    let mc = mobj_check_position(mut g, m, idx, mo.x, mo.y)
+    let mo2 = g.mobjs[idx.to_u64()]
+    mo2.floorz = mc.floorz
+    mo2.ceilz = mc.ceilz
+    if onfloor {
+        mo2.z = mo2.floorz
+    } else if mo2.z + mo2.height > mo2.ceilz {
+        mo2.z = mo2.ceilz - mo2.height
     }
-    if want_fire && !g.player.dead {
-        fire_weapon(mut g, w, a, mut m)
-        if g.player.weapon_anim <= 0i32 { g.player.weapon_anim = 1i32 }
+    g.mobjs[idx.to_u64()] = mo2
+    if mo2.ceilz - mo2.floorz < mo2.height { return false }
+    true
+}
+
+fn doom_pit_change_sector(mut g: Game, m: Map, idx: i32, crunch: bool) {
+    if doom_thing_height_clip(mut g, m, idx) { return }
+    let t = g.mobjs[idx.to_u64()]
+    if t.health <= 0i32 {
+        let _ = p_set_mobj_state(mut g, m, idx, S_GIBS)
+        let t2 = g.mobjs[idx.to_u64()]
+        t2.flags &= ~MF_SOLID
+        t2.height = 0i64
+        t2.radius = 0i64
+        g.mobjs[idx.to_u64()] = t2
+        return
     }
+    if (t.flags & MF_DROPPED) != 0u32 {
+        p_remove_mobj(mut g, m, idx)
+        return
+    }
+    if (t.flags & MF_SHOOTABLE) == 0u32 { return }
+    if crunch && (g.level_tics & 3u32) == 1u32 {
+        p_damage_mobj(mut g, m, idx, -1i32, -1i32, 10)
+        let t3 = g.mobjs[idx.to_u64()]
+        if !t3.exists { return }
+        let bidx = p_spawn_mobj(mut g, m, t3.x, t3.y, t3.z + t3.height / 2i64, MT_BLOOD)
+        let r1 = p_random(mut g).to_i64()
+        let r2 = p_random(mut g).to_i64()
+        let r3 = p_random(mut g).to_i64()
+        let r4 = p_random(mut g).to_i64()
+        let b = g.mobjs[bidx.to_u64()]
+        b.momx = (r1 - r2) << 12i64
+        b.momy = (r3 - r4) << 12i64
+        g.mobjs[bidx.to_u64()] = b
+    }
+}
 
-    // World simulation.
-    update_enemies(mut g, w, a, mut m)
-    if g.mode != MODE_PLAY { return }
-    update_projectiles(mut g, w, a, mut m)
-    if g.mode != MODE_PLAY { return }
-    update_effects(mut g)
-    try_pickups(mut g, m)
+fn doom_change_sector(mut g: Game, m: Map, sec: u32, crunch: bool) {
+    let si = sec.to_u64()
+    if si >= m.sectors.len() { return }
+    let lines = m.sectors[si].lines
+    let minx = 1.0e30f64
+    let miny = 1.0e30f64
+    let maxx = -1.0e30f64
+    let maxy = -1.0e30f64
+    let k: u64 = 0u64
+    while k < lines.len() {
+        let l = m.lines[lines[k].to_u64()]
+        if l.x1 < minx { minx = l.x1 }
+        if l.x2 < minx { minx = l.x2 }
+        if l.x1 > maxx { maxx = l.x1 }
+        if l.x2 > maxx { maxx = l.x2 }
+        if l.y1 < miny { miny = l.y1 }
+        if l.y2 < miny { miny = l.y2 }
+        if l.y1 > maxy { maxy = l.y1 }
+        if l.y2 > maxy { maxy = l.y2 }
+        k += 1u64
+    }
+    if minx > maxx { return }
+    let orgx = to_fixed(m.bmap_x.to_f64())
+    let orgy = to_fixed(m.bmap_y.to_f64())
+    let maxrad = 128i64 * 65536i64
+    let bx0 = ((to_fixed(minx) - orgx - maxrad) >> 23).to_i32()
+    let bx1 = ((to_fixed(maxx) - orgx + maxrad) >> 23).to_i32()
+    let by0 = ((to_fixed(miny) - orgy - maxrad) >> 23).to_i32()
+    let by1 = ((to_fixed(maxy) - orgy + maxrad) >> 23).to_i32()
+    let mut_bx0 = if bx0 < 0i32 { 0i32 } else { bx0 }
+    let mut_by0 = if by0 < 0i32 { 0i32 } else { by0 }
+    let mut_bx1 = if bx1 >= m.bmap_w { m.bmap_w - 1i32 } else { bx1 }
+    let mut_by1 = if by1 >= m.bmap_h { m.bmap_h - 1i32 } else { by1 }
+    let bx = mut_bx0
+    while bx <= mut_bx1 {
+        let by = mut_by0
+        while by <= mut_by1 {
+            if bx >= 0i32 && by >= 0i32 && bx < m.bmap_w && by < m.bmap_h {
+                let bi = by.to_u64() * m.bmap_w.to_u64() + bx.to_u64()
+                if bi < g.block_head.len() {
+                    let mut_ti = g.block_head[bi]
+                    while mut_ti != -1i32 {
+                        let ti = mut_ti.to_u64()
+                        if ti < g.mobjs.len() && g.mobjs[ti].exists {
+                            doom_pit_change_sector(mut g, m, mut_ti, crunch)
+                        }
+                        mut_ti = g.block_next[ti]
+                    }
+                }
+            }
+            by += 1i32
+        }
+        bx += 1i32
+    }
+}
 
+fn doom_update_movers(mut g: Game, mut m: Map) {
+    let n = m.sectors.len()
+    let oldf = Vec.with_capacity<f64>(n)
+    let oldc = Vec.with_capacity<f64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        oldf.push(m.sectors[i].floor_now)
+        oldc.push(m.sectors[i].ceil_now)
+        i += 1u64
+    }
+    update_movers(mut g, mut m)
+    let j: u64 = 0u64
+    while j < n {
+        if m.sectors[j].floor_now != oldf[j] || m.sectors[j].ceil_now != oldc[j] {
+            doom_change_sector(mut g, m, j.to_u32(), true)
+        }
+        j += 1u64
+    }
+}
+
+fn doom_calc_height(mut g: Game, onground: bool) {
+    let p = g.player
+    let bb = fmul(p.fmx, p.fmx) + fmul(p.fmy, p.fmy)
+    let bob0 = bb >> 2
+    let bob = if bob0 > 1048576i64 { 1048576i64 } else { bob0 }
+    g.player.bob = bob
+    if !onground {
+        let vz0 = p.fz + 2686976i64
+        let cap = to_fixed(p.ceil_z) - 4i64 * 65536i64
+        let vz1 = if vz0 > cap { cap } else { vz0 }
+        g.player.view_z = (p.fz + p.view_height).to_f64() / 65536.0
+        let _ = vz1
+    } else {
+        let ang = (409u32 * (g.level_tics - 1u32)) & 8191u32
+        let bob_off = fmul(bob / 2i64, doom_finesine(ang).to_i64())
+        g.player.view_height += g.player.view_delta
+        if g.player.view_height > 2686976i64 { g.player.view_height = 2686976i64; g.player.view_delta = 0i64 }
+        if g.player.view_height < 1343488i64 { g.player.view_height = 1343488i64; if g.player.view_delta <= 0i64 { g.player.view_delta = 65536i64 } }
+        if g.player.view_delta != 0i64 { g.player.view_delta += 16384i64 }
+        let vz0 = g.player.fz + g.player.view_height + bob_off
+        let cap = to_fixed(g.player.ceil_z) - 4i64 * 65536i64
+        let vz = if vz0 > cap { cap } else { vz0 }
+        g.player.view_z = vz.to_f64() / 65536.0
+    }
+}
+
+fn doom_player_special(mut g: Game, mut m: Map) {
+    let p = g.player
+    let mi = p.mo_idx
+    if mi < 0i32 || mi.to_u64() >= g.mobjs.len() { return }
+    let mo = g.mobjs[mi.to_u64()]
+    let sec = mo.sec
+    if sec < 0i32 || sec.to_u64() >= m.sectors.len() { return }
+    let floorz = to_fixed(m.sectors[sec.to_u64()].floor_now)
+    if mo.z != floorz { return }
+    let sp = m.sectors[sec.to_u64()].special
+    let lt = g.level_tics - 1u32
+    if sp == 5i32 {
+        if g.player.powers[3u64] == 0i32 && (lt & 31u32) == 0u32 { p_damage_mobj(mut g, m, mi, -1i32, -1i32, 10i32) }
+    } else if sp == 7i32 {
+        if g.player.powers[3u64] == 0i32 && (lt & 31u32) == 0u32 { p_damage_mobj(mut g, m, mi, -1i32, -1i32, 5i32) }
+    } else if sp == 4i32 || sp == 16i32 {
+        if g.player.powers[3u64] == 0i32 || p_random(mut g) < 5u32 {
+            if (lt & 31u32) == 0u32 { p_damage_mobj(mut g, m, mi, -1i32, -1i32, 20i32) }
+        }
+    } else if sp == 9i32 {
+        g.secrets += 1i32
+        m.sectors[sec.to_u64()].special = 0i32
+    } else if sp == 11i32 {
+        g.player.god = false
+        if (lt & 31u32) == 0u32 { p_damage_mobj(mut g, m, mi, -1i32, -1i32, 20i32) }
+        if g.player.health <= 10i32 { trigger_exit(mut g, false) }
+    }
+}
+
+fn doom_player_think(mut g: Game, cmd_fwd_in: i32, cmd_side_in: i32, cmd_turn_in: u32, cmd_buttons_in: u32, w: Wad, a: Assets, mut m: Map) {
+    let _ = w
+    // sync fixed state from external f64 mirror edits (tests, --cam, teleports)
+    let p0 = g.player
+    if to_fixed(p0.x) != p0.fx { p0.fx = to_fixed(p0.x); p0.fmx = to_fixed(p0.vx) }
+    if to_fixed(p0.y) != p0.fy { p0.fy = to_fixed(p0.y); p0.fmy = to_fixed(p0.vy) }
+    if to_fixed(p0.z) != p0.fz { p0.fz = to_fixed(p0.z); p0.fmz = to_fixed(p0.vz) }
+    if f64_abs(p0.angle - bam_to_rad(p0.bang)) > 0.0000001f64 {
+        p0.bang = rad_to_bam(p0.angle)
+        p0.angle = bam_to_rad(p0.bang)
+    }
+    g.player = p0
+    let mi = g.player.mo_idx
+    if mi < 0i32 || mi.to_u64() >= g.mobjs.len() { return }
+    // external placement: update proxy and sector fields
+    let mo0 = g.mobjs[mi.to_u64()]
+    if mo0.x != p0.fx || mo0.y != p0.fy || mo0.z != p0.fz {
+        let sec = point_sector(m, ftox(p0.fx), ftox(p0.fy))
+        if sec >= 0i32 && sec.to_u64() < m.sectors.len() {
+            let fh = to_fixed(m.sectors[sec.to_u64()].floor_now)
+            let ch = to_fixed(m.sectors[sec.to_u64()].ceil_now)
+            p_unset_thing_position(mut g, m, mi)
+            let mo = g.mobjs[mi.to_u64()]
+            mo.x = p0.fx; mo.y = p0.fy; mo.z = p0.fz; mo.sec = sec; mo.floorz = fh; mo.ceilz = ch
+            g.mobjs[mi.to_u64()] = mo
+            p_set_thing_position(mut g, m, mi)
+            g.player.sector = sec; g.player.floor_z = ftox(fh); g.player.ceil_z = ftox(ch)
+        }
+    }
+    // sync proxy with player fields
+    {
+        let p = g.player
+        let mo = g.mobjs[mi.to_u64()]
+        mo.angle = p.bang
+        mo.health = p.health
+        mo.x = p.fx; mo.y = p.fy; mo.z = p.fz
+        if p.noclip { mo.flags |= MF_NOCLIP } else { mo.flags &= ~MF_NOCLIP }
+        if p.player_state == 1u8 { mo.flags &= ~(MF_SOLID | MF_SHOOTABLE) } else { mo.flags |= (MF_SOLID | MF_SHOOTABLE) }
+        g.mobjs[mi.to_u64()] = mo
+    }
+    let cmd_fwd_v = cmd_fwd_in
+    let cmd_side_v = cmd_side_in
+    let cmd_turn_v = cmd_turn_in
+    let cmd_buttons_v = cmd_buttons_in
+    {
+        let mo = g.mobjs[mi.to_u64()]
+        if (mo.flags & MF_JUSTATTACKED) != 0u32 {
+            g.mobjs[mi.to_u64()].flags &= ~MF_JUSTATTACKED
+            cmd_fwd_v = 100i32; cmd_side_v = 0i32; cmd_turn_v = 0u32
+        }
+    }
+    let onground = g.mobjs[mi.to_u64()].z <= g.mobjs[mi.to_u64()].floorz
+    if g.player.player_state != 1u8 {
+        let react = g.mobjs[mi.to_u64()].reactiontime
+        if react != 0i32 {
+            g.mobjs[mi.to_u64()].reactiontime = react - 1i32
+        } else {
+            // P_MovePlayer
+            let p = g.player
+            p.bang = ((p.bang.to_u64() + cmd_turn_v.to_u64()) & 0xffffffffu64).to_u32()
+            p.angle = bam_to_rad(p.bang)
+            if onground {
+                if cmd_fwd_v != 0i32 { player_thrust(mut p, p.bang, cmd_fwd_v.to_i64() * 2048i64) }
+                if cmd_side_v != 0i32 {
+                    let side_ang = ((p.bang.to_u64() + 0xc0000000u64) & 0xffffffffu64).to_u32()
+                    player_thrust(mut p, side_ang, cmd_side_v.to_i64() * 2048i64)
+                }
+            }
+            g.player = p
+            let mstate = g.mobjs[mi.to_u64()].state
+            if (cmd_fwd_v != 0i32 || cmd_side_v != 0i32) && mstate == S_PLAY {
+                let _ = p_set_mobj_state(mut g, m, mi, S_PLAY_RUN1)
+            }
+            g.mobjs[mi.to_u64()].angle = g.player.bang
+            g.mobjs[mi.to_u64()].momx = g.player.fmx
+            g.mobjs[mi.to_u64()].momy = g.player.fmy
+        }
+        doom_calc_height(mut g, onground)
+        doom_player_special(mut g, mut m)
+        // Check weapon change.
+        let buttons0 = if (cmd_buttons_v & 0x80u32) != 0u32 { 0u32 } else { cmd_buttons_v }
+        if (buttons0 & 4u32) != 0u32 {
+            let newweapon0 = ((buttons0 & 56u32) >> 3u32).to_i32()
+            let p = g.player
+            let mut_new = newweapon0
+            if newweapon0 == W_FIST && player_has_weapon(p, W_CHAINSAW) && !(p.weapon == W_CHAINSAW && p.powers[1u64] != 0i32) {
+                mut_new = W_CHAINSAW
+            }
+            let newweapon = mut_new
+            if newweapon >= 0i32 && newweapon < 9i32 && player_has_weapon(p, newweapon) && newweapon != p.weapon {
+                if newweapon != 5i32 && newweapon != 6i32 {
+                    g.player.pending_weapon = newweapon
+                }
+            }
+        }
+        // check for use
+        if (buttons0 & 2u32) != 0u32 {
+            if !g.player.usedown {
+                player_use(mut g, a, mut m)
+                g.player.usedown = true
+            }
+        } else {
+            g.player.usedown = false
+        }
+        g.player.cmd_fwd = cmd_fwd_v
+        g.player.cmd_side = cmd_side_v
+        g.player.cmd_buttons = buttons0
+        // cycle psprites
+        p_move_psprites(mut g, m)
+        // counters, time dependent power ups
+        if g.player.powers[1u64] != 0i32 { g.player.powers[1u64] += 1i32 }
+        if g.player.powers[0u64] > 0i32 {
+            g.player.powers[0u64] -= 1i32
+            g.player.invuln = g.player.powers[0u64]
+        }
+        if g.player.powers[2u64] > 0i32 {
+            g.player.powers[2u64] -= 1i32
+            if g.player.powers[2u64] == 0i32 {
+                let mj = g.player.mo_idx
+                if mj >= 0i32 { g.mobjs[mj.to_u64()].flags &= ~MF_SHADOW }
+            }
+        }
+        if g.player.powers[5u64] > 0i32 {
+            g.player.powers[5u64] -= 1i32
+            g.player.light_amp = g.player.powers[5u64]
+        }
+        if g.player.powers[3u64] > 0i32 { g.player.powers[3u64] -= 1i32 }
+        if g.player.damage_flash > 0i32 { g.player.damage_flash -= 1i32 }
+    } else {
+        // P_DeathThink (simplified): view falls to 6 units, no movement.
+        let p = g.player
+        if p.view_height > 6i64 * 65536i64 { g.player.view_height -= 65536i64 }
+        if g.player.view_height < 6i64 * 65536i64 { g.player.view_height = 6i64 * 65536i64 }
+        g.player.view_delta = 0i64
+        g.player.view_z = (g.player.fz + g.player.view_height).to_f64() / 65536.0
+        g.player.cmd_buttons = 0u32
+    }
+}
+
+fn doom_sync_from_proxy(mut g: Game) {
+    let p0 = g.player
+    let mi = p0.mo_idx
+    if mi < 0i32 || mi.to_u64() >= g.mobjs.len() { return }
+    let mo = g.mobjs[mi.to_u64()]
+    if !mo.exists { return }
+    let p = g.player
+    p.x = ftox(mo.x); p.y = ftox(mo.y); p.z = ftox(mo.z)
+    p.fx = mo.x; p.fy = mo.y; p.fz = mo.z
+    p.fmx = mo.momx; p.fmy = mo.momy; p.fmz = mo.momz
+    p.vx = ftox(mo.momx); p.vy = ftox(mo.momy); p.vz = ftox(mo.momz)
+    p.floor_z = ftox(mo.floorz); p.ceil_z = ftox(mo.ceilz)
+    if mo.sec >= 0i32 { p.sector = mo.sec }
+    p.health = mo.health
+    g.player = p
+}
+
+fn doom_gameplay_tic(mut g: Game, cmd_fwd: i32, cmd_side: i32, cmd_turn: u32, cmd_buttons: u32, w: Wad, a: Assets, mut m: Map) {
+    let oldx = g.player.x; let oldy = g.player.y
+    doom_player_think(mut g, cmd_fwd, cmd_side, cmd_turn, cmd_buttons, w, a, mut m)
+    if g.mode != MODE_PLAY { return }
+    // P_RunThinkers in vanilla thinker-list order: map-spawned mobjs first,
+    // then light thinkers (added by P_SpawnSpecials), then dynamically spawned
+    // mobjs (appended during gameplay and visited in the same tic).
+    let init_n = g.think_mob_count
+    let i: u64 = 0u64
+    while i < init_n {
+        if g.mobjs[i].exists { p_mobj_thinker(mut g, m, i.to_i32()) }
+        i += 1u64
+    }
+    let lcount = g.lights.len()
+    let li: u64 = 0u64
+    while li < lcount {
+        p_light_thinker(mut g, mut m, li)
+        li += 1u64
+    }
+    while i < g.mobjs.len() {
+        if g.mobjs[i].exists { p_mobj_thinker(mut g, m, i.to_i32()) }
+        i += 1u64
+    }
+    doom_flush_special_queue(mut g, mut m)
+    doom_sync_from_proxy(mut g)
+    // Player crossing special lines.
+    if g.player.x != oldx || g.player.y != oldy {
+        check_cross(mut g, a, mut m, oldx, oldy, g.player.x, g.player.y)
+    }
+    // P_UpdateSpecials (sector movers; lights run as thinkers above).
+    doom_update_movers(mut g, mut m)
+    doom_sync_from_proxy(mut g)
 }
 
 fn menu_input(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map, in_game: bool) {
@@ -2580,6 +2875,7 @@ pub fn demo_next_input(mut g: Game) -> Input {
     inp.raw_turn_bam = (ab << 24u32)
     inp.raw_fire = (bt & 1u32) != 0u32
     inp.raw_use = (bt & 2u32) != 0u32
+    inp.raw_buttons = bt
     if (bt & 4u32) != 0u32 { inp.raw_change = ((bt & 56u32) >> 3u32).to_i32() } else { inp.raw_change = -1i32 }
     inp
 }
@@ -2945,11 +3241,50 @@ fn fixed_aprox_distance(dx: i64, dy: i64) -> i64 {
     if x < y { x + y - (x >> 1) } else { x + y - (y >> 1) }
 }
 
-fn fixed_vec_angle_bam(dx: i64, dy: i64) -> u32 {
-    if dx == 0i64 && dy == 0i64 { return 0u32 }
-    let a = std.f64.atan2(dy.to_f64(), dx.to_f64()) / 6.283185307179586
-    if a < 0.0 { a += 1.0 }
-    (a * 4294967296.0 + 0.5).to_u64().to_u32() & 0xffffffffu32
+fn slope_div_fx(num: i64, den: i64) -> u32 {
+    if den < 512i64 { return 2048u32 }
+    let ans = ((num.to_u64() << 3u32) / (den.to_u64() >> 8u32))
+    if ans > 2048u64 { return 2048u32 }
+    ans.to_u32()
+}
+
+/// R_PointToAngle2(0,0,dx,dy): exact vanilla tantoangle BAM angle from fixed deltas.
+fn fixed_vec_angle_bam(dx_in: i64, dy_in: i64) -> u32 {
+    let mutx = dx_in
+    let muty = dy_in
+    if mutx == 0i64 && muty == 0i64 { return 0u32 }
+    if mutx >= 0i64 {
+        if muty >= 0i64 {
+            if mutx > muty {
+                return TANTOANGLE[slope_div_fx(muty, mutx).to_u64()]
+            } else {
+                return ((ANG90 - 1u32).to_u64() + 0x100000000u64 - TANTOANGLE[slope_div_fx(mutx, muty).to_u64()].to_u64()).to_u32() & 0xffffffffu32
+            }
+        } else {
+            muty = -muty
+            if mutx > muty {
+                return (0u64 + 0x100000000u64 - TANTOANGLE[slope_div_fx(muty, mutx).to_u64()].to_u64()).to_u32() & 0xffffffffu32
+            } else {
+                return ((ANG270.to_u64() + TANTOANGLE[slope_div_fx(mutx, muty).to_u64()].to_u64()) & 0xffffffffu64).to_u32()
+            }
+        }
+    } else {
+        mutx = -mutx
+        if muty >= 0i64 {
+            if mutx > muty {
+                return ((ANG180 - 1u32).to_u64() + 0x100000000u64 - TANTOANGLE[slope_div_fx(muty, mutx).to_u64()].to_u64()).to_u32() & 0xffffffffu32
+            } else {
+                return ((ANG90.to_u64() + TANTOANGLE[slope_div_fx(mutx, muty).to_u64()].to_u64()) & 0xffffffffu64).to_u32()
+            }
+        } else {
+            muty = -muty
+            if mutx > muty {
+                return ((ANG180.to_u64() + TANTOANGLE[slope_div_fx(muty, mutx).to_u64()].to_u64()) & 0xffffffffu64).to_u32()
+            } else {
+                return ((ANG270 - 1u32).to_u64() + 0x100000000u64 - TANTOANGLE[slope_div_fx(mutx, muty).to_u64()].to_u64()).to_u32() & 0xffffffffu32
+            }
+        }
+    }
 }
 
 fn fixed_slide_blocking(m: Map, g: Game, li: i32) -> bool {

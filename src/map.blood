@@ -88,6 +88,12 @@ pub struct Map {
     pub max_x: f64
     pub min_y: f64
     pub max_y: f64
+    pub bmap_x: i32
+    pub bmap_y: i32
+    pub bmap_w: i32
+    pub bmap_h: i32
+    pub bmap: Vec<u16>
+    pub reject: Vec<u8>
 }
 
 fn lump_at(w: Wad, idx: i32) -> (u64, u64) {
@@ -110,6 +116,9 @@ pub fn empty_map(name: str) -> Map {
         max_x: 0.0,
         min_y: 0.0,
         max_y: 0.0,
+        bmap_x: 0i32, bmap_y: 0i32, bmap_w: 0i32, bmap_h: 0i32,
+        bmap: Vec.with_capacity<u16>(0u64),
+        reject: Vec.with_capacity<u8>(0u64),
     }
 }
 
@@ -257,6 +266,29 @@ pub fn map_load(w: Wad, a: Assets, name: str) -> Map {
         let c1 = rd_u16(w.data, o + 26u64)
         m.nodes.push(Node { x, y, dx, dy, c0, c1 })
         ni += 1
+    }
+
+    // Blockmap (raw lump shorts; offsets at raw[4 + y*width + x]).
+    let (bmoff, bmsize) = lump_at(w, base + 10)
+    if bmsize >= 8u64 {
+        m.bmap_x = rd_i16(w.data, bmoff)
+        m.bmap_y = rd_i16(w.data, bmoff + 2u64)
+        m.bmap_w = rd_i16(w.data, bmoff + 4u64)
+        m.bmap_h = rd_i16(w.data, bmoff + 6u64)
+        let nsh = bmsize / 2u64
+        let k: u64 = 0u64
+        while k < nsh {
+            m.bmap.push(rd_u16(w.data, bmoff + k * 2u64).to_u16())
+            k += 1u64
+        }
+    }
+
+    // REJECT matrix (one bit per sector pair).
+    let (rjoff, rjsize) = lump_at(w, base + 9)
+    let rk: u64 = 0u64
+    while rk < rjsize {
+        m.reject.push(w.data[rjoff + rk])
+        rk += 1u64
     }
 
     // Things.

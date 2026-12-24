@@ -22,8 +22,8 @@ int boom_sdl_init(uint32_t w, uint32_t h) {
     g_w = (int)w;
     g_h = (int)h;
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
-    // Classic DOOM pixels: stretch the 320x200 frame to the 4:3 window instead of letterboxing.
-    SDL_SetHint(SDL_HINT_RENDER_LOGICAL_SIZE_MODE, "overscan");
+    // Classic DOOM presentation: the 320x200 frame fills the whole window,
+    // stretched to the window's aspect (4:3 by default), never cropped.
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO) != 0) {
         // Audio failure is not fatal; try video alone.
         if (SDL_Init(SDL_INIT_VIDEO) != 0) return -1;
@@ -38,7 +38,7 @@ int boom_sdl_init(uint32_t w, uint32_t h) {
     g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!g_ren) g_ren = SDL_CreateRenderer(g_win, -1, SDL_RENDERER_SOFTWARE);
     if (!g_ren) return -3;
-    SDL_RenderSetLogicalSize(g_ren, g_w, g_h);
+    SDL_RenderSetLogicalSize(g_ren, 0, 0);
     SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
     g_tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, g_w, g_h);
     if (!g_tex) return -4;

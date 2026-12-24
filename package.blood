@@ -10,6 +10,22 @@ Package {
             c_sources: ["src/sdl_shim.c"]
             c_flags: ["-std=c11", "-O2", "-I/usr/include/SDL2"]
             libs: ["SDL2", "m"]
+            ld_flags: ["-Wl,-rpath,$$ORIGIN"]
+        }
+        macos: Link {
+            c_sources: ["src/sdl_shim.c"]
+            include_dirs: [".deps/sdl2/macos", ".deps/sdl2/macos/SDL2.framework/Versions/A/Headers"]
+            c_flags: ["-std=c11", "-O2"]
+            lib_dirs: [".deps/sdl2/macos"]
+            libs: ["SDL2"]
+            ld_flags: ["-Wl,-rpath,@executable_path"]
+        }
+        windows: Link {
+            c_sources: ["src/sdl_shim.c"]
+            include_dirs: [".deps/sdl2/windows/include", ".deps/winsdk/crt_include", ".deps/winsdk/ucrt", ".deps/winsdk/um", ".deps/winsdk/shared"]
+            c_flags: ["-std=c11", "-O2"]
+            lib_dirs: [".deps/sdl2/windows/lib/x64"]
+            libs: ["SDL2"]
         }
     }
 }
