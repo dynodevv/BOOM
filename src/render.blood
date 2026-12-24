@@ -14,7 +14,10 @@ pub struct Camera {
     pub y: f64
     pub z: f64
     pub angle: f64
+    pub view_w: u32
     pub view_h: u32
+    pub win_x: i32
+    pub win_y: i32
     pub cy: f64
     pub focal: f64
     pub sector: i32
@@ -87,6 +90,8 @@ fn draw_wall_region(
     cy: f64,
     focal: f64,
     eye_z: f64,
+    win_x: i32,
+    win_y: i32,
     masked: bool,
 ) {
     if tex_idx < 0 || z_hi <= z_lo || t <= 0.001 { return }
@@ -117,7 +122,7 @@ fn draw_wall_region(
         let vv = if v >= th_i { (v % th_i) } else { v }
         let texel = tex.px[(vv.to_u64()) * tw + u].to_u64()
         if !masked || texel != 0u64 {
-            let idx = y.to_u64() * SCR_W.to_u64() + x
+            let idx = (win_y.to_i64() + y).to_u64() * SCR_W.to_u64() + (win_x.to_i64() + x.to_i64()).to_u64()
             fb[idx] = a.light_lut[lut_base + texel]
             zbuf[idx] = dc
         }
@@ -169,7 +174,7 @@ fn draw_plane_col(
                 let vv = if v >= 64i64 || v < 0i64 { 0i64 } else { v }
                 let texel = flat.px[vv.to_u64() * 64u64 + uu.to_u64()].to_u64()
                 let lvl = light_level(sector_light, t)
-                let idx = y.to_u64() * SCR_W.to_u64() + x
+                let idx = (cam.win_y.to_i64() + y).to_u64() * SCR_W.to_u64() + (cam.win_x.to_i64() + x.to_i64()).to_u64()
                 fb[idx] = a.light_lut[lvl * 256u64 + texel]
                 zbuf[idx] = depth_code(t)
             }
@@ -179,15 +184,17 @@ fn draw_plane_col(
 }
 
 fn draw_sky(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, cam: Camera) {
-    let w = SCR_W.to_u64()
+    let w = cam.view_w.to_u64()
     let x: u64 = 0
     let sky_i = a.sky_tex
     let dx = std.f64.cos(cam.angle)
     let dy = std.f64.sin(cam.angle)
     let px = -dy
     let py = dx
+    let cx = w.to_f64() * 0.5
+    let stride = SCR_W.to_u64()
     while x < w {
-        let camx = (x.to_f64() + 0.5 - 160.0) / 160.0
+        let camx = (x.to_f64() + 0.5 - cx) / cx
         let rdx = dx + px * camx
         let rdy = dy + py * camx
         let y: u64 = 0
@@ -201,14 +208,14 @@ fn draw_sky(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, cam: Camera) {
             while y < cam.view_h.to_u64() {
                 let sv = (y * sh / cam.view_h.to_u64()) % sh
                 let texel = tex.px[sv * sw + su].to_u64()
-                let idx = y * w + x
+                let idx = (cam.win_y.to_u64() + y) * stride + (cam.win_x.to_u64() + x)
                 fb[idx] = a.pal[texel]
                 zbuf[idx] = 4000000000u32
                 y += 1
             }
         } else {
             while y < cam.view_h.to_u64() {
-                let idx = y * w + x
+                let idx = (cam.win_y.to_u64() + y) * stride + (cam.win_x.to_u64() + x)
                 fb[idx] = 4278190080u32
                 zbuf[idx] = 4000000000u32
                 y += 1
@@ -244,8 +251,10 @@ pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam
     let py = dx
     let segs = Vec.with_capacity<ColSeg>(32u64)
     let x: u64 = 0
-    while x < SCR_W.to_u64() {
-        let camx = (x.to_f64() + 0.5 - 160.0) / 160.0
+    let vw = cam.view_w.to_u64()
+    let cx = vw.to_f64() * 0.5
+    while x < vw {
+        let camx = (x.to_f64() + 0.5 - cx) / cx
         let rdx = dx + px * camx
         let rdy = dy + py * camx
         segs.clear()
@@ -334,7 +343,7 @@ pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam
                             let tex = a.textures[sd.mid.to_u64()]
                             let th = tex.h.to_f64()
                             let v_ref = if (l.flags & 16u32) != 0u32 { s.floor_now + th + sd.rowoff } else { s.ceil_now + sd.rowoff }
-                            draw_wall_region(mut fb, mut zbuf, a, sd.mid, u_all, s.floor_now, s.ceil_now, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, false)
+                            draw_wall_region(mut fb, mut zbuf, a, sd.mid, u_all, s.floor_now, s.ceil_now, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, cam.win_x, cam.win_y, false)
                         }
                     } else {
                         let b = m.sectors[seg.next_sec.to_u64()]
@@ -342,12 +351,12 @@ pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam
                         if b.ceil_now < s.ceil_now - 0.001 && sd.top >= 0 {
                             let th = a.textures[sd.top.to_u64()].h.to_f64()
                             let v_ref = if (l.flags & 8u32) != 0u32 { s.ceil_now + sd.rowoff } else { b.ceil_now + th + sd.rowoff }
-                            draw_wall_region(mut fb, mut zbuf, a, sd.top, u_all, b.ceil_now, s.ceil_now, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, false)
+                            draw_wall_region(mut fb, mut zbuf, a, sd.top, u_all, b.ceil_now, s.ceil_now, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, cam.win_x, cam.win_y, false)
                         }
                         // Lower texture.
                         if b.floor_now > s.floor_now + 0.001 && sd.bot >= 0 {
                             let v_ref = if (l.flags & 16u32) != 0u32 { s.ceil_now + sd.rowoff } else { b.floor_now + sd.rowoff }
-                            draw_wall_region(mut fb, mut zbuf, a, sd.bot, u_all, s.floor_now, b.floor_now, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, false)
+                            draw_wall_region(mut fb, mut zbuf, a, sd.bot, u_all, s.floor_now, b.floor_now, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, cam.win_x, cam.win_y, false)
                         }
                         // Masked middle texture in the opening.
                         let open_bot = if s.floor_now > b.floor_now { s.floor_now } else { b.floor_now }
@@ -355,7 +364,7 @@ pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam
                         if sd.mid >= 0 && open_top > open_bot + 0.001 {
                             let th = a.textures[sd.mid.to_u64()].h.to_f64()
                             let v_ref = open_top + th + sd.rowoff
-                            draw_wall_region(mut fb, mut zbuf, a, sd.mid, u_all, open_bot, open_top, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, true)
+                            draw_wall_region(mut fb, mut zbuf, a, sd.mid, u_all, open_bot, open_top, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, cam.win_x, cam.win_y, true)
                         }
                     }
                 }
@@ -400,7 +409,6 @@ pub fn render_sprites(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, cam: Came
     }
     let order = Vec.with_capacity<u32>(n)
     for i in 0u64..n { order.push(i.to_u32()) }
-    // Insertion sort far -> near.
     let i: u64 = 1u64
     while i < n {
         let key = order[i]
@@ -413,6 +421,10 @@ pub fn render_sprites(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, cam: Came
         order[j] = key
         i += 1u64
     }
+    let vw_i = cam.view_w.to_i64()
+    let vh_i = cam.view_h.to_i64()
+    let cx = vw_i.to_f64() * 0.5
+    let stride = SCR_W.to_u64()
     let oi: u64 = 0
     while oi < n {
         let sp = sprites[order[oi].to_u64()]
@@ -430,13 +442,13 @@ pub fn render_sprites(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, cam: Came
         let inv_d = cam.focal / d
         let left_off = lat - p.left.to_f64()
         let right_off = lat + (pw - p.left.to_i64()).to_f64()
-        let xl = 160.0 + left_off * inv_d
-        let xr = 160.0 + right_off * inv_d
+        let xl = cx + left_off * inv_d
+        let xr = cx + right_off * inv_d
         let x0 = xl.floor().to_i64()
         let x1 = xr.ceil().to_i64()
-        if x0 < 0i64 { x0 = 0i64 }
-        if x1 >= SCR_W.to_i64() { x1 = SCR_W.to_i64() - 1i64 }
-        if x0 > x1 { continue }
+        let vx0 = if x0 < 0i64 { 0i64 } else { x0 }
+        let vx1 = if x1 >= vw_i { vw_i - 1i64 } else { x1 }
+        if vx0 > vx1 { continue }
         let top_z = sp.z + p.top.to_f64()
         let bot_z = top_z - ph.to_f64()
         let yt = cam.cy - (top_z - cam.z) * inv_d
@@ -444,21 +456,21 @@ pub fn render_sprites(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, cam: Came
         if yb < 0.0 || yt >= cam.view_h.to_f64() { continue }
         let y0 = yt.floor().to_i64()
         let y1 = yb.ceil().to_i64()
-        if y0 < 0i64 { y0 = 0i64 }
-        if y1 >= cam.view_h.to_i64() { y1 = cam.view_h.to_i64() - 1i64 }
-        if y0 > y1 { continue }
+        let vy0 = if y0 < 0i64 { 0i64 } else { y0 }
+        let vy1 = if y1 >= vh_i { vh_i - 1i64 } else { y1 }
+        if vy0 > vy1 { continue }
         let dc = depth_code(d)
         let lvl = if sp.fullbright { 0u64 } else { light_level(sp.light, d) }
         let lut_base = lvl * 256u64
-        let x = x0
-        while x <= x1 {
+        let x = vx0
+        while x <= vx1 {
             let sx = x.to_f64() + 0.5
-            let uf = (sx - 160.0) / inv_d - lat + p.left.to_f64()
+            let uf = (sx - cx) / inv_d - lat + p.left.to_f64()
             let ui = uf.floor().to_i64()
             if ui >= 0i64 && ui < pw {
-                let y = y0
-                while y <= y1 {
-                    let idx = y.to_u64() * SCR_W.to_u64() + x.to_u64()
+                let y = vy0
+                while y <= vy1 {
+                    let idx = (cam.win_y.to_u64() + y.to_u64()) * stride + (cam.win_x.to_u64() + x.to_u64())
                     if dc < zbuf[idx] {
                         let sy = y.to_f64() + 0.5
                         let vf = (sy - yt) / (yb - yt) * ph.to_f64()

@@ -245,7 +245,7 @@ fn build_sprites(w: Wad, mut assets: Assets) {
 
 fn ui_wanted(name: str) -> bool {
     if name == "TITLEPIC" || name == "HELP1" || name == "HELP2" || name == "CREDIT" || name == "VICTORY2" || name == "INTERPIC" || name == "DMENUPIC" || name == "BOSSBACK" { return true }
-    if name.starts_with("ST") || name.starts_with("WI") || name.starts_with("M_") { return true }
+    if name.starts_with("ST") || name.starts_with("WI") || name.starts_with("M_") || name.starts_with("BRDR_") { return true }
     false
 }
 

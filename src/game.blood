@@ -223,7 +223,7 @@ pub fn game_new(w: Wad) -> Game {
     Game {
         mode: MODE_TITLE,
         paused: false, menu_sel: 0i32, menu_page: 0u8, menu_msg: "", help_page: 0u8,
-        show_messages: true, sensitivity: 5i32, detail_level: 0u8, screen_size: 8i32,
+        show_messages: true, sensitivity: 5i32, detail_level: 0u8, screen_size: 6i32,
         pause_sel: 0i32, dead_sel: 0i32, dead_tics: 0i32, difficulty: 2i32,
         level: "", level_index: 0u8, next_map: "", help_return: MODE_TITLE,
         player: player_new(),
@@ -279,11 +279,7 @@ pub fn message(mut g: Game, text: str) {
     g.message_tics = 140i32
 }
 
-fn level_set_message(mut g: Game, name: str) {
-    let title = map_title(name)
-    g.message = "${name}: ${title}"
-    g.message_tics = 120i32
-}
+
 
 pub fn make_pickup(kind: u8, sub: u8, amount: i32, spr_name: str, count_item: bool, x: f64, y: f64, sec: i32, seed: u32) -> Pickup {
     Pickup { active: true, x, y, sec, kind, sub, amount, count_item, spr: sprite_code(spr_name), seed }
@@ -317,9 +313,14 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
     g.player.weapon_cd = 0i32; g.player.weapon_anim = 0i32; g.player.weapon_flash = 0i32
     g.player.pending_weapon = -1i32
 
+    // Skill bits from P_SpawnMapThing: ITYTD/HNTR use easy (bit 1), HMP uses medium (bit 2),
+    // UV/Nightmare use hard (bit 4). Player starts are always spawned.
+    let skill_bit: u32 = if difficulty == 2i32 { 2u32 } else if difficulty >= 3i32 { 4u32 } else { 1u32 };
     // Spawn from THINGS.
     for th in m.things {
         let k = th.kind
+        let amb = (th.flags & 8u32) != 0u32
+        if k != 1 && (th.flags & skill_bit) == 0u32 { continue }
         if k == 1 {
             let sec = point_sector(m, th.x, th.y)
             let fh = m.sectors[sec.to_u64()].floor_h
@@ -328,47 +329,47 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
                 g.player.sector = sec; g.player.z = fh; g.player.view_z = fh + 41.0
             }
         } else if k == 3004 {
-            spawn_enemy(mut g, m, EK_ZOMBIE, th.x, th.y, th.angle)
+            spawn_enemy_ex(mut g, m, EK_ZOMBIE, th.x, th.y, th.angle, amb)
         } else if k == 9 {
-            spawn_enemy(mut g, m, EK_SHOTGUN, th.x, th.y, th.angle)
+            spawn_enemy_ex(mut g, m, EK_SHOTGUN, th.x, th.y, th.angle, amb)
         } else if k == 3001 {
-            spawn_enemy(mut g, m, EK_IMP, th.x, th.y, th.angle)
+            spawn_enemy_ex(mut g, m, EK_IMP, th.x, th.y, th.angle, amb)
         } else if k == 3002 {
-            spawn_enemy(mut g, m, EK_DEMON, th.x, th.y, th.angle)
+            spawn_enemy_ex(mut g, m, EK_DEMON, th.x, th.y, th.angle, amb)
         } else if k == 58 {
-            spawn_enemy(mut g, m, EK_SPECTRE, th.x, th.y, th.angle)
+            spawn_enemy_ex(mut g, m, EK_SPECTRE, th.x, th.y, th.angle, amb)
         } else if k == 3003 {
-            spawn_enemy(mut g, m, EK_BARON, th.x, th.y, th.angle)
+            spawn_enemy_ex(mut g, m, EK_BARON, th.x, th.y, th.angle, amb)
         } else if k == 2035 {
-            spawn_enemy(mut g, m, EK_BARREL, th.x, th.y, th.angle)
+            spawn_enemy_ex(mut g, m, EK_BARREL, th.x, th.y, th.angle, amb)
         } else if k == 2001 {
-            spawn_pickup(mut g, m, PKE_WEAPON, 2u8, 0i32, "SHOT", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_WEAPON, 2u8, 0i32, "SHOT", false, th.x, th.y)
         } else if k == 2002 {
-            spawn_pickup(mut g, m, PKE_WEAPON, 3u8, 0i32, "MGUN", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_WEAPON, 3u8, 0i32, "MGUN", false, th.x, th.y)
         } else if k == 2003 {
-            spawn_pickup(mut g, m, PKE_WEAPON, 4u8, 0i32, "LAUN", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_WEAPON, 4u8, 0i32, "LAUN", false, th.x, th.y)
         } else if k == 2005 {
-            spawn_pickup(mut g, m, PKE_WEAPON, 5u8, 0i32, "CSAW", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_WEAPON, 5u8, 0i32, "CSAW", false, th.x, th.y)
         } else if k == 2006 {
-            spawn_pickup(mut g, m, PKE_WEAPON, 5u8, 0i32, "CSAW", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_WEAPON, 5u8, 0i32, "CSAW", false, th.x, th.y)
         } else if k == 2007 {
-            spawn_pickup(mut g, m, PKE_AMMO, 0u8, 10i32, "CLIP", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_AMMO, 0u8, 10i32, "CLIP", false, th.x, th.y)
         } else if k == 2048 {
-            spawn_pickup(mut g, m, PKE_AMMO, 0u8, 50i32, "AMMO", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_AMMO, 0u8, 50i32, "AMMO", false, th.x, th.y)
         } else if k == 2008 {
-            spawn_pickup(mut g, m, PKE_AMMO, 1u8, 4i32, "SHEL", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_AMMO, 1u8, 4i32, "SHEL", false, th.x, th.y)
         } else if k == 2049 {
-            spawn_pickup(mut g, m, PKE_AMMO, 1u8, 20i32, "SBOX", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_AMMO, 1u8, 20i32, "SBOX", false, th.x, th.y)
         } else if k == 2010 {
-            spawn_pickup(mut g, m, PKE_AMMO, 2u8, 1i32, "ROCK", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_AMMO, 2u8, 1i32, "ROCK", false, th.x, th.y)
         } else if k == 2046 {
-            spawn_pickup(mut g, m, PKE_AMMO, 2u8, 5i32, "BROK", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_AMMO, 2u8, 5i32, "BROK", false, th.x, th.y)
         } else if k == 8 {
-            spawn_pickup(mut g, m, PKE_BACKPACK, 0u8, 0i32, "BPAK", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_BACKPACK, 0u8, 0i32, "BPAK", false, th.x, th.y)
         } else if k == 2011 {
-            spawn_pickup(mut g, m, PKE_HEALTH, 0u8, 10i32, "STIM", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_HEALTH, 0u8, 10i32, "STIM", false, th.x, th.y)
         } else if k == 2012 {
-            spawn_pickup(mut g, m, PKE_HEALTH, 0u8, 25i32, "MEDI", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_HEALTH, 0u8, 25i32, "MEDI", false, th.x, th.y)
         } else if k == 2014 {
             spawn_pickup(mut g, m, PKE_HEALTH, 1u8, 1i32, "BON1", true, th.x, th.y)
         } else if k == 2013 {
@@ -376,23 +377,23 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
         } else if k == 2015 {
             spawn_pickup(mut g, m, PKE_ARMOR, 0u8, 1i32, "BON2", true, th.x, th.y)
         } else if k == 2018 {
-            spawn_pickup(mut g, m, PKE_ARMOR, 1u8, 100i32, "ARM1", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_ARMOR, 1u8, 100i32, "ARM1", false, th.x, th.y)
         } else if k == 2019 {
-            spawn_pickup(mut g, m, PKE_ARMOR, 2u8, 200i32, "ARM2", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_ARMOR, 2u8, 200i32, "ARM2", false, th.x, th.y)
         } else if k == 2024 {
             spawn_pickup(mut g, m, PKE_POWER, 0u8, 1i32, "PINS", true, th.x, th.y)
         } else if k == 2025 {
-            spawn_pickup(mut g, m, PKE_POWER, 1u8, 1i32, "SUIT", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_POWER, 1u8, 1i32, "SUIT", false, th.x, th.y)
         } else if k == 2026 {
             spawn_pickup(mut g, m, PKE_POWER, 2u8, 1i32, "PMAP", true, th.x, th.y)
         } else if k == 2045 {
             spawn_pickup(mut g, m, PKE_POWER, 3u8, 1i32, "PVIS", true, th.x, th.y)
         } else if k == 5 {
-            spawn_pickup(mut g, m, PKE_KEY, 1u8, 1i32, "BKEY", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_KEY, 1u8, 1i32, "BKEY", false, th.x, th.y)
         } else if k == 6 {
-            spawn_pickup(mut g, m, PKE_KEY, 2u8, 1i32, "YKEY", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_KEY, 2u8, 1i32, "YKEY", false, th.x, th.y)
         } else if k == 13 {
-            spawn_pickup(mut g, m, PKE_KEY, 4u8, 1i32, "RKEY", true, th.x, th.y)
+            spawn_pickup(mut g, m, PKE_KEY, 4u8, 1i32, "RKEY", false, th.x, th.y)
         } else if k == 2028 {
             spawn_prop(mut g, m, "COLU", 0u8, th.x, th.y)
         } else if k == 46 {
@@ -427,7 +428,8 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
         s.light_now = s.light
     }
     g.mode = MODE_PLAY
-    level_set_message(mut g, name)
+    g.message = ""
+    g.message_tics = 0i32
     let song = "D_${name}"
     music_start(mut g.snd, w, song)
 }
@@ -1470,7 +1472,7 @@ pub fn wake_noise(mut g: Game, m: Map, x: f64, y: f64, radius: f64) {
     let i: u64 = 0
     while i < g.enemies.len() {
         let e = g.enemies[i]
-        if e.alive && e.state == 0u8 && e.kind != EK_BARREL {
+        if e.alive && e.state == 0u8 && e.kind != EK_BARREL && !e.ambush {
             let dx = e.x - x
             let dy = e.y - y
             if dx * dx + dy * dy < r2 {
@@ -1609,11 +1611,8 @@ pub fn damage_player(mut g: Game, dmg_in: i32, sx: f64, sy: f64) {
     let p = g.player
     if p.dead || p.god || p.invuln > 0i32 || g.mode != MODE_PLAY { return }
     let dmg = dmg_in
-    if g.difficulty == 0i32 { dmg = dmg / 2i32 }
-    else if g.difficulty == 1i32 { dmg = dmg * 3i32 / 4i32 }
-    else if g.difficulty == 3i32 { dmg = dmg * 5i32 / 4i32 }
-    else if g.difficulty == 4i32 { dmg = dmg * 3i32 / 2i32 }
-    if dmg < 1i32 { dmg = 1i32 }
+    // Only "I'm Too Young To Die" halves damage in DOOM; the other skills use the same damage.
+    if g.difficulty == 0i32 { dmg = dmg / 2i32; if dmg < 1i32 { dmg = 1i32 } }
     if p.armor > 0i32 && p.armor_kind >= 0i32 {
         let saved = if p.armor_kind == 1i32 { dmg / 2i32 } else { dmg / 3i32 }
         if saved > p.armor { saved = p.armor }
@@ -1691,12 +1690,8 @@ pub fn damage_enemy(mut g: Game, w: Wad, a: Assets, mut m: Map, ei: u64, dmg: i3
     }
     // Wake and possibly flinch.
     if ne.state == 0u8 { ne.state = 1u8; ne.awake = true; ne.tics = 0i32 }
-    let chance = 0i32
-    if e.kind == EK_ZOMBIE || e.kind == EK_SHOTGUN { chance = 55i32 }
-    else if e.kind == EK_IMP { chance = 50i32 }
-    else if e.kind == EK_DEMON || e.kind == EK_SPECTRE { chance = 45i32 }
-    else { chance = 10i32 }
-    if rng_range(mut g, 0, 199) < chance && ne.tics <= 0i32 {
+    let chance = if e.kind == EK_ZOMBIE { 200i32 } else if e.kind == EK_SHOTGUN { 170i32 } else if e.kind == EK_IMP { 200i32 } else if e.kind == EK_DEMON || e.kind == EK_SPECTRE { 180i32 } else { 50i32 }
+    if rng_range(mut g, 0, 255) < chance && ne.tics <= 0i32 {
         ne.state = 3u8
         ne.tics = 5i32
         ne.attack_type = 0u8

@@ -28,6 +28,18 @@ latest pass fixed several clear mismatches:
   launcher) and the ARMS panel shows DOOM's 2–7 slot numbers instead of custom 1–6 numbers.
 - Dying sinks the view to the floor and USE/Enter respawns the level instead of showing a custom
   "YOU DIED" dialog.
+- A headless vanilla DOOM 1.10 reference build (in `/tmp`, not committed) is now used to compare
+  frames and counts directly.
+- THINGS skill bits are honoured (ITYTD/HNTR easy, HMP medium, UV/Nightmare hard) and `MF_AMBUSH`
+  monsters no longer wake from gunfire without sight. E1M1 now spawns DOOM's actual 6 monsters on
+  Hurt Me Plenty (verified against vanilla DOOM 1.10: 6 kills / 37 items / 3 secrets).
+- Only `MF_COUNTITEM` things count toward the item total (health/armor bonuses, soul sphere,
+  invulnerability, computer map, light amplification visor), not weapons/ammo/keys. Monster pain
+  chances and the Baron fireball speed now match `info.c`; only ITYTD halves incoming damage.
+- Screen size now uses DOOM's `screenblocks` geometry: default `screenblocks=9` gives the 288x144
+  view with `FLOOR7_2`/`BRDR_*` border, and the weapon sprite scales with the view width. The
+  Options screen-size thermometer now controls this.
+- The custom "E1M1: Hangar" start message was removed (vanilla DOOM does not print it on spawn).
 
 Still approximate or missing (not 1:1 yet): DOOM's full monster state tables and AI (reaction time,
 sound propagation, blockmap movement, exact attack timings), save/load slots, the exact DOOM

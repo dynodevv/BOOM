@@ -25,6 +25,7 @@ pub struct Enemy {
     pub stuck: i32
     pub wiggle: i32
     pub wiggle_dir: f64
+    pub ambush: bool
 }
 
 @derive(Copy)
@@ -58,7 +59,11 @@ pub struct Effect {
     pub seed: u32
 }
 
-pub fn spawn_enemy(mut g: Game, m: Map, kind: u8, x: f64, y: f64, angle: f64) {
+priv fn spawn_enemy(mut g: Game, m: Map, kind: u8, x: f64, y: f64, angle: f64) {
+    spawn_enemy_ex(mut g, m, kind, x, y, angle, false)
+}
+
+pub fn spawn_enemy_ex(mut g: Game, m: Map, kind: u8, x: f64, y: f64, angle: f64, ambush: bool) {
     let sec = point_sector(m, x, y)
     let fh = if sec >= 0 && sec.to_u64() < m.sectors.len() { m.sectors[sec.to_u64()].floor_h } else { 0.0 }
     let health = 20i32
@@ -78,6 +83,7 @@ pub fn spawn_enemy(mut g: Game, m: Map, kind: u8, x: f64, y: f64, angle: f64) {
         alive: true, hidden: false, kind, x, y, z: fh, angle, sec,
         health, radius, height, speed, state: 0u8, tics: 0i32, death_total: 0i32,
         cd: cd0, awake: false, attack_type: 0u8, seed, stuck: 0i32, wiggle: 0i32, wiggle_dir: 1.0,
+        ambush,
     })
 }
 
@@ -182,8 +188,8 @@ fn enemy_attack(mut g: Game, w: Wad, a: Assets, mut m: Map, ei: u64) {
             sound_play(mut g.snd, "FIRSHT")
             if dist > 0.01 {
                 let ang = std.f64.atan2(dy, dx) + rng_range(mut g, -40, 40).to_f64() * 0.0008
-                let vx = std.f64.cos(ang) * 12.0
-                let vy = std.f64.sin(ang) * 12.0
+                let vx = std.f64.cos(ang) * 15.0
+                let vy = std.f64.sin(ang) * 15.0
                 let dmg = rng_range(mut g, 8, 64)
                 spawn_projectile(mut g, m, PK_BARON, e.x + vx, e.y + vy, e.z + 42.0, vx, vy, dmg, false)
             }
@@ -210,7 +216,7 @@ fn enemy_attack(mut g: Game, w: Wad, a: Assets, mut m: Map, ei: u64) {
     else if ne.kind == EK_IMP { ne.cd = 36i32 }
     else if ne.kind == EK_DEMON || ne.kind == EK_SPECTRE { ne.cd = 22i32 }
     else if ne.kind == EK_BARON { ne.cd = 44i32 }
-    ne.cd = ne.cd * (115i32 - g.difficulty * 10i32) / 100i32
+    if g.difficulty == 4i32 { ne.cd = ne.cd / 2i32 }
     g.enemies[ei] = ne
 }
 

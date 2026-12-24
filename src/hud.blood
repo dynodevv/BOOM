@@ -177,7 +177,8 @@ pub fn draw_status_bar(mut fb: Vec<u32>, g: Game, a: Assets) {
     // Armor.
     big_num(mut fb, a, 221i32, 171i32, 3i32, p.armor)
     let _ = draw_ui(mut fb, a, "STTPRCNT", 221i32, 171i32)
-    // Arms panel.
+    // Arms panel: DOOM shows slot numbers 2..7 (pistol, shotgun, chaingun,
+    // rocket launcher, plasma, BFG). Shareware has no plasma/BFG.
     let _ = draw_ui(mut fb, a, "STARMS", 104i32, 168i32)
     let slot = 0i32
     while slot < 6i32 {
@@ -185,8 +186,13 @@ pub fn draw_status_bar(mut fb: Vec<u32>, g: Game, a: Assets) {
         let row = slot / 3i32
         let x = 111i32 + col * 12i32
         let y = 172i32 + row * 10i32
-        let owned = (p.weapons & (1u32 << slot.to_u32())) != 0u32
-        let nm = if owned { "STYSNUM${slot + 1i32}" } else { "STGNUM${slot + 1i32}" }
+        let owned = false
+        if slot == 0i32 { owned = (p.weapons & (1u32 << W_PISTOL.to_u32())) != 0u32 }
+        else if slot == 1i32 { owned = (p.weapons & (1u32 << W_SHOTGUN.to_u32())) != 0u32 }
+        else if slot == 2i32 { owned = (p.weapons & (1u32 << W_CHAINGUN.to_u32())) != 0u32 }
+        else if slot == 3i32 { owned = (p.weapons & (1u32 << W_ROCKET.to_u32())) != 0u32 }
+        let digit = slot + 2i32
+        let nm = if owned { "STYSNUM${digit}" } else { "STGNUM${digit}" }
         let _ = draw_ui(mut fb, a, nm, x, y)
         slot += 1i32
     }
@@ -216,18 +222,51 @@ pub fn draw_status_bar(mut fb: Vec<u32>, g: Game, a: Assets) {
 // Weapon view
 // ---------------------------------------------------------------------------
 
-fn draw_psprite(mut fb: Vec<u32>, a: Assets, spr_name: str, frame: u8, bobx: f64, boby: f64, cy: f64) {
+fn blit_patch_scaled(mut fb: Vec<u32>, a: Assets, p: PatchTex, x0f: f64, y0f: f64, scale: f64) {
+    if scale <= 0.0 { return }
+    let pw = p.w.to_u64()
+    let ph = p.h.to_u64()
+    let dw = (p.w.to_f64() * scale + 0.5).floor().to_i64()
+    let dh = (p.h.to_f64() * scale + 0.5).floor().to_i64()
+    let ox = x0f.floor().to_i64()
+    let oy = y0f.floor().to_i64()
+    let dy: i64 = 0
+    while dy < dh {
+        let sy = ((dy.to_f64() + 0.5) / scale).floor().to_i64()
+        if sy >= 0i64 && sy < ph.to_i64() {
+            let dx: i64 = 0
+            while dx < dw {
+                let px = ox + dx
+                let py = oy + dy
+                if px >= 0i64 && px < SCR_W.to_i64() && py >= 0i64 && py < SCR_H.to_i64() {
+                    let sx = ((dx.to_f64() + 0.5) / scale).floor().to_i64()
+                    if sx >= 0i64 && sx < pw.to_i64() {
+                        let v = p.px[sy.to_u64() * pw + sx.to_u64()]
+                        if v != 0u16 {
+                            let texel = (v.to_u32() - 1u32).to_u64()
+                            fb[py.to_u64() * SCR_W.to_u64() + px.to_u64()] = a.light_lut[texel]
+                        }
+                    }
+                }
+                dx += 1
+            }
+        }
+        dy += 1
+    }
+}
+
+fn draw_psprite(mut fb: Vec<u32>, a: Assets, spr_name: str, frame: u8, bobx: f64, boby: f64, wx: i32, wy: i32, cx: f64, cy: f64, scale: f64) {
     if spr_name.len() < 4u64 { return }
     let code = sprite_code(spr_name)
     let pi = find_sprite_code_pub(a, code, frame, 0u8)
     if pi < 0 { return }
     let p = a.sprites[pi.to_u64()]
-    let x0 = (1.0 - p.left.to_f64() + bobx).to_i64().to_i32()
-    let y0 = (cy - 68.5 - p.top.to_f64() + boby).to_i64().to_i32()
-    blit_patch(mut fb, a, p, x0, y0, 0u64)
+    let x0 = wx.to_f64() + cx + (1.0 + bobx - 160.0 - p.left.to_f64()) * scale
+    let y0 = wy.to_f64() + cy - (68.5 + p.top.to_f64()) * scale + boby * scale
+    blit_patch_scaled(mut fb, a, p, x0, y0, scale)
 }
 
-pub fn draw_weapon(mut fb: Vec<u32>, g: Game, a: Assets, cy: f64) {
+pub fn draw_weapon(mut fb: Vec<u32>, g: Game, a: Assets, wx: i32, wy: i32, cx: f64, cy: f64, scale: f64) {
     if g.player.dead { return }
     let p = g.player
     let bx = std.f64.sin(p.bob_phase * 0.5) * 2.2 * p.bob_amt
@@ -236,44 +275,40 @@ pub fn draw_weapon(mut fb: Vec<u32>, g: Game, a: Assets, cy: f64) {
     let anim = p.weapon_anim
     let flash = p.weapon_flash
     if slot == W_PISTOL {
-        draw_psprite(mut fb, a, "PISG", if anim > 0i32 { 0u8 } else { 0u8 }, bx, by, cy)
-        if flash > 0i32 { draw_psprite(mut fb, a, "PISF", 0u8, bx, by, cy) }
+        draw_psprite(mut fb, a, "PISG", 0u8, bx, by, wx, wy, cx, cy, scale)
+        if flash > 0i32 { draw_psprite(mut fb, a, "PISF", 0u8, bx, by, wx, wy, cx, cy, scale) }
     } else if slot == W_SHOTGUN {
         let frame: u8 = 0u8
         if anim > 0i32 && flash <= 0i32 {
             if anim > 22i32 { frame = 1u8 } else if anim > 12i32 { frame = 2u8 } else { frame = 3u8 }
         }
-        draw_psprite(mut fb, a, "SHTG", frame, bx, by, cy)
+        draw_psprite(mut fb, a, "SHTG", frame, bx, by, wx, wy, cx, cy, scale)
         if flash > 0i32 {
             let ff: u8 = if flash >= 3i32 { 0u8 } else { 1u8 }
-            draw_psprite(mut fb, a, "SHTF", ff, bx, by, cy)
+            draw_psprite(mut fb, a, "SHTF", ff, bx, by, wx, wy, cx, cy, scale)
         }
     } else if slot == W_CHAINGUN {
         let frame: u8 = if anim > 0i32 { ((g.tic / 2u32) & 1u32).to_u8() } else { 0u8 }
-        draw_psprite(mut fb, a, "CHGG", frame, bx, by, cy)
+        draw_psprite(mut fb, a, "CHGG", frame, bx, by, wx, wy, cx, cy, scale)
         if flash > 0i32 {
             let ff: u8 = if flash >= 2i32 { 0u8 } else { 1u8 }
-            draw_psprite(mut fb, a, "CHGF", ff, bx, by, cy)
+            draw_psprite(mut fb, a, "CHGF", ff, bx, by, wx, wy, cx, cy, scale)
         }
     } else if slot == W_ROCKET {
         let frame: u8 = if anim > 8i32 { 1u8 } else { 0u8 }
-        draw_psprite(mut fb, a, "MISG", frame, bx, by, cy)
+        draw_psprite(mut fb, a, "MISG", frame, bx, by, wx, wy, cx, cy, scale)
         if flash > 0i32 {
             let ff: u8 = if flash >= 4i32 { 0u8 } else if flash >= 3i32 { 1u8 } else if flash >= 2i32 { 2u8 } else { 3u8 }
-            draw_psprite(mut fb, a, "MISF", ff, bx, by, cy)
+            draw_psprite(mut fb, a, "MISF", ff, bx, by, wx, wy, cx, cy, scale)
         }
     } else if slot == W_CHAINSAW {
         let frame: u8 = if anim > 0i32 { ((g.tic / 2u32) & 1u32).to_u8() } else { 2u8 + ((g.tic / 4u32) & 1u32).to_u8() }
-        draw_psprite(mut fb, a, "SAWG", frame, bx, by, cy)
+        draw_psprite(mut fb, a, "SAWG", frame, bx, by, wx, wy, cx, cy, scale)
     } else {
         let frame: u8 = if anim > 8i32 { 1u8 } else if anim > 0i32 { 2u8 } else { 0u8 }
-        draw_psprite(mut fb, a, "PUNG", frame, bx, by, cy)
+        draw_psprite(mut fb, a, "PUNG", frame, bx, by, wx, wy, cx, cy, scale)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Automap
-// ---------------------------------------------------------------------------
 
 fn draw_line_fb(mut fb: Vec<u32>, x0: i32, y0: i32, x1: i32, y1: i32, color: u32) {
     let dx = x1 - x0
@@ -550,6 +585,64 @@ fn draw_victory(mut fb: Vec<u32>, g: Game, a: Assets) {
     if g.victory_tics > 15i32 { draw_text_centered(mut fb, a, 160i32, 180i32, "PRESS ENTER") }
 }
 
+fn screen_blocks(g: Game) -> i32 {
+    g.screen_size + 3i32
+}
+
+/// Returns (view_w, view_h, window_x, window_y) matching R_ExecuteSetViewSize / R_InitBuffer.
+fn view_metrics(g: Game) -> (u32, u32, i32, i32) {
+    let sb = screen_blocks(g)
+    if sb >= 11i32 { return (320u32, 200u32, 0i32, 0i32) }
+    let b = sb
+    if b < 3i32 { b = 3i32 }
+    let vw = (b * 32).to_u32()
+    let raw = b * 168i32 / 10i32
+    let vh_i = raw - (raw % 8i32)
+    let vh = vh_i.to_u32()
+    let wx = (320i32 - vw.to_i32()) / 2i32
+    let wy = (200i32 - 32i32 - vh_i) / 2i32
+    (vw, vh, wx, wy)
+}
+
+fn draw_view_border(mut fb: Vec<u32>, a: Assets, vw: u32, vh: u32, wx: i32, wy: i32) {
+    if vw >= 320u32 { return }
+    // R_FillBackScreen: tile FLOOR7_2 flat over the screen, then draw BRDR_* bevel patches.
+    let fi = find_flat(a, "FLOOR7_2")
+    if fi >= 0 {
+        let flat = a.flats[fi.to_u64()]
+        let y: u64 = 0
+        while y < SCR_H.to_u64() {
+            let x: u64 = 0
+            while x < SCR_W.to_u64() {
+                let texel = flat.px[((y & 63u64) << 6u64) + (x & 63u64)].to_u64()
+                fb[y * SCR_W.to_u64() + x] = a.pal[texel]
+                x += 1u64
+            }
+            y += 1u64
+        }
+    }
+    let top = wy - 8i32
+    let bot = wy + vh.to_i32()
+    let left = wx - 8i32
+    let right = wx + vw.to_i32()
+    let _ = draw_ui(mut fb, a, "BRDR_TL", left, top)
+    let _ = draw_ui(mut fb, a, "BRDR_TR", right, top)
+    let _ = draw_ui(mut fb, a, "BRDR_BL", left, bot)
+    let _ = draw_ui(mut fb, a, "BRDR_BR", right, bot)
+    let x = wx
+    while x < wx + vw.to_i32() {
+        let _ = draw_ui(mut fb, a, "BRDR_T", x, top)
+        let _ = draw_ui(mut fb, a, "BRDR_B", x, bot)
+        x += 8i32
+    }
+    let y = wy
+    while y < wy + vh.to_i32() {
+        let _ = draw_ui(mut fb, a, "BRDR_L", left, y)
+        let _ = draw_ui(mut fb, a, "BRDR_R", right, y)
+        y += 8i32
+    }
+}
+
 fn tint_damage(mut fb: Vec<u32>) {
     let n = SCR_W.to_u64() * VIEW_H.to_u64()
     let i: u64 = 0
@@ -590,21 +683,31 @@ pub fn game_render(mut fb: Vec<u32>, mut zbuf: Vec<u32>, g: Game, w: Wad, a: Ass
     }
     // PLAY or DEAD
     let p = g.player
-    // On death the view has already sunk toward the floor; no extra offset is needed.
+    let (vw, vh, wx, wy) = view_metrics(g)
+    let sb = screen_blocks(g)
+    let show_sb = sb != 11i32
+    let cx = vw.to_f64() * 0.5
+    let cy = vh.to_f64() * 0.5
+    let scale = vw.to_f64() / 320.0
     let cam = Camera {
         x: p.x, y: p.y, z: p.view_z, angle: p.angle,
-        view_h: VIEW_H, cy: VIEW_CY, focal: FOCAL, sector: p.sector, tic: g.tic,
+        view_w: vw, view_h: vh, win_x: wx, win_y: wy,
+        cy: cy, focal: cx, sector: p.sector, tic: g.tic,
     }
     if g.mode == MODE_PLAY && g.automap && !g.paused {
+        fill_box(mut fb, 0i32, 0i32, 320i32, 200i32, 0xFF0A0A0Au32)
         draw_automap(mut fb, g, a, m)
     } else {
+        if vw < 320u32 { draw_view_border(mut fb, a, vw, vh, wx, wy) }
         render_world(mut fb, mut zbuf, a, m, cam)
         let sprites = game_sprites(g, a, m, cam.x, cam.y)
         render_sprites(mut fb, mut zbuf, a, cam, sprites)
         if g.mode == MODE_PLAY && p.damage_flash > 0i32 { tint_damage(mut fb) }
-        if g.mode == MODE_PLAY && !g.paused { draw_weapon(mut fb, g, a, cam.cy) }
+        if g.mode == MODE_PLAY && !g.paused {
+            draw_weapon(mut fb, g, a, wx, wy, cx, cy, scale)
+        }
     }
-    draw_status_bar(mut fb, g, a)
+    if show_sb { draw_status_bar(mut fb, g, a) }
     if g.show_messages && g.message_tics > 0i32 && g.message.len() > 0u64 {
         let _ = draw_text_shadow(mut fb, a, 0i32, 0i32, g.message)
     }
