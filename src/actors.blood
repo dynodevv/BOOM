@@ -1,0 +1,594 @@
+// Monsters, barrels, projectiles and transient effects.
+namespace boom
+
+@derive(Copy)
+pub struct Enemy {
+    pub alive: bool
+    pub hidden: bool
+    pub kind: u8
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub angle: f64
+    pub sec: i32
+    pub health: i32
+    pub radius: f64
+    pub height: f64
+    pub speed: f64
+    pub state: u8
+    pub tics: i32
+    pub death_total: i32
+    pub cd: i32
+    pub awake: bool
+    pub attack_type: u8
+    pub seed: u32
+    pub stuck: i32
+    pub wiggle: i32
+    pub wiggle_dir: f64
+}
+
+@derive(Copy)
+pub struct Projectile {
+    pub active: bool
+    pub kind: u8
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub vx: f64
+    pub vy: f64
+    pub dmg: i32
+    pub from_player: bool
+    pub sec: i32
+    pub ttl: i32
+    pub seed: u32
+}
+
+@derive(Copy)
+pub struct Effect {
+    pub active: bool
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub code: u32
+    pub frame: u8
+    pub last: u8
+    pub tics_per: i32
+    pub timer: i32
+    pub fullbright: bool
+    pub seed: u32
+}
+
+pub fn spawn_enemy(mut g: Game, m: Map, kind: u8, x: f64, y: f64, angle: f64) {
+    let sec = point_sector(m, x, y)
+    let fh = if sec >= 0 && sec.to_u64() < m.sectors.len() { m.sectors[sec.to_u64()].floor_h } else { 0.0 }
+    let health = 20i32
+    let radius = 20.0
+    let height = 56.0
+    let speed = 8.0
+    if kind == EK_ZOMBIE { health = 20i32; radius = 20.0f64; height = 56.0f64; speed = 8.0f64 }
+    else if kind == EK_SHOTGUN { health = 30i32; radius = 20.0f64; height = 56.0f64; speed = 8.0f64 }
+    else if kind == EK_IMP { health = 60i32; radius = 20.0f64; height = 56.0f64; speed = 8.0f64 }
+    else if kind == EK_DEMON { health = 150i32; radius = 30.0f64; height = 56.0f64; speed = 10.0f64 }
+    else if kind == EK_SPECTRE { health = 150i32; radius = 30.0f64; height = 56.0f64; speed = 10.0f64 }
+    else if kind == EK_BARON { health = 1000i32; radius = 24.0f64; height = 64.0f64; speed = 8.0f64 }
+    else if kind == EK_BARREL { health = 20i32; radius = 10.0f64; height = 42.0f64; speed = 0.0f64 }
+    let seed = rng_next(mut g) & 255u32
+    let cd0 = rng_range(mut g, 8, 40)
+    g.enemies.push(Enemy {
+        alive: true, hidden: false, kind, x, y, z: fh, angle, sec,
+        health, radius, height, speed, state: 0u8, tics: 0i32, death_total: 0i32,
+        cd: cd0, awake: false, attack_type: 0u8, seed, stuck: 0i32, wiggle: 0i32, wiggle_dir: 1.0,
+    })
+}
+
+pub fn spawn_effect(mut g: Game, x: f64, y: f64, z: f64, spr_name: str, f0: u8, f1: u8, tics_per: i32, fullbright: bool) {
+    let code = sprite_code(spr_name)
+    g.effects.push(Effect {
+        active: true, x, y, z, code, frame: f0, last: f1, tics_per: tics_per,
+        timer: tics_per, fullbright, seed: g.effects.len().to_u32(),
+    })
+}
+
+pub fn update_effects(mut g: Game) {
+    let i: u64 = 0
+    let n = g.effects.len()
+    while i < n {
+        let e = g.effects[i]
+        if e.active {
+            e.timer -= 1i32
+            if e.timer <= 0i32 {
+                e.timer = e.tics_per
+                if e.frame >= e.last { e.active = false }
+                else { e.frame += 1u8 }
+            }
+            g.effects[i] = e
+        }
+        i += 1u64
+    }
+}
+
+fn enemy_code(kind: u8) -> str {
+    if kind == EK_ZOMBIE { "POSS" }
+    else if kind == EK_SHOTGUN { "SPOS" }
+    else if kind == EK_IMP { "TROO" }
+    else if kind == EK_DEMON || kind == EK_SPECTRE { "SARG" }
+    else if kind == EK_BARON { "BOSS" }
+    else if kind == EK_BARREL { "BAR1" }
+    else { "POSS" }
+}
+
+fn death_start_frame(kind: u8) -> u8 {
+    if kind == EK_ZOMBIE || kind == EK_SHOTGUN { 7u8 } else { 8u8 }
+}
+
+fn death_frames(kind: u8) -> u8 {
+    if kind == EK_ZOMBIE || kind == EK_SHOTGUN { 5u8 }
+    else if kind == EK_IMP { 5u8 }
+    else if kind == EK_DEMON || kind == EK_SPECTRE { 6u8 }
+    else { 7u8 }
+}
+
+fn pain_chance_for(kind: u8) -> i32 {
+    if kind == EK_ZOMBIE || kind == EK_SHOTGUN { 170i32 }
+    else if kind == EK_IMP { 170i32 }
+    else if kind == EK_DEMON || kind == EK_SPECTRE { 140i32 }
+    else { 40i32 }
+}
+
+fn enemy_attack(mut g: Game, w: Wad, a: Assets, mut m: Map, ei: u64) {
+    let e = g.enemies[ei]
+    let p = g.player
+    let dx = p.x - e.x
+    let dy = p.y - e.y
+    let dist = std.f64.sqrt(dx * dx + dy * dy)
+    let eye_z = e.z + e.height * 0.6
+    let los = has_los(m, e.x, e.y, eye_z, p.x, p.y, p.z + 32.0)
+    // Face the player.
+    let ne = e
+    if dist > 0.01 { ne.angle = std.f64.atan2(dy, dx) }
+    if ne.attack_type == 1u8 {
+        if ne.kind == EK_ZOMBIE {
+            if los && dist < 1500.0 && !p.dead {
+                sound_play(mut g.snd, "PISTOL")
+                let ch = 68i32 - (dist / 32.0).to_i32()
+                if rng_range(mut g, 0, 99) < clamp_i32(ch, 8, 70) {
+                    damage_player(mut g, rng_range(mut g, 3, 15), e.x, e.y)
+                }
+            }
+        } else if ne.kind == EK_SHOTGUN {
+            if los && dist < 1400.0 && !p.dead {
+                sound_play(mut g.snd, "SHOTGN")
+                let ch = 55i32 - (dist / 40.0).to_i32()
+                let shots: u32 = 0u32
+                let total: i32 = 0i32
+                while shots < 3u32 {
+                    if rng_range(mut g, 0, 99) < clamp_i32(ch, 6, 55) {
+                        total += rng_range(mut g, 3, 15)
+                    }
+                    shots += 1u32
+                }
+                if total > 0i32 { damage_player(mut g, total, e.x, e.y) }
+            }
+        } else if ne.kind == EK_IMP {
+            sound_play(mut g.snd, "FIRSHT")
+            if dist > 0.01 {
+                let ang = std.f64.atan2(dy, dx) + rng_range(mut g, -60, 60).to_f64() * 0.0008
+                let vx = std.f64.cos(ang) * 10.0
+                let vy = std.f64.sin(ang) * 10.0
+                let dmg = rng_range(mut g, 3, 24)
+                spawn_projectile(mut g, m, PK_IMP, e.x + vx, e.y + vy, e.z + 32.0, vx, vy, dmg, false)
+            }
+        } else if ne.kind == EK_BARON {
+            sound_play(mut g.snd, "FIRSHT")
+            if dist > 0.01 {
+                let ang = std.f64.atan2(dy, dx) + rng_range(mut g, -40, 40).to_f64() * 0.0008
+                let vx = std.f64.cos(ang) * 12.0
+                let vy = std.f64.sin(ang) * 12.0
+                let dmg = rng_range(mut g, 8, 64)
+                spawn_projectile(mut g, m, PK_BARON, e.x + vx, e.y + vy, e.z + 42.0, vx, vy, dmg, false)
+            }
+        }
+    } else {
+        let reach = if ne.kind == EK_DEMON || ne.kind == EK_SPECTRE { 90.0 } else { 80.0 }
+        if dist < reach && !p.dead {
+            if ne.kind == EK_IMP {
+                sound_play(mut g.snd, "PUNCH")
+                damage_player(mut g, rng_range(mut g, 3, 24), e.x, e.y)
+            } else if ne.kind == EK_DEMON || ne.kind == EK_SPECTRE {
+                sound_play(mut g.snd, "CLAW")
+                damage_player(mut g, rng_range(mut g, 4, 40), e.x, e.y)
+            } else if ne.kind == EK_BARON {
+                sound_play(mut g.snd, "PUNCH")
+                damage_player(mut g, rng_range(mut g, 10, 80), e.x, e.y)
+            }
+        }
+    }
+    ne.attack_type = 0u8
+    ne.state = 1u8
+    ne.cd = 26i32
+    if ne.kind == EK_SHOTGUN { ne.cd = 38i32 }
+    else if ne.kind == EK_IMP { ne.cd = 36i32 }
+    else if ne.kind == EK_DEMON || ne.kind == EK_SPECTRE { ne.cd = 22i32 }
+    else if ne.kind == EK_BARON { ne.cd = 44i32 }
+    ne.cd = ne.cd * (115i32 - g.difficulty * 10i32) / 100i32
+    g.enemies[ei] = ne
+}
+
+pub fn update_enemies(mut g: Game, w: Wad, a: Assets, mut m: Map) {
+    let n = g.enemies.len()
+    let i: u64 = 0
+    while i < n {
+        let e = g.enemies[i]
+        if e.hidden { i += 1u64; continue }
+        if e.kind == EK_BARREL {
+            if e.state == 6u8 {
+                e.tics -= 1i32
+                if e.tics <= 0i32 {
+                    e.state = 5u8
+                    e.hidden = true
+                    let bx = e.x
+                    let by = e.y
+                    let bz = e.z + 24.0
+                    g.enemies[i] = e
+                    explode(mut g, w, a, mut m, bx, by, bz, 128.0, 128i32, true, "BEXP", 0u8, 4u8, "BAREXP")
+                    i += 1u64
+                    continue
+                }
+                g.enemies[i] = e
+            }
+            i += 1u64
+            continue
+        }
+        if e.state == 4u8 {
+            e.tics -= 1i32
+            if e.tics <= 0i32 { e.state = 5u8; e.tics = 0i32 }
+            g.enemies[i] = e
+            i += 1u64
+            continue
+        }
+        if e.state == 5u8 || !e.alive {
+            i += 1u64
+            continue
+        }
+        if e.cd > 0i32 { e.cd -= 1i32 }
+        let p = g.player
+        let dx = p.x - e.x
+        let dy = p.y - e.y
+        let dist = std.f64.sqrt(dx * dx + dy * dy)
+        let eye_z = e.z + e.height * 0.6
+        let los = has_los(m, e.x, e.y, eye_z, p.x, p.y, p.z + 32.0)
+        if e.state == 0u8 {
+            if !p.dead && dist < 1400.0 && los {
+                e.state = 1u8
+                e.awake = true
+                let snd = enemy_sight_sound(e.kind)
+                if snd.len() > 0u64 { sound_play(mut g.snd, snd) }
+            }
+            g.enemies[i] = e
+            i += 1u64
+            continue
+        }
+        if e.state == 3u8 {
+            e.tics -= 1i32
+            if e.tics <= 0i32 { e.state = 1u8; e.tics = 0i32 }
+            g.enemies[i] = e
+            i += 1u64
+            continue
+        }
+        if e.state == 2u8 {
+            e.tics -= 1i32
+            g.enemies[i] = e
+            if e.tics <= 0i32 {
+                enemy_attack(mut g, w, a, mut m, i)
+            }
+            i += 1u64
+            continue
+        }
+        // state == 1: chase / choose attack
+        let ranged = e.kind == EK_ZOMBIE || e.kind == EK_SHOTGUN || e.kind == EK_IMP || e.kind == EK_BARON
+        let melee_r = if e.kind == EK_DEMON || e.kind == EK_SPECTRE { 74.0 } else { 64.0 }
+        let attacked = false
+        if !p.dead && los && e.cd <= 0i32 {
+            if dist < melee_r {
+                e.state = 2u8
+                e.tics = 8i32
+                e.attack_type = 2u8
+                e.angle = std.f64.atan2(dy, dx)
+                attacked = true
+            } else if ranged && dist < 1300.0 {
+                e.state = 2u8
+                e.tics = if e.kind == EK_BARON { 12i32 } else { 8i32 }
+                e.attack_type = 1u8
+                e.angle = std.f64.atan2(dy, dx)
+                attacked = true
+            }
+        }
+        if !attacked && !p.dead && dist > 0.01 {
+            let hold = false
+            if ranged && los && dist < 240.0 { hold = true }
+            if !hold {
+                let dirx = dx / dist
+                let diry = dy / dist
+                if e.wiggle > 0i32 {
+                    e.wiggle -= 1i32
+                    let px = -diry * e.wiggle_dir
+                    let py = dirx * e.wiggle_dir
+                    dirx = px
+                    diry = py
+                } else {
+                    e.angle = std.f64.atan2(dy, dx)
+                }
+                let (nx, ny, nsec) = move_circle(m, e.sec, e.x, e.y, dirx * e.speed, diry * e.speed, e.radius, e.height, 24.0, true, false)
+                let moved = false
+                if nx != e.x || ny != e.y {
+                    let pdx = nx - p.x
+                    let pdy = ny - p.y
+                    if pdx * pdx + pdy * pdy > (e.radius + 14.0) * (e.radius + 14.0) {
+                        moved = true
+                        e.x = nx; e.y = ny; e.sec = nsec
+                        e.z = m.sectors[nsec.to_u64()].floor_now
+                    }
+                }
+                if !moved {
+                    e.stuck += 1i32
+                    if e.stuck > 8i32 {
+                        e.wiggle = 16i32 + (e.seed & 7u32).to_i32()
+                        e.wiggle_dir = if (e.seed & 1u32) == 0u32 { 1.0 } else { -1.0 }
+                        e.stuck = 0i32
+                    }
+                } else {
+                    e.stuck = 0i32
+                }
+            }
+        }
+        g.enemies[i] = e
+        i += 1u64
+    }
+}
+
+pub fn spawn_projectile(mut g: Game, m: Map, kind: u8, x: f64, y: f64, z: f64, vx: f64, vy: f64, dmg: i32, from_player: bool) {
+    let sec = point_sector(m, x, y)
+    let seed = g.projectiles.len().to_u32()
+    g.projectiles.push(Projectile {
+        active: true, kind, x, y, z, vx, vy, dmg, from_player, sec, ttl: 360i32, seed,
+    })
+}
+
+fn seg_hits_line(ox: f64, oy: f64, nx: f64, ny: f64, l: LineDef) -> (bool, f64, f64) {
+    let rdx = nx - ox
+    let rdy = ny - oy
+    let denom = rdx * l.dy - rdy * l.dx
+    if denom > 0.000001 || denom < -0.000001 {
+        let s = ((l.x1 - ox) * l.dy - (l.y1 - oy) * l.dx) / denom
+        let u = ((l.x1 - ox) * rdy - (l.y1 - oy) * rdx) / denom
+        if s >= 0.0 && s <= 1.0 && u >= -0.0002 && u <= 1.0002 {
+            return (true, ox + rdx * s, oy + rdy * s)
+        }
+    }
+    (false, ox, oy)
+}
+
+fn projectile_hits_wall(m: Map, ox: f64, oy: f64, nx: f64, ny: f64, z: f64) -> (bool, f64, f64) {
+    let best_s = 1.0001f64
+    let hx = nx
+    let hy = ny
+    let hit = false
+    let rdx = nx - ox
+    let rdy = ny - oy
+    let li: u64 = 0
+    let nl = m.lines.len()
+    while li < nl {
+        let l = m.lines[li]
+        if shot_blocked_at(m, l, z) {
+            let denom = rdx * l.dy - rdy * l.dx
+            if denom > 0.0000001 || denom < -0.0000001 {
+                let s = ((l.x1 - ox) * l.dy - (l.y1 - oy) * l.dx) / denom
+                let u = ((l.x1 - ox) * rdy - (l.y1 - oy) * rdx) / denom
+                if s >= 0.0 && s <= 1.0 && u >= -0.0002 && u <= 1.0002 && s < best_s {
+                    best_s = s; hx = ox + rdx * s; hy = oy + rdy * s; hit = true
+                }
+            }
+        }
+        li += 1u64
+    }
+    (hit, hx, hy)
+}
+
+pub fn update_projectiles(mut g: Game, w: Wad, a: Assets, mut m: Map) {
+    let n = g.projectiles.len()
+    let i: u64 = 0
+    while i < n {
+        let pr = g.projectiles[i]
+        if !pr.active { i += 1u64; continue }
+        let dead = false
+        let steps = 4u32
+        let k: u32 = 0u32
+        while k < steps && !dead {
+            k += 1u32
+            let nx = pr.x + pr.vx / 4.0
+            let ny = pr.y + pr.vy / 4.0
+            let (hitw, hx, hy) = projectile_hits_wall(m, pr.x, pr.y, nx, ny, pr.z)
+            if hitw {
+                pr.x = hx; pr.y = hy
+                if pr.kind == PK_ROCKET {
+                    explode(mut g, w, a, mut m, pr.x, pr.y, pr.z, 128.0, 128i32, true, "MISL", 1u8, 3u8, "RXPLOD")
+                } else {
+                    spawn_effect(mut g, pr.x, pr.y, pr.z, "BAL1", 2u8, 4u8, 4i32, true)
+                    sound_play(mut g.snd, "FIRXPL")
+                }
+                dead = true
+            } else {
+                let ns = point_sector(m, nx, ny)
+                let fh = m.sectors[ns.to_u64()].floor_now
+                let ch = m.sectors[ns.to_u64()].ceil_now
+                if pr.z <= fh + 1.0 || pr.z >= ch - 1.0 {
+                    pr.x = nx; pr.y = ny
+                    if pr.kind == PK_ROCKET {
+                        explode(mut g, w, a, mut m, nx, ny, pr.z, 128.0, 128i32, true, "MISL", 1u8, 3u8, "RXPLOD")
+                    } else {
+                        spawn_effect(mut g, nx, ny, pr.z, "BAL1", 2u8, 4u8, 4i32, true)
+                        sound_play(mut g.snd, "FIRXPL")
+                    }
+                    dead = true
+                } else {
+                    pr.x = nx; pr.y = ny; pr.sec = ns
+                    if pr.from_player {
+                        // Player rockets hit live enemies.
+                        let ei: u64 = 0
+                        let ne = g.enemies.len()
+                        while ei < ne && !dead {
+                            let e = g.enemies[ei]
+                            if e.alive {
+                                let ex = e.x - pr.x
+                                let ey = e.y - pr.y
+                                if ex * ex + ey * ey < (e.radius + 8.0) * (e.radius + 8.0) {
+                                    if pr.kind == PK_ROCKET {
+                                        explode(mut g, w, a, mut m, pr.x, pr.y, pr.z, 128.0, 128i32, true, "MISL", 1u8, 3u8, "RXPLOD")
+                                    }
+                                    dead = true
+                                }
+                            }
+                            ei += 1u64
+                        }
+                    } else {
+                        let p = g.player
+                        if !p.dead {
+                            let px = p.x - pr.x
+                            let py = p.y - pr.y
+                            if px * px + py * py < 22.0 * 22.0 {
+                                damage_player(mut g, pr.dmg, pr.x, pr.y)
+                                spawn_effect(mut g, pr.x, pr.y, pr.z, "BAL1", 2u8, 4u8, 4i32, true)
+                                dead = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        pr.ttl -= 1i32
+        if pr.ttl <= 0i32 || g.mode != MODE_PLAY {
+            if !dead && pr.kind == PK_ROCKET && g.mode == MODE_PLAY { explode(mut g, w, a, mut m, pr.x, pr.y, pr.z, 128.0, 128i32, true, "MISL", 1u8, 3u8, "RXPLOD") }
+            dead = true
+        }
+        if dead { pr.active = false }
+        g.projectiles[i] = pr
+        i += 1u64
+    }
+}
+
+fn pickup_anim_frame(pk: Pickup, tic: u32) -> u8 {
+    let c = pk.spr
+    let bon1 = sprite_code("BON1")
+    let bon2 = sprite_code("BON2")
+    let soul = sprite_code("SOUL")
+    let pins = sprite_code("PINS")
+    if c == bon1 || c == bon2 || c == soul || c == pins {
+        let seq = [0u32, 1, 2, 3, 2, 1]
+        return seq[((tic / 6u32 + pk.seed) % 6u32).to_u64()].to_u8()
+    }
+    if c == sprite_code("ARM1") || c == sprite_code("ARM2") || c == sprite_code("BKEY") || c == sprite_code("RKEY") || c == sprite_code("YKEY") || c == sprite_code("PVIS") {
+        return ((tic / 8u32 + pk.seed) & 1u32).to_u8()
+    }
+    if c == sprite_code("PMAP") {
+        return ((tic / 6u32 + pk.seed) & 3u32).to_u8()
+    }
+    0u8
+}
+
+pub fn game_sprites(g: Game, a: Assets, m: Map, camx: f64, camy: f64) -> Vec<SpriteDraw> {
+    let out = Vec.with_capacity<SpriteDraw>(g.enemies.len() + g.pickups.len() + g.props.len() + g.projectiles.len() + g.effects.len() + 8u64)
+    // Enemies and corpses.
+    let i: u64 = 0
+    while i < g.enemies.len() {
+        let e = g.enemies[i]
+        i += 1u64
+        if e.hidden { continue }
+        let light = 160i32
+        let z = e.z
+        if e.sec >= 0 && e.sec.to_u64() < m.sectors.len() {
+            light = m.sectors[e.sec.to_u64()].light_now
+            z = m.sectors[e.sec.to_u64()].floor_now
+        }
+        let code = sprite_code(enemy_code(e.kind))
+        if code == 0u32 { continue }
+        // Rotation 1..8 from the monster's facing toward the viewer.
+        let to_cam = std.f64.atan2(camy - e.y, camx - e.x)
+        let rel = wrap_tau(to_cam - e.angle)
+        let ri = (rel / 0.7853981633974483 + 0.5).floor().to_i64()
+        if ri < 0i64 { ri = 0i64 }
+        let rot = ((ri % 8i64) + 1i64).to_u8()
+        let frame: u8 = 0u8
+        if e.kind == EK_BARREL {
+            if e.state == 6u8 { frame = ((g.tic / 2u32) & 1u32).to_u8() }
+            else { frame = ((g.tic / 6u32 + e.seed) & 1u32).to_u8() }
+        } else if e.state == 4u8 {
+            let total = e.death_total
+            if total > 0i32 {
+                let elapsed = total - e.tics
+                let df = death_frames(e.kind).to_i32()
+                let idx = (elapsed * (df - 1i32)) / total
+                if idx < 0i32 { idx = 0i32 }
+                if idx >= df { idx = df - 1i32 }
+                frame = death_start_frame(e.kind) + idx.to_u8()
+            }
+        } else if e.state == 5u8 {
+            frame = death_start_frame(e.kind) + death_frames(e.kind) - 1u8
+        } else if e.state == 0u8 {
+            frame = ((g.tic / 9u32 + e.seed) & 1u32).to_u8()
+        } else if e.state == 3u8 {
+            if e.kind == EK_ZOMBIE || e.kind == EK_SHOTGUN { frame = 6u8 } else { frame = 7u8 }
+        } else if e.state == 2u8 {
+            if e.kind == EK_ZOMBIE || e.kind == EK_SHOTGUN { frame = 4u8 + ((g.tic / 2u32) & 1u32).to_u8() }
+            else { frame = 4u8 + ((g.tic / 2u32) % 3u32).to_u8() }
+        } else {
+            frame = ((g.tic / 4u32 + e.seed) & 3u32).to_u8()
+        }
+        out.push(SpriteDraw { x: e.x, y: e.y, z, code, frame, rot, light, fullbright: false })
+    }
+    // Pickups.
+    i = 0u64
+    while i < g.pickups.len() {
+        let pk = g.pickups[i]
+        i += 1u64
+        if !pk.active { continue }
+        if pk.sec < 0 || pk.sec.to_u64() >= m.sectors.len() { continue }
+        let light = m.sectors[pk.sec.to_u64()].light_now
+        let z = m.sectors[pk.sec.to_u64()].floor_now
+        out.push(SpriteDraw { x: pk.x, y: pk.y, z, code: pk.spr, frame: pickup_anim_frame(pk, g.tic), rot: 1u8, light, fullbright: false })
+    }
+    // Decorative props.
+    i = 0u64
+    let tred = sprite_code("TRED")
+    while i < g.props.len() {
+        let p = g.props[i]
+        i += 1u64
+        if p.sec < 0 || p.sec.to_u64() >= m.sectors.len() { continue }
+        let light = m.sectors[p.sec.to_u64()].light_now
+        let z = m.sectors[p.sec.to_u64()].floor_now
+        let fr = p.frame
+        if p.spr == tred { fr = ((g.tic / 4u32 + p.seed) & 3u32).to_u8() }
+        out.push(SpriteDraw { x: p.x, y: p.y, z, code: p.spr, frame: fr, rot: 1u8, light, fullbright: false })
+    }
+    // Projectiles.
+    i = 0u64
+    while i < g.projectiles.len() {
+        let pr = g.projectiles[i]
+        i += 1u64
+        if !pr.active { continue }
+        let code = sprite_code("BAL1")
+        let frame = (((g.tic / 3u32) + pr.seed) & 1u32).to_u8()
+        let fb = true
+        if pr.kind == PK_BARON { code = sprite_code("BAL7"); frame = 2u8 + (((g.tic / 3u32) + pr.seed) & 1u32).to_u8() }
+        else if pr.kind == PK_ROCKET { code = sprite_code("MISL"); frame = 1u8; fb = false }
+        out.push(SpriteDraw { x: pr.x, y: pr.y, z: pr.z, code, frame, rot: 1u8, light: 220i32, fullbright: fb })
+    }
+    // Effects.
+    i = 0u64
+    while i < g.effects.len() {
+        let e = g.effects[i]
+        i += 1u64
+        if !e.active { continue }
+        out.push(SpriteDraw { x: e.x, y: e.y, z: e.z, code: e.code, frame: e.frame, rot: 1u8, light: 200i32, fullbright: e.fullbright })
+    }
+    out
+}

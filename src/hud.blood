@@ -1,0 +1,557 @@
+// HUD, status bar, weapon view, messages, title/pause/death/intermission/victory, automap.
+namespace boom
+
+pub fn fill_box(mut fb: Vec<u32>, x: i32, y: i32, w: i32, h: i32, color: u32) {
+    let yy = y
+    while yy < y + h {
+        if yy >= 0 && yy.to_u32() < SCR_H {
+            let xx = x
+            while xx < x + w {
+                if xx >= 0 && xx.to_u32() < SCR_W {
+                    fb[yy.to_u64() * SCR_W.to_u64() + xx.to_u64()] = color
+                }
+                xx += 1
+            }
+        }
+        yy += 1
+    }
+}
+
+pub fn blit_patch(mut fb: Vec<u32>, a: Assets, p: PatchTex, x0: i32, y0: i32, level: u64) {
+    let pw = p.w.to_u64()
+    let ph = p.h.to_u64()
+    let lut_base = level * 256u64
+    let y: u64 = 0
+    while y < ph {
+        let dy = y0 + y.to_i32()
+        if dy >= 0 && dy.to_u32() < SCR_H {
+            let x: u64 = 0
+            while x < pw {
+                let dx = x0 + x.to_i32()
+                if dx >= 0 && dx.to_u32() < SCR_W {
+                    let v = p.px[y * pw + x]
+                    if v != 0u16 {
+                        let texel = (v.to_u32() - 1u32).to_u64()
+                        fb[dy.to_u64() * SCR_W.to_u64() + dx.to_u64()] = a.light_lut[lut_base + texel]
+                    }
+                }
+                x += 1
+            }
+        }
+        y += 1
+    }
+}
+
+/// Draws a UI patch using DOOM's patch offsets (x - left, y - top).
+pub fn draw_ui_level(mut fb: Vec<u32>, a: Assets, name: str, x: i32, y: i32, level: u64) -> bool {
+    let idx = find_ui(a, name)
+    if idx < 0 { return false }
+    let p = a.ui[idx.to_u64()]
+    blit_patch(mut fb, a, p, x - p.left, y - p.top, level)
+    true
+}
+
+fn draw_ui(mut fb: Vec<u32>, a: Assets, name: str, x: i32, y: i32) -> bool {
+    draw_ui_level(mut fb, a, name, x, y, 0u64)
+}
+
+fn cfn_name(code: u32) -> str {
+    if code < 100u32 { "STCFN0${code}" } else { "STCFN${code}" }
+}
+
+/// Draws uppercase DOOM font text; returns the x after the last glyph.
+pub fn draw_text_level(mut fb: Vec<u32>, a: Assets, x: i32, y: i32, text: str, level: u64) -> i32 {
+    let cx = x
+    let n = text.len()
+    let i: u64 = 0
+    while i < n {
+        let c = text.byte(i).to_u32()
+        i += 1u64
+        if c >= 97u32 && c <= 122u32 { c -= 32u32 }
+        if c == 32u32 { cx += 4i32; continue }
+        if c == 33u32 && find_ui(a, "STCFN033") < 0 { c = 121u32 }
+        if (c >= 33u32 && c <= 95u32) || c == 121u32 {
+            let nm = cfn_name(c)
+            let idx = find_ui(a, nm)
+            if idx >= 0 {
+                let p = a.ui[idx.to_u64()]
+                blit_patch(mut fb, a, p, cx - p.left, y - p.top, level)
+                cx += p.w.to_i32()
+                continue
+            }
+        }
+        cx += 4i32
+    }
+    cx
+}
+
+fn text_width(a: Assets, text: str) -> i32 {
+    let w = 0i32
+    let n = text.len()
+    let i: u64 = 0
+    while i < n {
+        let c = text.byte(i).to_u32()
+        i += 1u64
+        if c >= 97u32 && c <= 122u32 { c -= 32u32 }
+        if c == 32u32 { w += 4i32; continue }
+        if (c >= 33u32 && c <= 95u32) || c == 121u32 {
+            let idx = find_ui(a, cfn_name(c))
+            if idx >= 0 { w += a.ui[idx.to_u64()].w.to_i32(); continue }
+        }
+        w += 4i32
+    }
+    w
+}
+
+pub fn draw_text_shadow(mut fb: Vec<u32>, a: Assets, x: i32, y: i32, text: str) -> i32 {
+    let _ = draw_text_level(mut fb, a, x + 1i32, y + 1i32, text, 31u64)
+    draw_text_level(mut fb, a, x, y, text, 0u64)
+}
+
+fn draw_text_centered(mut fb: Vec<u32>, a: Assets, cx: i32, y: i32, text: str) {
+    let w = text_width(a, text)
+    let _ = draw_text_shadow(mut fb, a, cx - w / 2i32, y, text)
+}
+
+fn difficulty_name(d: i32) -> str {
+    if d == 0i32 { "I'M TOO YOUNG TO DIE" }
+    else if d == 1i32 { "HEY, NOT TOO ROUGH" }
+    else if d == 2i32 { "HURT ME PLENTY" }
+    else if d == 3i32 { "ULTRA-VIOLENCE" }
+    else { "NIGHTMARE!" }
+}
+
+pub fn fill_sky_if_needed(a: Assets) -> bool { a.sky_tex >= 0 }
+
+// ---------------------------------------------------------------------------
+// Status bar
+// ---------------------------------------------------------------------------
+
+fn big_num(mut fb: Vec<u32>, a: Assets, x_right: i32, y: i32, width: i32, value: i32) {
+    let v = value
+    if v < 0i32 { v = 0i32 }
+    let slot = 0i32
+    let started = false
+    while slot < width {
+        let d = v % 10i32
+        v = v / 10i32
+        if slot == 0i32 || v > 0i32 || d != 0i32 {
+            let x = x_right - 14i32 * (slot + 1i32)
+            let _ = draw_ui(mut fb, a, "STTNUM${d}", x, y)
+        }
+        slot += 1i32
+    }
+}
+
+fn small_num(mut fb: Vec<u32>, a: Assets, x_right: i32, y: i32, value: i32, owned: bool) {
+    let v = value
+    if v < 0i32 { v = 0i32 }
+    let slot = 0i32
+    let started = false
+    while slot < 3i32 {
+        let d = v % 10i32
+        v = v / 10i32
+        if slot == 0i32 || v > 0i32 || d != 0i32 {
+            let x = x_right - 4i32 * (slot + 1i32)
+            let nm = if owned { "STYSNUM${d}" } else { "STGNUM${d}" }
+            let _ = draw_ui(mut fb, a, nm, x, y)
+        }
+        slot += 1i32
+    }
+}
+
+fn weapon_ammo_type(slot: i32) -> i32 {
+    if slot == W_PISTOL || slot == W_CHAINGUN || slot == W_FIST || slot == W_CHAINSAW { 0i32 }
+    else if slot == W_SHOTGUN { 1i32 }
+    else if slot == W_ROCKET { 2i32 }
+    else { 0i32 }
+}
+
+pub fn draw_status_bar(mut fb: Vec<u32>, g: Game, a: Assets) {
+    let _ = draw_ui(mut fb, a, "STBAR", 0i32, 168i32)
+    let p = g.player
+    // Ammo for the ready weapon.
+    let amt = p.ammo[weapon_ammo_type(p.weapon).to_u64()]
+    big_num(mut fb, a, 44i32, 171i32, 3i32, amt)
+    // Health.
+    big_num(mut fb, a, 90i32, 171i32, 3i32, p.health)
+    let _ = draw_ui(mut fb, a, "STTPRCNT", 90i32, 171i32)
+    // Armor.
+    big_num(mut fb, a, 221i32, 171i32, 3i32, p.armor)
+    let _ = draw_ui(mut fb, a, "STTPRCNT", 221i32, 171i32)
+    // Arms panel.
+    let _ = draw_ui(mut fb, a, "STARMS", 104i32, 168i32)
+    let slot = 0i32
+    while slot < 6i32 {
+        let col = slot % 3i32
+        let row = slot / 3i32
+        let x = 111i32 + col * 12i32
+        let y = 172i32 + row * 10i32
+        let owned = (p.weapons & (1u32 << slot.to_u32())) != 0u32
+        let nm = if owned { "STYSNUM${slot + 1i32}" } else { "STGNUM${slot + 1i32}" }
+        let _ = draw_ui(mut fb, a, nm, x, y)
+        slot += 1i32
+    }
+    // Key cards: blue, yellow, red.
+    if (p.keys & 1i32) != 0i32 { let _ = draw_ui(mut fb, a, "STKEYS0", 239i32, 171i32); }
+    if (p.keys & 2i32) != 0i32 { let _ = draw_ui(mut fb, a, "STKEYS1", 239i32, 181i32); }
+    if (p.keys & 4i32) != 0i32 { let _ = draw_ui(mut fb, a, "STKEYS2", 239i32, 191i32); }
+    // Small ammo counts: bullets, shells, rockets, cells.
+    let at = 0i32
+    while at < 4i32 {
+        small_num(mut fb, a, 288i32, 173i32 + at * 6i32, p.ammo[at.to_u64()], true)
+        at += 1i32
+    }
+    // Face.
+    let b = 4i32
+    if p.health >= 80i32 { b = 0i32 } else if p.health >= 60i32 { b = 1i32 } else if p.health >= 40i32 { b = 2i32 } else if p.health >= 20i32 { b = 3i32 }
+    let face = "STFST${b}0"
+    if p.dead || g.mode == MODE_DEAD { face = "STFDEAD0" }
+    else if p.god { face = "STFGOD0" }
+    else if p.damage_flash > 0i32 { face = "STFOUCH${b}" }
+    else if p.face_attack > 0i32 { face = "STFKILL${b}" }
+    let _ = draw_ui(mut fb, a, face, 143i32, 168i32)
+}
+
+// ---------------------------------------------------------------------------
+// Weapon view
+// ---------------------------------------------------------------------------
+
+fn draw_psprite(mut fb: Vec<u32>, a: Assets, spr_name: str, frame: u8, bobx: f64, boby: f64, cy: f64) {
+    if spr_name.len() < 4u64 { return }
+    let code = sprite_code(spr_name)
+    let pi = find_sprite_code_pub(a, code, frame, 0u8)
+    if pi < 0 { return }
+    let p = a.sprites[pi.to_u64()]
+    let x0 = (1.0 - p.left.to_f64() + bobx).to_i64().to_i32()
+    let y0 = (cy - 68.5 - p.top.to_f64() + boby).to_i64().to_i32()
+    blit_patch(mut fb, a, p, x0, y0, 0u64)
+}
+
+pub fn draw_weapon(mut fb: Vec<u32>, g: Game, a: Assets, cy: f64) {
+    if g.player.dead { return }
+    let p = g.player
+    let bx = std.f64.sin(p.bob_phase * 0.5) * 2.2 * p.bob_amt
+    let by = f64_abs(std.f64.cos(p.bob_phase * 0.5)) * 1.8 * p.bob_amt
+    let slot = p.weapon
+    let anim = p.weapon_anim
+    let flash = p.weapon_flash
+    if slot == W_PISTOL {
+        draw_psprite(mut fb, a, "PISG", if anim > 0i32 { 0u8 } else { 0u8 }, bx, by, cy)
+        if flash > 0i32 { draw_psprite(mut fb, a, "PISF", 0u8, bx, by, cy) }
+    } else if slot == W_SHOTGUN {
+        let frame: u8 = 0u8
+        if anim > 0i32 && flash <= 0i32 {
+            if anim > 22i32 { frame = 1u8 } else if anim > 12i32 { frame = 2u8 } else { frame = 3u8 }
+        }
+        draw_psprite(mut fb, a, "SHTG", frame, bx, by, cy)
+        if flash > 0i32 {
+            let ff: u8 = if flash >= 3i32 { 0u8 } else { 1u8 }
+            draw_psprite(mut fb, a, "SHTF", ff, bx, by, cy)
+        }
+    } else if slot == W_CHAINGUN {
+        let frame: u8 = if anim > 0i32 { ((g.tic / 2u32) & 1u32).to_u8() } else { 0u8 }
+        draw_psprite(mut fb, a, "CHGG", frame, bx, by, cy)
+        if flash > 0i32 {
+            let ff: u8 = if flash >= 2i32 { 0u8 } else { 1u8 }
+            draw_psprite(mut fb, a, "CHGF", ff, bx, by, cy)
+        }
+    } else if slot == W_ROCKET {
+        let frame: u8 = if anim > 8i32 { 1u8 } else { 0u8 }
+        draw_psprite(mut fb, a, "MISG", frame, bx, by, cy)
+        if flash > 0i32 {
+            let ff: u8 = if flash >= 4i32 { 0u8 } else if flash >= 3i32 { 1u8 } else if flash >= 2i32 { 2u8 } else { 3u8 }
+            draw_psprite(mut fb, a, "MISF", ff, bx, by, cy)
+        }
+    } else if slot == W_CHAINSAW {
+        let frame: u8 = if anim > 0i32 { ((g.tic / 2u32) & 1u32).to_u8() } else { 2u8 + ((g.tic / 4u32) & 1u32).to_u8() }
+        draw_psprite(mut fb, a, "SAWG", frame, bx, by, cy)
+    } else {
+        let frame: u8 = if anim > 8i32 { 1u8 } else if anim > 0i32 { 2u8 } else { 0u8 }
+        draw_psprite(mut fb, a, "PUNG", frame, bx, by, cy)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Automap
+// ---------------------------------------------------------------------------
+
+fn draw_line_fb(mut fb: Vec<u32>, x0: i32, y0: i32, x1: i32, y1: i32, color: u32) {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let adx = if dx < 0i32 { -dx } else { dx }
+    let ady = if dy < 0i32 { -dy } else { dy }
+    let steps = if adx > ady { adx } else { ady }
+    if steps <= 0i32 {
+        if x0 >= 0 && x0 < SCR_W.to_i32() && y0 >= 0 && y0 < VIEW_H.to_i32() {
+            fb[y0.to_u64() * SCR_W.to_u64() + x0.to_u64()] = color
+        }
+        return
+    }
+    let fx = dx.to_f64() / steps.to_f64()
+    let fy = dy.to_f64() / steps.to_f64()
+    let x = x0.to_f64()
+    let y = y0.to_f64()
+    let i = 0i32
+    while i <= steps {
+        let xi = x.to_i64().to_i32()
+        let yi = y.to_i64().to_i32()
+        if xi >= 0 && xi < SCR_W.to_i32() && yi >= 0 && yi < VIEW_H.to_i32() {
+            fb[yi.to_u64() * SCR_W.to_u64() + xi.to_u64()] = color
+        }
+        x += fx
+        y += fy
+        i += 1i32
+    }
+}
+
+fn is_door_special(sp: i32) -> bool {
+    sp == 1i32 || sp == 2i32 || sp == 3i32 || sp == 4i32 || sp == 16i32 || sp == 26i32 || sp == 27i32 || sp == 28i32 ||
+    sp == 31i32 || sp == 32i32 || sp == 33i32 || sp == 34i32 || sp == 75i32 || sp == 76i32 || sp == 86i32 || sp == 90i32 ||
+    sp == 103i32 || sp == 105i32 || sp == 106i32 || sp == 107i32 || sp == 108i32 || sp == 109i32 || sp == 110i32 ||
+    sp == 111i32 || sp == 112i32 || sp == 113i32 || sp == 117i32 || sp == 118i32
+}
+
+fn is_exit_special(sp: i32) -> bool {
+    sp == 11i32 || sp == 51i32 || sp == 52i32 || sp == 124i32
+}
+
+pub fn draw_automap(mut fb: Vec<u32>, g: Game, a: Assets, m: Map) {
+    fill_box(mut fb, 0i32, 0i32, 320i32, 168i32, 0xFF0A0A0A)
+    let scale = 0.115f64
+    let cx = 160i32
+    let cy = 84i32
+    let p = g.player
+    let li: u64 = 0
+    while li < m.lines.len() {
+        let l = m.lines[li]
+        let x0 = (cx.to_f64() + (l.x1 - p.x) * scale).to_i64().to_i32()
+        let y0 = (cy.to_f64() + (l.y1 - p.y) * scale).to_i64().to_i32()
+        let x1 = (cx.to_f64() + (l.x2 - p.x) * scale).to_i64().to_i32()
+        let y1 = (cy.to_f64() + (l.y2 - p.y) * scale).to_i64().to_i32()
+        let color = 4286611584u32 // dim gray (0xFF808080)
+        if is_exit_special(l.special) { color = 0xFFE02020u32 }
+        else if is_door_special(l.special) { color = 0xFFD0C030u32 }
+        else if l.special == 39i32 || l.special == 97i32 || l.special == 125i32 || l.special == 126i32 { color = 0xFF30D060u32 }
+        else if l.s2 < 0 { color = 0xFFC8C8C8u32 }
+        else { color = 0xFF9A6A3Au32 }
+        draw_line_fb(mut fb, x0, y0, x1, y1, color)
+        li += 1u64
+    }
+    // Player arrow.
+    let ang = p.angle
+    let fx = std.f64.cos(ang)
+    let fy = std.f64.sin(ang)
+    let rx = -fy
+    let ry = fx
+    let tipx = (cx.to_f64() + fx * 9.0).to_i64().to_i32()
+    let tipy = (cy.to_f64() + fy * 9.0).to_i64().to_i32()
+    let b1x = (cx.to_f64() - fx * 6.0 + rx * 5.0).to_i64().to_i32()
+    let b1y = (cy.to_f64() - fy * 6.0 + ry * 5.0).to_i64().to_i32()
+    let b2x = (cx.to_f64() - fx * 6.0 - rx * 5.0).to_i64().to_i32()
+    let b2y = (cy.to_f64() - fy * 6.0 - ry * 5.0).to_i64().to_i32()
+    draw_line_fb(mut fb, tipx, tipy, b1x, b1y, 0xFFFFF060u32)
+    draw_line_fb(mut fb, tipx, tipy, b2x, b2y, 0xFFFFF060u32)
+    draw_line_fb(mut fb, b1x, b1y, b2x, b2y, 0xFFFFF060u32)
+    let title = "${g.level}: ${map_title(g.level)}"
+    let _ = draw_text_shadow(mut fb, a, 4i32, 4i32, title)
+}
+
+// ---------------------------------------------------------------------------
+// Menus and full-screen states
+// ---------------------------------------------------------------------------
+
+fn draw_cursor(mut fb: Vec<u32>, a: Assets, x: i32, y: i32, tic: u32) {
+    let nm = if ((tic / 8u32) & 1u32) == 0u32 { "M_SKULL1" } else { "M_SKULL2" }
+    let _ = draw_ui(mut fb, a, nm, x, y)
+}
+
+fn draw_title(mut fb: Vec<u32>, g: Game, a: Assets) {
+    let _ = draw_ui_level(mut fb, a, "TITLEPIC", 0i32, 0i32, 0u64)
+    let x = 84i32
+    let y0 = 108i32
+    let lh = 15i32
+    let sel = g.menu_sel
+    let l0 = "NEW GAME"
+    let l1 = "SKILL: ${difficulty_name(g.difficulty)}"
+    let l2 = "HOW TO PLAY"
+    let l3 = "QUIT"
+    // Selection panel backing for readability.
+    fill_box(mut fb, x - 24i32, y0 - 8i32, 244i32, lh * 4i32 + 12i32, 0xFF101010u32)
+    let i = 0i32
+    while i < 4i32 {
+        let y = y0 + i * lh
+        let label = if i == 0i32 { l0 } else if i == 1i32 { l1 } else if i == 2i32 { l2 } else { l3 }
+        let lvl = if i == sel { 0u64 } else { 12u64 }
+        if i == sel { draw_cursor(mut fb, a, x - 20i32, y - 7i32, g.tic) }
+        let _ = draw_text_level(mut fb, a, x + 1i32, y + 1i32, label, 31u64)
+        let _ = draw_text_level(mut fb, a, x, y, label, lvl)
+        i += 1i32
+    }
+}
+
+fn draw_help(mut fb: Vec<u32>, g: Game, a: Assets) {
+    let tmp = g.help_return
+    let _ = tmp
+    if !draw_ui_level(mut fb, a, "HELP1", 0i32, 0i32, 0u64) {
+        fill_box(mut fb, 0i32, 0i32, 320i32, 200i32, 0xFF181818u32)
+        let _ = draw_text_shadow(mut fb, a, 20i32, 20i32, "WASD / ARROWS - MOVE AND TURN")
+        let _ = draw_text_shadow(mut fb, a, 20i32, 36i32, "MOUSE - TURN   BUTTON 1 / CTRL - FIRE")
+        let _ = draw_text_shadow(mut fb, a, 20i32, 52i32, "SHIFT - RUN    E / SPACE - USE")
+        let _ = draw_text_shadow(mut fb, a, 20i32, 68i32, "1-6 - WEAPONS   TAB - AUTOMAP")
+        let _ = draw_text_shadow(mut fb, a, 20i32, 84i32, "ESC - PAUSE")
+    }
+    draw_text_centered(mut fb, a, 160i32, 186i32, "PRESS ENTER TO RETURN")
+}
+
+fn clock_text(tics: i32) -> str {
+    let total = tics / 35i32
+    let m = total / 60i32
+    let s = total % 60i32
+    let ss = "${s}"
+    if s < 10i32 { ss = "0${s}" }
+    "${m}:${ss}"
+}
+
+fn pct_str(part: i32, total: i32) -> str {
+    if total <= 0i32 { return "0%" }
+    let p = part * 100i32 / total
+    "${p}%"
+}
+
+fn draw_intermission(mut fb: Vec<u32>, g: Game, a: Assets) {
+    let has_bg = draw_ui_level(mut fb, a, "WIMAP0", 0i32, 0i32, 0u64)
+    if !has_bg { fill_box(mut fb, 0i32, 0i32, 320i32, 200i32, 0xFF141414u32) }
+    fill_box(mut fb, 56i32, 24i32, 208i32, 140i32, 0xFF101010u32)
+    draw_text_centered(mut fb, a, 160i32, 30i32, "FINISHED")
+    let lx = 74i32
+    let _ = draw_text_shadow(mut fb, a, lx, 52i32, "KILLS")
+    let _ = draw_text_shadow(mut fb, a, lx + 116i32, 52i32, "${g.kills} / ${g.total_kills}")
+    let _ = draw_text_shadow(mut fb, a, lx + 170i32, 52i32, pct_str(g.kills, g.total_kills))
+    let _ = draw_text_shadow(mut fb, a, lx, 66i32, "ITEMS")
+    let _ = draw_text_shadow(mut fb, a, lx + 116i32, 66i32, "${g.items} / ${g.total_items}")
+    let _ = draw_text_shadow(mut fb, a, lx + 170i32, 66i32, pct_str(g.items, g.total_items))
+    let _ = draw_text_shadow(mut fb, a, lx, 80i32, "SECRETS")
+    let _ = draw_text_shadow(mut fb, a, lx + 116i32, 80i32, "${g.secrets} / ${g.total_secrets}")
+    let _ = draw_text_shadow(mut fb, a, lx + 170i32, 80i32, pct_str(g.secrets, g.total_secrets))
+    let _ = draw_text_shadow(mut fb, a, lx, 96i32, "TIME")
+    let _ = draw_text_shadow(mut fb, a, lx + 116i32, 96i32, clock_text(g.level_tics.to_i32()))
+    if g.next_map.len() > 0u64 {
+        let nt = map_title(g.next_map)
+        let _ = draw_text_shadow(mut fb, a, lx, 120i32, "NEXT: ${g.next_map} ${nt}")
+    } else {
+        let _ = draw_text_shadow(mut fb, a, lx, 120i32, "EPISODE 1 COMPLETE")
+    }
+    if g.inter_tics > 12i32 { draw_text_centered(mut fb, a, 160i32, 144i32, "PRESS ENTER") }
+}
+
+fn draw_victory(mut fb: Vec<u32>, g: Game, a: Assets) {
+    fill_box(mut fb, 0i32, 0i32, 320i32, 200i32, 0xFF080808u32)
+    fill_box(mut fb, 0i32, 0i32, 320i32, 4i32, 0xFF8A1A12u32)
+    fill_box(mut fb, 0i32, 196i32, 320i32, 4i32, 0xFF8A1A12u32)
+    draw_text_centered(mut fb, a, 160i32, 14i32, "EPISODE 1 COMPLETE")
+    let lines = [
+        "THE INVASION IS OVER. THE MOON BASE IS SILENT,",
+        "AND THE GATES OF HELL HAVE BEEN SHUT... FOR NOW.",
+        "",
+        "ONCE YOU BEAT THE BIG BADASSES AND CLEAN OUT",
+        "THE MOON BASE YOU'RE SUPPOSED TO WIN, AREN'T YOU?",
+        "WHERE'S YOUR FAT REWARD AND TICKET HOME?",
+        "HELL KEEPS ITS PROMISES. RUST NEVER SLEEPS.",
+        "",
+        "BOOM: A DOOM REWRITE IN THE BLOOD LANGUAGE",
+        "THANK YOU FOR PLAYING.",
+    ]
+    let i = 0i32
+    while i < 10i32 {
+        let line = lines[i.to_u64()]
+        if line.len() > 0u64 { draw_text_centered(mut fb, a, 160i32, 46i32 + i * 12i32, line) }
+        i += 1i32
+    }
+    if g.victory_tics > 15i32 { draw_text_centered(mut fb, a, 160i32, 180i32, "PRESS ENTER") }
+}
+
+fn draw_menu_box(mut fb: Vec<u32>, a: Assets, title: str, items: Vec<str>, sel: i32, tic: u32, top: i32, h: i32) {
+    fill_box(mut fb, 74i32, top, 172i32, h, 0xFF0C0C0Cu32)
+    fill_box(mut fb, 74i32, top, 172i32, 1i32, 0xFF9A3028u32)
+    fill_box(mut fb, 74i32, top + h - 1i32, 172i32, 1i32, 0xFF9A3028u32)
+    fill_box(mut fb, 74i32, top, 1i32, h, 0xFF9A3028u32)
+    fill_box(mut fb, 245i32, top, 1i32, h, 0xFF9A3028u32)
+    draw_text_centered(mut fb, a, 160i32, top + 8i32, title)
+    let x = 116i32
+    let y0 = top + 28i32
+    let i: u64 = 0
+    while i < items.len() {
+        let y = y0 + i.to_i32() * 14i32
+        if i.to_i32() == sel { draw_cursor(mut fb, a, x - 20i32, y - 7i32, tic) }
+        let lvl = if i.to_i32() == sel { 0u64 } else { 12u64 }
+        let _ = draw_text_level(mut fb, a, x + 1i32, y + 1i32, items[i], 31u64)
+        let _ = draw_text_level(mut fb, a, x, y, items[i], lvl)
+        i += 1u64
+    }
+}
+
+fn draw_pause_overlay(mut fb: Vec<u32>, g: Game, a: Assets) {
+    let items = Vec.with_capacity<str>(3u64)
+    items.push("RESUME")
+    items.push("RESTART LEVEL")
+    items.push("QUIT TO TITLE")
+    draw_menu_box(mut fb, a, "PAUSED", items, g.pause_sel, g.tic, 56i32, 76i32)
+}
+
+fn draw_dead_overlay(mut fb: Vec<u32>, g: Game, a: Assets) {
+    if g.dead_tics < 12i32 { return }
+    let items = Vec.with_capacity<str>(2u64)
+    items.push("RESTART LEVEL")
+    items.push("QUIT TO TITLE")
+    draw_menu_box(mut fb, a, "YOU DIED", items, g.dead_sel, g.tic, 58i32, 72i32)
+}
+
+// ---------------------------------------------------------------------------
+// Main render dispatch
+// ---------------------------------------------------------------------------
+
+pub fn game_render(mut fb: Vec<u32>, mut zbuf: Vec<u32>, g: Game, w: Wad, a: Assets, m: Map) {
+    let _ = w
+    if g.mode == MODE_TITLE {
+        draw_title(mut fb, g, a)
+        return
+    }
+    if g.mode == MODE_HELP {
+        draw_help(mut fb, g, a)
+        return
+    }
+    if g.mode == MODE_INTER {
+        draw_intermission(mut fb, g, a)
+        return
+    }
+    if g.mode == MODE_VICTORY {
+        draw_victory(mut fb, g, a)
+        return
+    }
+    // PLAY or DEAD
+    let p = g.player
+    let drop = if g.mode == MODE_DEAD { clamp_f64(g.dead_tics.to_f64() * 0.5, 0.0, 24.0) } else { 0.0 }
+    let cam = Camera {
+        x: p.x, y: p.y, z: p.view_z - drop, angle: p.angle,
+        view_h: VIEW_H, cy: VIEW_CY, focal: FOCAL, sector: p.sector,
+    }
+    if g.mode == MODE_PLAY && g.automap {
+        draw_automap(mut fb, g, a, m)
+    } else {
+        render_world(mut fb, mut zbuf, a, m, cam)
+        let sprites = game_sprites(g, a, m, cam.x, cam.y)
+        render_sprites(mut fb, mut zbuf, a, cam, sprites)
+        if g.mode == MODE_PLAY && !g.paused { draw_weapon(mut fb, g, a, cam.cy) }
+    }
+    draw_status_bar(mut fb, g, a)
+    if g.message_tics > 0i32 && g.message.len() > 0u64 {
+        let _ = draw_text_shadow(mut fb, a, 4i32, 4i32, g.message)
+    }
+    if g.paused {
+        draw_pause_overlay(mut fb, g, a)
+    }
+    if g.mode == MODE_DEAD {
+        draw_dead_overlay(mut fb, g, a)
+    }
+}

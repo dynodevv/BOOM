@@ -1,0 +1,2226 @@
+// Game state machine, player, physics, triggers, doors/lifts, weapons and pickups.
+namespace boom
+
+pub const MODE_TITLE: u8 = 0u8
+pub const MODE_PLAY: u8 = 1u8
+pub const MODE_INTER: u8 = 2u8
+pub const MODE_DEAD: u8 = 3u8
+pub const MODE_VICTORY: u8 = 4u8
+pub const MODE_HELP: u8 = 5u8
+
+pub const W_FIST: i32 = 0i32
+pub const W_PISTOL: i32 = 1i32
+pub const W_SHOTGUN: i32 = 2i32
+pub const W_CHAINGUN: i32 = 3i32
+pub const W_ROCKET: i32 = 4i32
+pub const W_CHAINSAW: i32 = 5i32
+pub const W_COUNT: i32 = 6i32
+
+pub const M_DOOR: u8 = 1u8
+pub const M_PLAT: u8 = 2u8
+pub const M_FLOOR: u8 = 3u8
+
+pub const EK_ZOMBIE: u8 = 0u8
+pub const EK_SHOTGUN: u8 = 1u8
+pub const EK_IMP: u8 = 2u8
+pub const EK_DEMON: u8 = 3u8
+pub const EK_SPECTRE: u8 = 4u8
+pub const EK_BARON: u8 = 5u8
+pub const EK_BARREL: u8 = 6u8
+
+pub const PK_IMP: u8 = 0u8
+pub const PK_BARON: u8 = 1u8
+pub const PK_ROCKET: u8 = 2u8
+
+pub const PKE_WEAPON: u8 = 0u8
+pub const PKE_AMMO: u8 = 1u8
+pub const PKE_HEALTH: u8 = 2u8
+pub const PKE_ARMOR: u8 = 3u8
+pub const PKE_KEY: u8 = 4u8
+pub const PKE_POWER: u8 = 5u8
+pub const PKE_BACKPACK: u8 = 6u8
+
+@derive(Copy)
+pub struct Input {
+    pub forward: f64
+    pub strafe: f64
+    pub turn: f64
+    pub mouse_dx: f64
+    pub run: bool
+    pub fire: bool
+    pub use_edge: bool
+    pub mouse_left_down: bool
+    pub keys: [i32; 8]
+    pub nkeys: u32
+    pub quit: bool
+}
+
+pub fn input_empty() -> Input {
+    Input {
+        forward: 0.0, strafe: 0.0, turn: 0.0, mouse_dx: 0.0,
+        run: false, fire: false, use_edge: false, mouse_left_down: false,
+        keys: [0i32; 8], nkeys: 0u32, quit: false,
+    }
+}
+
+@derive(Copy)
+pub struct Player {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub vx: f64
+    pub vy: f64
+    pub angle: f64
+    pub sector: i32
+    pub health: i32
+    pub armor: i32
+    pub armor_kind: i32
+    pub ammo: [i32; 4]
+    pub max_ammo: [i32; 4]
+    pub weapons: u32
+    pub weapon: i32
+    pub pending_weapon: i32
+    pub weapon_cd: i32
+    pub weapon_anim: i32
+    pub weapon_flash: i32
+    pub keys: i32
+    pub backpack: bool
+    pub invuln: i32
+    pub light_amp: i32
+    pub berserk: bool
+    pub comp_map: bool
+    pub damage_flash: i32
+    pub pickup_flash: i32
+    pub bonus_flash: i32
+    pub view_z: f64
+    pub bob_phase: f64
+    pub bob_amt: f64
+    pub face_attack: i32
+    pub face_pain: i32
+    pub face_evil: i32
+    pub god: bool
+    pub noclip: bool
+    pub dead: bool
+}
+
+pub fn player_new() -> Player {
+    Player {
+        x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, angle: 0.0, sector: 0i32,
+        health: 100i32, armor: 0i32, armor_kind: -1i32,
+        ammo: [50i32, 0i32, 0i32, 0i32],
+        max_ammo: [200i32, 50i32, 50i32, 300i32],
+        weapons: 3u32,
+        weapon: W_PISTOL, pending_weapon: -1i32,
+        weapon_cd: 0i32, weapon_anim: 0i32, weapon_flash: 0i32,
+        keys: 0i32, backpack: false,
+        invuln: 0i32, light_amp: 0i32, berserk: false, comp_map: false,
+        damage_flash: 0i32, pickup_flash: 0i32, bonus_flash: 0i32,
+        view_z: 41.0, bob_phase: 0.0, bob_amt: 0.0,
+        face_attack: 0i32, face_pain: 0i32, face_evil: 0i32,
+        god: false, noclip: false, dead: false,
+    }
+}
+
+@derive(Copy)
+pub struct Pickup {
+    pub active: bool
+    pub x: f64
+    pub y: f64
+    pub sec: i32
+    pub kind: u8
+    pub sub: u8
+    pub amount: i32
+    pub count_item: bool
+    pub spr: u32
+    pub seed: u32
+}
+
+@derive(Copy)
+pub struct Prop {
+    pub x: f64
+    pub y: f64
+    pub sec: i32
+    pub spr: u32
+    pub frame: u8
+    pub seed: u32
+}
+
+@derive(Copy)
+pub struct Mover {
+    pub active: bool
+    pub kind: u8
+    pub sector: u32
+    pub speed: f64
+    pub target: f64
+    pub state: u8
+    pub timer: i32
+    pub wait: i32
+    pub stay_open: bool
+    pub close30: bool
+    pub p_low: f64
+    pub p_high: f64
+}
+
+pub fn mover_blank() -> Mover {
+    Mover {
+        active: false, kind: 0u8, sector: 0u32, speed: 0.0, target: 0.0, state: 0u8,
+        timer: 0i32, wait: 0i32, stay_open: false, close30: false, p_low: 0.0, p_high: 0.0,
+    }
+}
+
+pub struct Game {
+    pub mode: u8
+    pub paused: bool
+    pub menu_sel: i32
+    pub pause_sel: i32
+    pub dead_sel: i32
+    pub dead_tics: i32
+    pub difficulty: i32
+    pub level: str
+    pub level_index: u8
+    pub next_map: str
+    pub help_return: u8
+    pub player: Player
+    pub enemies: Vec<Enemy>
+    pub pickups: Vec<Pickup>
+    pub props: Vec<Prop>
+    pub projectiles: Vec<Projectile>
+    pub effects: Vec<Effect>
+    pub movers: Vec<Mover>
+    pub snd: SoundBank
+    pub message: str
+    pub message_tics: i32
+    pub tic: u32
+    pub level_tics: u32
+    pub kills: i32
+    pub total_kills: i32
+    pub items: i32
+    pub total_items: i32
+    pub secrets: i32
+    pub total_secrets: i32
+    pub exit_requested: bool
+    pub exit_delay: i32
+    pub secret_exit: bool
+    pub inter_tics: i32
+    pub victory_tics: i32
+    pub automap: bool
+    pub rng: u64
+    pub cheat_buf: str
+    pub quit_app: bool
+    pub muted: bool
+}
+
+pub fn game_new(w: Wad) -> Game {
+    Game {
+        mode: MODE_TITLE,
+        paused: false, menu_sel: 0i32, pause_sel: 0i32, dead_sel: 0i32, dead_tics: 0i32, difficulty: 2i32,
+        level: "", level_index: 0u8, next_map: "", help_return: MODE_TITLE,
+        player: player_new(),
+        enemies: Vec.with_capacity<Enemy>(64u64),
+        pickups: Vec.with_capacity<Pickup>(128u64),
+        props: Vec.with_capacity<Prop>(128u64),
+        projectiles: Vec.with_capacity<Projectile>(32u64),
+        effects: Vec.with_capacity<Effect>(64u64),
+        movers: Vec.with_capacity<Mover>(64u64),
+        snd: sound_load(w),
+        message: "", message_tics: 0i32,
+        tic: 0u32, level_tics: 0u32,
+        kills: 0i32, total_kills: 0i32, items: 0i32, total_items: 0i32,
+        secrets: 0i32, total_secrets: 0i32,
+        exit_requested: false, exit_delay: 0i32, secret_exit: false,
+        inter_tics: 0i32, victory_tics: 0i32,
+        automap: false,
+        rng: 88172645463325252u64,
+        cheat_buf: "", quit_app: false, muted: false,
+    }
+}
+
+pub fn rng_next(mut g: Game) -> u32 {
+    let x = g.rng
+    let x1 = x ^ (x << 13u64)
+    let x2 = x1 ^ (x1 >> 7u64)
+    let x3 = x2 ^ (x2 << 17u64)
+    g.rng = x3
+    ((x3 >> 16u64) & 2147483647u64).to_u32()
+}
+
+pub fn rng_range(mut g: Game, lo: i32, hi: i32) -> i32 {
+    if hi <= lo { return lo }
+    let span = (hi - lo + 1).to_u64()
+    lo + (rng_next(mut g).to_u64() % span).to_i32()
+}
+
+pub fn map_title(name: str) -> str {
+    if name == "E1M1" { return "Hangar" }
+    if name == "E1M2" { return "Nuclear Plant" }
+    if name == "E1M3" { return "Toxin Refinery" }
+    if name == "E1M4" { return "Command Control" }
+    if name == "E1M5" { return "Phobos Lab" }
+    if name == "E1M6" { return "Central Processing" }
+    if name == "E1M7" { return "Computer Station" }
+    if name == "E1M8" { return "Phobos Anomaly" }
+    if name == "E1M9" { return "Military Base" }
+    "Unknown"
+}
+
+pub fn message(mut g: Game, text: str) {
+    g.message = text.clone()
+    g.message_tics = 140i32
+}
+
+fn level_set_message(mut g: Game, name: str) {
+    let title = map_title(name)
+    g.message = "${name}: ${title}"
+    g.message_tics = 120i32
+}
+
+pub fn make_pickup(kind: u8, sub: u8, amount: i32, spr_name: str, count_item: bool, x: f64, y: f64, sec: i32, seed: u32) -> Pickup {
+    Pickup { active: true, x, y, sec, kind, sub, amount, count_item, spr: sprite_code(spr_name), seed }
+}
+
+/// Loads a map and populates all things. Keeps the player's inventory unless reset_inventory.
+pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, difficulty: i32, reset_inventory: bool) {
+    m = map_load(w, a, name)
+    g.enemies.clear(); g.pickups.clear(); g.props.clear(); g.projectiles.clear(); g.effects.clear(); g.movers.clear()
+    g.level = name.clone()
+    g.level_index = if name.len() >= 4u64 { (name.byte(3u64) - 48u8) } else { 1u8 }
+    g.difficulty = difficulty
+    g.level_tics = 0u32
+    g.tic = 0u32
+    g.kills = 0i32; g.items = 0i32; g.secrets = 0i32
+    g.total_kills = 0i32; g.total_items = 0i32; g.total_secrets = 0i32
+    g.exit_requested = false; g.exit_delay = 0i32; g.secret_exit = false
+    g.inter_tics = 0i32; g.victory_tics = 0i32
+    g.automap = false
+    g.paused = false
+    g.cheat_buf = ""
+    if reset_inventory {
+        g.player = player_new()
+    }
+    g.player.vx = 0.0; g.player.vy = 0.0
+    g.player.dead = false
+    g.player.damage_flash = 0i32; g.player.pickup_flash = 0i32
+    g.player.weapon_cd = 0i32; g.player.weapon_anim = 0i32; g.player.weapon_flash = 0i32
+    g.player.pending_weapon = -1i32
+
+    // Spawn from THINGS.
+    for th in m.things {
+        let k = th.kind
+        if k == 1 {
+            let sec = point_sector(m, th.x, th.y)
+            let fh = m.sectors[sec.to_u64()].floor_h
+            if reset_inventory || g.level_tics == 0u32 {
+                g.player.x = th.x; g.player.y = th.y; g.player.angle = th.angle
+                g.player.sector = sec; g.player.z = fh; g.player.view_z = fh + 41.0
+            }
+        } else if k == 3004 {
+            spawn_enemy(mut g, m, EK_ZOMBIE, th.x, th.y, th.angle)
+        } else if k == 9 {
+            spawn_enemy(mut g, m, EK_SHOTGUN, th.x, th.y, th.angle)
+        } else if k == 3001 {
+            spawn_enemy(mut g, m, EK_IMP, th.x, th.y, th.angle)
+        } else if k == 3002 {
+            spawn_enemy(mut g, m, EK_DEMON, th.x, th.y, th.angle)
+        } else if k == 58 {
+            spawn_enemy(mut g, m, EK_SPECTRE, th.x, th.y, th.angle)
+        } else if k == 3003 {
+            spawn_enemy(mut g, m, EK_BARON, th.x, th.y, th.angle)
+        } else if k == 2035 {
+            spawn_enemy(mut g, m, EK_BARREL, th.x, th.y, th.angle)
+        } else if k == 2001 {
+            spawn_pickup(mut g, m, PKE_WEAPON, 2u8, 0i32, "SHOT", true, th.x, th.y)
+        } else if k == 2002 {
+            spawn_pickup(mut g, m, PKE_WEAPON, 3u8, 0i32, "MGUN", true, th.x, th.y)
+        } else if k == 2003 {
+            spawn_pickup(mut g, m, PKE_WEAPON, 4u8, 0i32, "LAUN", true, th.x, th.y)
+        } else if k == 2005 {
+            spawn_pickup(mut g, m, PKE_WEAPON, 5u8, 0i32, "CSAW", true, th.x, th.y)
+        } else if k == 2006 {
+            spawn_pickup(mut g, m, PKE_WEAPON, 5u8, 0i32, "CSAW", true, th.x, th.y)
+        } else if k == 2007 {
+            spawn_pickup(mut g, m, PKE_AMMO, 0u8, 10i32, "CLIP", true, th.x, th.y)
+        } else if k == 2048 {
+            spawn_pickup(mut g, m, PKE_AMMO, 0u8, 50i32, "AMMO", true, th.x, th.y)
+        } else if k == 2008 {
+            spawn_pickup(mut g, m, PKE_AMMO, 1u8, 4i32, "SHEL", true, th.x, th.y)
+        } else if k == 2049 {
+            spawn_pickup(mut g, m, PKE_AMMO, 1u8, 20i32, "SBOX", true, th.x, th.y)
+        } else if k == 2010 {
+            spawn_pickup(mut g, m, PKE_AMMO, 2u8, 1i32, "ROCK", true, th.x, th.y)
+        } else if k == 2046 {
+            spawn_pickup(mut g, m, PKE_AMMO, 2u8, 5i32, "BROK", true, th.x, th.y)
+        } else if k == 8 {
+            spawn_pickup(mut g, m, PKE_BACKPACK, 0u8, 0i32, "BPAK", true, th.x, th.y)
+        } else if k == 2011 {
+            spawn_pickup(mut g, m, PKE_HEALTH, 0u8, 10i32, "STIM", true, th.x, th.y)
+        } else if k == 2012 {
+            spawn_pickup(mut g, m, PKE_HEALTH, 0u8, 25i32, "MEDI", true, th.x, th.y)
+        } else if k == 2014 {
+            spawn_pickup(mut g, m, PKE_HEALTH, 1u8, 1i32, "BON1", true, th.x, th.y)
+        } else if k == 2013 {
+            spawn_pickup(mut g, m, PKE_HEALTH, 2u8, 100i32, "SOUL", true, th.x, th.y)
+        } else if k == 2015 {
+            spawn_pickup(mut g, m, PKE_ARMOR, 0u8, 1i32, "BON2", true, th.x, th.y)
+        } else if k == 2018 {
+            spawn_pickup(mut g, m, PKE_ARMOR, 1u8, 100i32, "ARM1", true, th.x, th.y)
+        } else if k == 2019 {
+            spawn_pickup(mut g, m, PKE_ARMOR, 2u8, 200i32, "ARM2", true, th.x, th.y)
+        } else if k == 2024 {
+            spawn_pickup(mut g, m, PKE_POWER, 0u8, 1i32, "PINS", true, th.x, th.y)
+        } else if k == 2025 {
+            spawn_pickup(mut g, m, PKE_POWER, 1u8, 1i32, "SUIT", true, th.x, th.y)
+        } else if k == 2026 {
+            spawn_pickup(mut g, m, PKE_POWER, 2u8, 1i32, "PMAP", true, th.x, th.y)
+        } else if k == 2045 {
+            spawn_pickup(mut g, m, PKE_POWER, 3u8, 1i32, "PVIS", true, th.x, th.y)
+        } else if k == 5 {
+            spawn_pickup(mut g, m, PKE_KEY, 1u8, 1i32, "BKEY", true, th.x, th.y)
+        } else if k == 6 {
+            spawn_pickup(mut g, m, PKE_KEY, 2u8, 1i32, "YKEY", true, th.x, th.y)
+        } else if k == 13 {
+            spawn_pickup(mut g, m, PKE_KEY, 4u8, 1i32, "RKEY", true, th.x, th.y)
+        } else if k == 2028 {
+            spawn_prop(mut g, m, "COLU", 0u8, th.x, th.y)
+        } else if k == 46 {
+            spawn_prop(mut g, m, "TRED", 0u8, th.x, th.y)
+        } else if k == 48 {
+            spawn_prop(mut g, m, "ELEC", 0u8, th.x, th.y)
+        } else if k == 34 {
+            spawn_prop(mut g, m, "CAND", 0u8, th.x, th.y)
+        } else if k == 35 {
+            spawn_prop(mut g, m, "CBRA", 0u8, th.x, th.y)
+        } else if k == 24 {
+            spawn_prop(mut g, m, "POL5", 0u8, th.x, th.y)
+        } else if k == 10 || k == 12 {
+            spawn_prop(mut g, m, "PLAY", 22u8, th.x, th.y)
+        } else if k == 15 {
+            spawn_prop(mut g, m, "PLAY", 13u8, th.x, th.y)
+        }
+    }
+
+    // Totals.
+    for e in g.enemies {
+        if e.kind != EK_BARREL { g.total_kills += 1i32 }
+    }
+    for p in g.pickups {
+        if p.active && p.count_item { g.total_items += 1i32 }
+    }
+    for s in m.sectors {
+        if s.special == 9 { g.total_secrets += 1i32 }
+    }
+    // Initialise light_now.
+    for si in 0u64..m.sectors.len() {
+        m.sectors[si].light_now = m.sectors[si].light
+    }
+    g.mode = MODE_PLAY
+    level_set_message(mut g, name)
+}
+
+fn spawn_pickup(mut g: Game, m: Map, kind: u8, sub: u8, amount: i32, spr_name: str, count_item: bool, x: f64, y: f64) {
+    let sec = point_sector(m, x, y)
+    let seed = g.pickups.len().to_u32() * 7u32 + 3u32
+    let p = make_pickup(kind, sub, amount, spr_name, count_item, x, y, sec, seed)
+    g.pickups.push(p)
+}
+
+fn spawn_prop(mut g: Game, m: Map, spr_name: str, frame: u8, x: f64, y: f64) {
+    let sec = point_sector(m, x, y)
+    g.props.push(Prop { x, y, sec, spr: sprite_code(spr_name), frame, seed: g.props.len().to_u32() })
+}
+
+// ---------------------------------------------------------------------------
+// Collision and movement
+// ---------------------------------------------------------------------------
+
+pub fn line_blocks(m: Map, li: u32, cur_sec: i32, height: f64, step_h: f64, for_monster: bool) -> bool {
+    let l = m.lines[li.to_u64()]
+    let cs = line_side_for(m, li, cur_sec)
+    if cs < 0 { return false }
+    if (l.flags & 1u32) != 0u32 { return true }
+    if for_monster && (l.flags & 2u32) != 0u32 { return true }
+    let os = other_side(m, li, cs)
+    if os < 0 { return true }
+    let bsec = m.sides[os.to_u64()].sector
+    if bsec < 0 { return true }
+    let f = m.sectors[cur_sec.to_u64()]
+    let b = m.sectors[bsec.to_u64()]
+    if b.floor_now - f.floor_now > step_h + 0.01 { return true }
+    let new_floor = if b.floor_now > f.floor_now { b.floor_now } else { f.floor_now }
+    if b.ceil_now - new_floor < height { return true }
+    if f.ceil_now - new_floor < height { return true }
+    false
+}
+
+/// Returns the index of the first blocking linedef touched by a circle at (x, y), or -1.
+pub fn collide_at(m: Map, sec: i32, x: f64, y: f64, radius: f64, height: f64, step_h: f64, for_monster: bool) -> i32 {
+    if sec < 0 || sec.to_u64() >= m.sectors.len() { return -1i32 }
+    let lines_n = m.lines.len()
+    let li: u64 = 0
+    let r2 = radius * radius
+    while li < lines_n {
+        let l = m.lines[li]
+        if x >= l.x1 - radius && x <= l.x2 + radius && x >= l.x2 - radius && x <= l.x1 + radius &&
+           y >= l.y1 - radius && y <= l.y2 + radius && y >= l.y2 - radius && y <= l.y1 + radius {
+            let cs = line_side_for(m, li.to_u32(), sec)
+            if cs >= 0 && line_blocks(m, li.to_u32(), sec, height, step_h, for_monster) {
+                let len2 = l.len * l.len
+                let t = 0.0
+                if len2 > 0.0 { t = ((x - l.x1) * l.dx + (y - l.y1) * l.dy) / len2 }
+                if t < 0.0 { t = 0.0 }
+                if t > 1.0 { t = 1.0 }
+                let cx = l.x1 + l.dx * t
+                let cy = l.y1 + l.dy * t
+                let ddx = x - cx
+                let ddy = y - cy
+                if ddx * ddx + ddy * ddy < r2 { return li.to_i32() }
+            }
+        }
+        li += 1u64
+    }
+    -1i32
+}
+
+/// Moves a circle with wall sliding. Returns (new_x, new_y, new_sector).
+pub fn move_circle(m: Map, sec: i32, x: f64, y: f64, dx: f64, dy: f64, radius: f64, height: f64, step_h: f64, for_monster: bool, noclip: bool) -> (f64, f64, i32) {
+    let nx = x + dx
+    let ny = y + dy
+    if noclip {
+        let ns = point_sector(m, nx, ny)
+        return (nx, ny, ns)
+    }
+    let target_sec = sec
+    let hit = collide_at(m, sec, nx, ny, radius, height, step_h, for_monster)
+    if hit < 0 {
+        let ns = point_sector(m, nx, ny)
+        if ns == sec || collide_at(m, ns, nx, ny, radius, height, step_h, for_monster) < 0 {
+            return (nx, ny, ns)
+        }
+    }
+    // Slide on X only.
+    let hx = collide_at(m, sec, nx, y, radius, height, step_h, for_monster)
+    if hx < 0 {
+        let ns = point_sector(m, nx, y)
+        if ns == sec || collide_at(m, ns, nx, y, radius, height, step_h, for_monster) < 0 {
+            return (nx, y, ns)
+        }
+    }
+    // Slide on Y only.
+    let hy = collide_at(m, sec, x, ny, radius, height, step_h, for_monster)
+    if hy < 0 {
+        let ns = point_sector(m, x, ny)
+        if ns == sec || collide_at(m, ns, x, ny, radius, height, step_h, for_monster) < 0 {
+            return (x, ny, ns)
+        }
+    }
+    // Project velocity onto the tangent of the first blocking wall.
+    let bline = if hit >= 0 { hit } else if hx >= 0 { hx } else { hy }
+    if bline >= 0 {
+        let l = m.lines[bline.to_u64()]
+        if l.len > 0.0 {
+            let tx = l.dx / l.len
+            let ty = l.dy / l.len
+            let dot = dx * tx + dy * ty
+            let sx = tx * dot
+            let sy = ty * dot
+            let nsx = x + sx
+            let nsy = y + sy
+            let hs = collide_at(m, sec, nsx, nsy, radius, height, step_h, for_monster)
+            if hs < 0 {
+                let ns = point_sector(m, nsx, nsy)
+                if ns == sec || collide_at(m, ns, nsx, nsy, radius, height, step_h, for_monster) < 0 {
+                    return (nsx, nsy, ns)
+                }
+            }
+        }
+    }
+    target_sec = sec
+    (x, y, target_sec)
+}
+
+fn player_hits_enemy(g: Game, x: f64, y: f64) -> bool {
+    let i: u64 = 0
+    let n = g.enemies.len()
+    while i < n {
+        let e = g.enemies[i]
+        if e.alive && !e.hidden && e.state < 4u8 {
+            let dx = x - e.x
+            let dy = y - e.y
+            let rr = 16.0 + e.radius
+            if dx * dx + dy * dy < rr * rr { return true }
+        }
+        i += 1u64
+    }
+    false
+}
+
+fn move_player(mut g: Game, m: Map, dx: f64, dy: f64) {
+    let p = g.player
+    let res = move_circle(m, p.sector, p.x, p.y, dx, dy, 16.0, 56.0, 24.0, false, p.noclip)
+    if res.0 != p.x || res.1 != p.y {
+        if p.noclip || !player_hits_enemy(g, res.0, res.1) {
+            g.player.x = res.0; g.player.y = res.1; g.player.sector = res.2
+            return
+        }
+    }
+    // Try X then Y around things.
+    let rx = move_circle(m, p.sector, p.x, p.y, dx, 0.0, 16.0, 56.0, 24.0, false, p.noclip)
+    if (rx.0 != p.x || rx.1 != p.y) && (p.noclip || !player_hits_enemy(g, rx.0, rx.1)) {
+        g.player.x = rx.0; g.player.y = rx.1; g.player.sector = rx.2
+        return
+    }
+    let ry = move_circle(m, p.sector, p.x, p.y, 0.0, dy, 16.0, 56.0, 24.0, false, p.noclip)
+    if (ry.0 != p.x || ry.1 != p.y) && (p.noclip || !player_hits_enemy(g, ry.0, ry.1)) {
+        g.player.x = ry.0; g.player.y = ry.1; g.player.sector = ry.2
+        return
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Surrounding sector queries and movers
+// ---------------------------------------------------------------------------
+
+pub fn lowest_floor_surrounding(m: Map, sec: u32) -> f64 {
+    let best = 1.0e30f64
+    let lines = m.sectors[sec.to_u64()].lines
+    let i: u64 = 0
+    while i < lines.len() {
+        let li = lines[i]
+        let l = m.lines[li.to_u64()]
+        let cs = line_side_for(m, li, sec.to_i32())
+        if cs >= 0 {
+            let os = other_side(m, li, cs)
+            if os >= 0 {
+                let bs = m.sides[os.to_u64()].sector
+                if bs >= 0 && bs.to_u32() != sec {
+                    let h = m.sectors[bs.to_u64()].floor_now
+                    if h < best { best = h }
+                }
+            }
+        }
+        i += 1u64
+    }
+    if best > 1.0e29f64 { m.sectors[sec.to_u64()].floor_now } else { best }
+}
+
+pub fn highest_floor_surrounding(m: Map, sec: u32) -> f64 {
+    let best = -1.0e30f64
+    let lines = m.sectors[sec.to_u64()].lines
+    let i: u64 = 0
+    while i < lines.len() {
+        let li = lines[i]
+        let cs = line_side_for(m, li, sec.to_i32())
+        if cs >= 0 {
+            let os = other_side(m, li, cs)
+            if os >= 0 {
+                let bs = m.sides[os.to_u64()].sector
+                if bs >= 0 && bs.to_u32() != sec {
+                    let h = m.sectors[bs.to_u64()].floor_now
+                    if h > best { best = h }
+                }
+            }
+        }
+        i += 1u64
+    }
+    if best < -1.0e29f64 { m.sectors[sec.to_u64()].floor_now } else { best }
+}
+
+pub fn next_higher_floor(m: Map, sec: u32) -> f64 {
+    let cur = m.sectors[sec.to_u64()].floor_now
+    let best = 1.0e30f64
+    let lines = m.sectors[sec.to_u64()].lines
+    let i: u64 = 0
+    while i < lines.len() {
+        let li = lines[i]
+        let cs = line_side_for(m, li, sec.to_i32())
+        if cs >= 0 {
+            let os = other_side(m, li, cs)
+            if os >= 0 {
+                let bs = m.sides[os.to_u64()].sector
+                if bs >= 0 && bs.to_u32() != sec {
+                    let h = m.sectors[bs.to_u64()].floor_now
+                    if h > cur + 0.01 && h < best { best = h }
+                }
+            }
+        }
+        i += 1u64
+    }
+    if best > 1.0e29f64 { cur } else { best }
+}
+
+pub fn lowest_ceiling_surrounding(m: Map, sec: u32) -> f64 {
+    let best = 1.0e30f64
+    let lines = m.sectors[sec.to_u64()].lines
+    let i: u64 = 0
+    while i < lines.len() {
+        let li = lines[i]
+        let cs = line_side_for(m, li, sec.to_i32())
+        if cs >= 0 {
+            let os = other_side(m, li, cs)
+            if os >= 0 {
+                let bs = m.sides[os.to_u64()].sector
+                if bs >= 0 && bs.to_u32() != sec {
+                    let h = m.sectors[bs.to_u64()].ceil_now
+                    if h < best { best = h }
+                }
+            }
+        }
+        i += 1u64
+    }
+    if best > 1.0e29f64 { m.sectors[sec.to_u64()].ceil_now } else { best }
+}
+
+pub fn active_mover_for(g: Game, sec: u32, kind: u8) -> i32 {
+    let i: u64 = 0
+    let n = g.movers.len()
+    while i < n {
+        let mv = g.movers[i]
+        if mv.active && mv.kind == kind && mv.sector == sec { return i.to_i32() }
+        i += 1u64
+    }
+    -1i32
+}
+
+pub fn door_open(mut g: Game, m: Map, sec_u: u32, stay_open: bool, speed: f64, wait: i32, close30: bool) {
+    let sec = sec_u.to_i32()
+    if sec < 0 || sec_u.to_u64() >= m.sectors.len() { return }
+    let ex = active_mover_for(g, sec_u, M_DOOR)
+    if ex >= 0 {
+        let mv = g.movers[ex.to_u64()]
+        if mv.state == 1u8 {
+            if mv.wait >= 0 { mv.timer = wait }
+            if stay_open { mv.stay_open = true; mv.wait = -1i32 }
+            g.movers[ex.to_u64()] = mv
+        } else if mv.state == 2u8 {
+            mv.state = 0u8
+            mv.target = lowest_ceiling_surrounding(m, sec_u) - 4.0
+            if mv.target <= m.sectors[sec_u.to_u64()].floor_now { mv.target = m.sectors[sec_u.to_u64()].floor_now + 4.0 }
+            g.movers[ex.to_u64()] = mv
+            sound_play(mut g.snd, "DOROPN")
+        }
+        return
+    }
+    let f = m.sectors[sec_u.to_u64()]
+    let target = lowest_ceiling_surrounding(m, sec_u) - 4.0
+    if target <= f.floor_now { target = f.floor_now + 4.0 }
+    if f.ceil_now >= target - 0.01 {
+        // Already open: nothing to do.
+        return
+    }
+    let mv = Mover {
+        active: true, kind: M_DOOR, sector: sec_u, speed, target, state: 0u8,
+        timer: 0i32, wait, stay_open, close30, p_low: 0.0, p_high: 0.0,
+    }
+    g.movers.push(mv)
+    if speed > 2.5 { sound_play(mut g.snd, "BDOPN") } else { sound_play(mut g.snd, "DOROPN") }
+}
+
+pub fn door_close(mut g: Game, m: Map, sec_u: u32, speed: f64, close30: bool) {
+    let sec = sec_u.to_i32()
+    if sec < 0 || sec_u.to_u64() >= m.sectors.len() { return }
+    let floor_h = m.sectors[sec_u.to_u64()].floor_h
+    let ex = active_mover_for(g, sec_u, M_DOOR)
+    if ex >= 0 {
+        let mv = g.movers[ex.to_u64()]
+        mv.state = 2u8
+        mv.speed = speed
+        mv.target = floor_h
+        mv.wait = if close30 { 30i32 * 35i32 } else { 0i32 }
+        mv.close30 = close30
+        mv.stay_open = false
+        g.movers[ex.to_u64()] = mv
+        return
+    }
+    if m.sectors[sec_u.to_u64()].ceil_now <= floor_h + 0.01 { return }
+    let mv = Mover {
+        active: true, kind: M_DOOR, sector: sec_u, speed, target: floor_h, state: 2u8,
+        timer: 0i32, wait: if close30 { 30i32 * 35i32 } else { 0i32 }, stay_open: false, close30,
+        p_low: 0.0, p_high: 0.0,
+    }
+    g.movers.push(mv)
+    if speed > 2.5 { sound_play(mut g.snd, "BDCLS") } else { sound_play(mut g.snd, "DORCLS") }
+}
+
+pub fn plat_down_up(mut g: Game, m: Map, sec_u: u32, speed: f64, wait: i32) {
+    if active_mover_for(g, sec_u, M_PLAT) >= 0 { return }
+    if active_mover_for(g, sec_u, M_FLOOR) >= 0 { return }
+    let f = m.sectors[sec_u.to_u64()]
+    let low = lowest_floor_surrounding(m, sec_u)
+    if low > f.floor_now { low = f.floor_now }
+    let high = f.floor_now
+    if high <= low + 0.01 { return }
+    let mv = Mover {
+        active: true, kind: M_PLAT, sector: sec_u, speed, target: high, state: 0u8,
+        timer: 0i32, wait, stay_open: false, close30: false, p_low: low, p_high: high,
+    }
+    g.movers.push(mv)
+    sound_play(mut g.snd, "PSTART")
+}
+
+pub fn floor_move_to(mut g: Game, m: Map, sec_u: u32, target: f64, speed: f64) {
+    if active_mover_for(g, sec_u, M_FLOOR) >= 0 { return }
+    if active_mover_for(g, sec_u, M_PLAT) >= 0 { return }
+    let cur = m.sectors[sec_u.to_u64()].floor_now
+    if (target - cur) > -0.01 && (target - cur) < 0.01 { return }
+    let mv = Mover {
+        active: true, kind: M_FLOOR, sector: sec_u, speed, target, state: 0u8,
+        timer: 0i32, wait: 0i32, stay_open: false, close30: false, p_low: 0.0, p_high: 0.0,
+    }
+    g.movers.push(mv)
+}
+
+fn door_blocked_by_actor(g: Game, m: Map, sec_u: u32, new_ceil: f64) -> bool {
+    let p = g.player
+    if !p.dead && p.sector.to_u32() == sec_u && p.z + 56.0 > new_ceil { return true }
+    let i: u64 = 0
+    while i < g.enemies.len() {
+        let e = g.enemies[i]
+        if e.alive && !e.hidden && e.state != 4u8 && e.state != 5u8 && e.sec.to_u32() == sec_u && e.z + e.height > new_ceil {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+pub fn update_movers(mut g: Game, mut m: Map) {
+    let n = g.movers.len()
+    let i: u64 = 0
+    while i < n {
+        let mv = g.movers[i]
+        if mv.active {
+            let si = mv.sector.to_u64()
+            if mv.kind == M_DOOR {
+                let floor_h = m.sectors[si].floor_h
+                if mv.state == 0u8 {
+                    let c = m.sectors[si].ceil_now + mv.speed
+                    if c >= mv.target {
+                        c = mv.target
+                        m.sectors[si].ceil_now = c
+                        if mv.stay_open {
+                            mv.wait = -1i32
+                            mv.state = 1u8
+                            mv.active = false
+                        } else {
+                            mv.state = 1u8
+                            mv.timer = mv.wait
+                        }
+                        sound_play(mut g.snd, "PSTOP")
+                    } else {
+                        m.sectors[si].ceil_now = c
+                    }
+                } else if mv.state == 1u8 {
+                    if mv.wait >= 0 {
+                        mv.timer -= 1i32
+                        if mv.timer <= 0 {
+                            mv.state = 2u8
+                            sound_play(mut g.snd, "DORCLS")
+                        }
+                    }
+                } else if mv.state == 2u8 {
+                    let c = m.sectors[si].ceil_now - mv.speed
+                    if c <= floor_h {
+                        m.sectors[si].ceil_now = floor_h
+                        if mv.close30 {
+                            mv.state = 3u8
+                            mv.timer = mv.wait
+                        } else {
+                            mv.active = false
+                        }
+                    } else if door_blocked_by_actor(g, m, mv.sector, c) {
+                        mv.state = 0u8
+                        mv.stay_open = false
+                        let t = lowest_ceiling_surrounding(m, mv.sector) - 4.0
+                        if t <= floor_h { t = floor_h + 4.0 }
+                        mv.target = t
+                        sound_play(mut g.snd, "DOROPN")
+                    } else {
+                        m.sectors[si].ceil_now = c
+                    }
+                } else if mv.state == 3u8 {
+                    mv.timer -= 1i32
+                    if mv.timer <= 0 {
+                        mv.stay_open = true
+                        mv.state = 0u8
+                        let t = lowest_ceiling_surrounding(m, mv.sector) - 4.0
+                        if t <= floor_h { t = floor_h + 4.0 }
+                        mv.target = t
+                        sound_play(mut g.snd, "DOROPN")
+                    }
+                }
+            } else if mv.kind == M_PLAT {
+                if mv.state == 0u8 {
+                    let f = m.sectors[si].floor_now - mv.speed
+                    if f <= mv.p_low {
+                        m.sectors[si].floor_now = mv.p_low
+                        mv.state = 1u8
+                        mv.timer = mv.wait
+                        sound_play(mut g.snd, "PSTOP")
+                    } else {
+                        m.sectors[si].floor_now = f
+                    }
+                } else if mv.state == 1u8 {
+                    mv.timer -= 1i32
+                    if mv.timer <= 0 {
+                        mv.state = 2u8
+                        sound_play(mut g.snd, "PSTART")
+                    }
+                } else if mv.state == 2u8 {
+                    let f = m.sectors[si].floor_now + mv.speed
+                    if f >= mv.p_high {
+                        m.sectors[si].floor_now = mv.p_high
+                        mv.active = false
+                    } else {
+                        m.sectors[si].floor_now = f
+                    }
+                }
+            } else if mv.kind == M_FLOOR {
+                let cur = m.sectors[si].floor_now
+                if cur < mv.target {
+                    let f = cur + mv.speed
+                    if f >= mv.target {
+                        m.sectors[si].floor_now = mv.target
+                        mv.active = false
+                    } else {
+                        m.sectors[si].floor_now = f
+                    }
+                } else if cur > mv.target {
+                    let f = cur - mv.speed
+                    if f <= mv.target {
+                        m.sectors[si].floor_now = mv.target
+                        mv.active = false
+                    } else {
+                        m.sectors[si].floor_now = f
+                    }
+                } else {
+                    mv.active = false
+                }
+            }
+        }
+        g.movers[i] = mv
+        i += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Line specials: switches, walks, doors, lifts, stairs, teleports, exits
+// ---------------------------------------------------------------------------
+
+fn sectors_apply_door_open(mut g: Game, m: Map, tag: i32, stay_open: bool, speed: f64, wait: i32, close30: bool) {
+    if tag == 0i32 { return }
+    let si: u64 = 0
+    while si < m.sectors.len() {
+        if m.sectors[si].tag == tag { door_open(mut g, m, si.to_u32(), stay_open, speed, wait, close30) }
+        si += 1u64
+    }
+}
+
+fn sectors_apply_door_close(mut g: Game, m: Map, tag: i32, speed: f64, close30: bool) {
+    if tag == 0i32 { return }
+    let si: u64 = 0
+    while si < m.sectors.len() {
+        if m.sectors[si].tag == tag { door_close(mut g, m, si.to_u32(), speed, close30) }
+        si += 1u64
+    }
+}
+
+fn sectors_apply_plat(mut g: Game, m: Map, tag: i32, speed: f64, wait: i32) {
+    if tag == 0i32 { return }
+    let si: u64 = 0
+    while si < m.sectors.len() {
+        if m.sectors[si].tag == tag { plat_down_up(mut g, m, si.to_u32(), speed, wait) }
+        si += 1u64
+    }
+}
+
+// floor kinds
+// 0 raiseFloor, 1 lowerFloor(highest), 2 lowerFloorToLowest, 3 turboLower, 4 raiseToNearest,
+// 5 raise24, 6 raise512, 7 raiseFloorTurbo, 8 raiseFloorCrush, 9 raiseToNearestAndChange
+fn sectors_apply_floor(mut g: Game, mut m: Map, tag: i32, fkind: u8, front_sec: i32) {
+    if tag == 0i32 { return }
+    let si: u64 = 0
+    while si < m.sectors.len() {
+        if m.sectors[si].tag == tag {
+            let f = m.sectors[si]
+            let u = si.to_u32()
+            if fkind == 0u8 || fkind == 8u8 {
+                let t = lowest_ceiling_surrounding(m, u)
+                if t > f.ceil_now { t = f.ceil_now }
+                if fkind == 8u8 { t -= 8.0 }
+                floor_move_to(mut g, m, u, t, 1.0)
+            } else if fkind == 1u8 {
+                floor_move_to(mut g, m, u, highest_floor_surrounding(m, u), 1.0)
+            } else if fkind == 2u8 {
+                floor_move_to(mut g, m, u, lowest_floor_surrounding(m, u), 1.0)
+            } else if fkind == 3u8 {
+                let t = highest_floor_surrounding(m, u)
+                if t != f.floor_h { t += 8.0 }
+                floor_move_to(mut g, m, u, t, 4.0)
+            } else if fkind == 4u8 || fkind == 9u8 {
+                let t = next_higher_floor(m, u)
+                let sp = if fkind == 9u8 { 2.0 } else { 1.0 }
+                floor_move_to(mut g, m, u, t, sp)
+                if fkind == 9u8 && front_sec >= 0 && front_sec.to_u64() < m.sectors.len() {
+                    let ft = m.sectors[front_sec.to_u64()].floor_tex
+                    if ft >= 0 { m.sectors[si].floor_tex = ft }
+                }
+            } else if fkind == 5u8 {
+                floor_move_to(mut g, m, u, f.floor_now + 24.0, 1.0)
+            } else if fkind == 6u8 {
+                floor_move_to(mut g, m, u, f.floor_now + 512.0, 1.0)
+            } else if fkind == 7u8 {
+                floor_move_to(mut g, m, u, next_higher_floor(m, u), 4.0)
+            }
+        }
+        si += 1u64
+    }
+}
+
+fn build_stairs(mut g: Game, m: Map, tag: i32, turbo: bool) {
+    if tag == 0i32 { return }
+    let step_h = if turbo { 16.0 } else { 8.0 }
+    let speed = if turbo { 4.0 } else { 0.25 }
+    let si: u64 = 0
+    while si < m.sectors.len() {
+        if m.sectors[si].tag == tag && active_mover_for(g, si.to_u32(), M_FLOOR) < 0 && active_mover_for(g, si.to_u32(), M_PLAT) < 0 {
+            let sec = si
+            let height = m.sectors[sec].floor_now + step_h
+            let texture = m.sectors[sec].floor_tex
+            floor_move_to(mut g, m, sec.to_u32(), height, speed)
+            let ok = true
+            let guard: u32 = 0u32
+            while ok && guard < 64u32 {
+                guard += 1u32
+                ok = false
+                let lines = m.sectors[sec].lines
+                let k: u64 = 0
+                while k < lines.len() {
+                    let li = lines[k]
+                    let l = m.lines[li.to_u64()]
+                    k += 1u64
+                    if (l.flags & 4u32) == 0u32 || l.s1 < 0 || l.s2 < 0 { continue }
+                    let fsec = m.sides[l.s1.to_u64()].sector
+                    let bsec = m.sides[l.s2.to_u64()].sector
+                    if fsec != sec.to_i32() || bsec < 0 { continue }
+                    let bu = bsec.to_u32()
+                    if m.sectors[bu.to_u64()].floor_tex != texture { continue }
+                    if bu == sec.to_u32() { continue }
+                    if active_mover_for(g, bu, M_FLOOR) >= 0 || active_mover_for(g, bu, M_PLAT) >= 0 { continue }
+                    height += step_h
+                    sec = bu.to_u64()
+                    floor_move_to(mut g, m, bu, height, speed)
+                    ok = true
+                    break
+                }
+            }
+        }
+        si += 1u64
+    }
+}
+
+fn do_donut(mut g: Game, m: Map, tag: i32) {
+    if tag == 0i32 { return }
+    let si: u64 = 0
+    while si < m.sectors.len() {
+        if m.sectors[si].tag == tag && active_mover_for(g, si.to_u32(), M_FLOOR) < 0 {
+            // Find a neighbouring sector s2, then s3 beyond it.
+            let lines = m.sectors[si].lines
+            let s2: i32 = -1i32
+            let k: u64 = 0
+            while k < lines.len() && s2 < 0 {
+                let li = lines[k]
+                let cs = line_side_for(m, li, si.to_i32())
+                if cs >= 0 {
+                    let os = other_side(m, li, cs)
+                    if os >= 0 { let bs = m.sides[os.to_u64()].sector; if bs >= 0 && bs.to_u64() != si { s2 = bs } }
+                }
+                k += 1u64
+            }
+            if s2 >= 0 {
+                let lines2 = m.sectors[s2.to_u64()].lines
+                let s3: i32 = -1i32
+                let k2: u64 = 0
+                while k2 < lines2.len() && s3 < 0 {
+                    let li = lines2[k2]
+                    let cs = line_side_for(m, li, s2)
+                    if cs >= 0 {
+                        let os = other_side(m, li, cs)
+                        if os >= 0 {
+                            let bs = m.sides[os.to_u64()].sector
+                            if bs >= 0 && bs != s2 && bs.to_u64() != si { s3 = bs }
+                        }
+                    }
+                    k2 += 1u64
+                }
+                if s3 >= 0 {
+                    let target = m.sectors[s3.to_u64()].floor_now
+                    floor_move_to(mut g, m, s2.to_u32(), target, 2.0)
+                    floor_move_to(mut g, m, si.to_u32(), target, 1.0)
+                }
+            }
+        }
+        si += 1u64
+    }
+}
+
+fn try_teleport(mut g: Game, m: Map, tag: i32, side_before: u32) -> bool {
+    if side_before != 0u32 || tag == 0i32 { return false }
+    let ti: u64 = 0
+    let n = m.things.len()
+    while ti < n {
+        let th = m.things[ti]
+        ti += 1u64
+        if th.kind == 14 {
+            let sec = point_sector(m, th.x, th.y)
+            if sec >= 0 && m.sectors[sec.to_u64()].tag == tag {
+                let p = g.player
+                spawn_effect(mut g, p.x, p.y, p.z + 32.0, "TFOG", 0u8, 4u8, 3i32, true)
+                g.player.x = th.x; g.player.y = th.y; g.player.angle = th.angle
+                g.player.sector = sec
+                g.player.z = m.sectors[sec.to_u64()].floor_now
+                g.player.view_z = g.player.z + 41.0
+                g.player.vx = 0.0; g.player.vy = 0.0
+                spawn_effect(mut g, th.x, th.y, g.player.z + 32.0, "TFOG", 0u8, 4u8, 3i32, true)
+                sound_play(mut g.snd, "TELPT")
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn trigger_exit(mut g: Game, secret: bool) {
+    if g.exit_requested { return }
+    g.exit_requested = true
+    g.exit_delay = 20i32
+    g.secret_exit = secret
+}
+
+fn change_switch(mut m: Map, a: Assets, li: u32) {
+    let l = m.lines[li.to_u64()]
+    let side_i = l.s1
+    if side_i < 0 { return }
+    let sd = m.sides[side_i.to_u64()]
+    let slots = [sd.mid, sd.top, sd.bot]
+    let k: u64 = 0
+    while k < 3u64 {
+        let idx = slots[k]
+        if idx >= 0 && idx.to_u64() < a.tex_names.len() {
+            let nm = a.tex_names[idx.to_u64()]
+            if nm.len() >= 3u64 && nm.byte(0u64) == 'S' && nm.byte(1u64) == 'W' && nm.byte(2u64) == '1' {
+                let rest: view str = nm[3u64..]
+                let newname = "SW2${rest}"
+                let ni = find_tex(a, newname)
+                if ni >= 0 {
+                    if k == 0u64 { m.sides[side_i.to_u64()].mid = ni }
+                    else if k == 1u64 { m.sides[side_i.to_u64()].top = ni }
+                    else { m.sides[side_i.to_u64()].bot = ni }
+                }
+                return
+            }
+        }
+        k += 1u64
+    }
+}
+
+fn has_key(g: Game, bit: i32) -> bool { (g.player.keys & bit) != 0i32 }
+
+fn check_lock(mut g: Game, lock: i32) -> bool {
+    // lock: 1 blue, 2 yellow, 4 red
+    if lock == 1i32 && !has_key(g, 1i32) { message(mut g, "You need a blue keycard."); sound_play(mut g.snd, "NOWAY"); return false }
+    if lock == 2i32 && !has_key(g, 2i32) { message(mut g, "You need a yellow keycard."); sound_play(mut g.snd, "NOWAY"); return false }
+    if lock == 4i32 && !has_key(g, 4i32) { message(mut g, "You need a red keycard."); sound_play(mut g.snd, "NOWAY"); return false }
+    true
+}
+
+fn use_special(mut g: Game, a: Assets, mut m: Map, li: u32) -> bool {
+    let l = m.lines[li.to_u64()]
+    let sp = l.special
+    let tg = l.tag
+    let front = if l.s1 >= 0 { m.sides[l.s1.to_u64()].sector } else { -1i32 }
+    let back = if l.s2 >= 0 { m.sides[l.s2.to_u64()].sector } else { -1i32 }
+    // Manual doors use the sector on the back side of the line.
+    if sp == 1i32 || sp == 31i32 || sp == 117i32 || sp == 118i32 {
+        if back >= 0 {
+            let stay = sp == 31i32 || sp == 118i32
+            let speed = if sp == 117i32 || sp == 118i32 { 8.0 } else { 2.0 }
+            door_open(mut g, m, back.to_u32(), stay, speed, 150i32, false)
+        }
+        return false
+    }
+    if sp == 26i32 || sp == 32i32 { if !check_lock(mut g, 1i32) { return false }; if back >= 0 { door_open(mut g, m, back.to_u32(), sp == 32i32, 2.0, 150i32, false) }; return false }
+    if sp == 27i32 || sp == 34i32 { if !check_lock(mut g, 2i32) { return false }; if back >= 0 { door_open(mut g, m, back.to_u32(), sp == 34i32, 2.0, 150i32, false) }; return false }
+    if sp == 28i32 || sp == 33i32 { if !check_lock(mut g, 4i32) { return false }; if back >= 0 { door_open(mut g, m, back.to_u32(), sp == 33i32, 2.0, 150i32, false) }; return false }
+    let switched = true
+    if sp == 11i32 { change_switch(mut m, a, li); trigger_exit(mut g, false); return false }
+    if sp == 51i32 { change_switch(mut m, a, li); trigger_exit(mut g, true); return false }
+    if sp == 7i32 { build_stairs(mut g, m, tg, false) }
+    else if sp == 127i32 { build_stairs(mut g, m, tg, true) }
+    else if sp == 9i32 { do_donut(mut g, m, tg) }
+    else if sp == 14i32 || sp == 15i32 { sectors_apply_floor(mut g, mut m, tg, 5u8, front) }
+    else if sp == 18i32 { sectors_apply_floor(mut g, mut m, tg, 4u8, front) }
+    else if sp == 20i32 || sp == 95i32 { sectors_apply_floor(mut g, mut m, tg, 9u8, front) }
+    else if sp == 21i32 { sectors_apply_plat(mut g, m, tg, 4.0, 105i32) }
+    else if sp == 122i32 { sectors_apply_plat(mut g, m, tg, 8.0, 105i32) }
+    else if sp == 23i32 || sp == 60i32 { sectors_apply_floor(mut g, mut m, tg, 2u8, front) }
+    else if sp == 29i32 || sp == 63i32 { sectors_apply_door_open(mut g, m, tg, false, 2.0, 150i32, false) }
+    else if sp == 42i32 || sp == 50i32 { sectors_apply_door_close(mut g, m, tg, 2.0, false) }
+    else if sp == 61i32 || sp == 103i32 { sectors_apply_door_open(mut g, m, tg, true, 2.0, -1i32, false) }
+    else if sp == 111i32 { sectors_apply_door_open(mut g, m, tg, false, 8.0, 150i32, false) }
+    else if sp == 112i32 { sectors_apply_door_open(mut g, m, tg, true, 8.0, -1i32, false) }
+    else if sp == 113i32 { sectors_apply_door_close(mut g, m, tg, 8.0, false) }
+    else if sp == 133i32 { if !check_lock(mut g, 1i32) { return false }; sectors_apply_door_open(mut g, m, tg, true, 8.0, -1i32, false) }
+    else if sp == 135i32 { if !check_lock(mut g, 4i32) { return false }; sectors_apply_door_open(mut g, m, tg, true, 8.0, -1i32, false) }
+    else if sp == 137i32 { if !check_lock(mut g, 2i32) { return false }; sectors_apply_door_open(mut g, m, tg, true, 8.0, -1i32, false) }
+    else if sp == 64i32 || sp == 101i32 { sectors_apply_floor(mut g, mut m, tg, 0u8, front) }
+    else if sp == 55i32 { sectors_apply_floor(mut g, mut m, tg, 8u8, front) }
+    else if sp == 71i32 { sectors_apply_floor(mut g, mut m, tg, 3u8, front) }
+    else if sp == 102i32 || sp == 45i32 { sectors_apply_floor(mut g, mut m, tg, 1u8, front) }
+    else if sp == 131i32 { sectors_apply_floor(mut g, mut m, tg, 7u8, front) }
+    else if sp == 140i32 { sectors_apply_floor(mut g, mut m, tg, 6u8, front) }
+    else if sp == 41i32 || sp == 43i32 {}
+    else if sp == 49i32 {}
+    else if sp == 35i32 || sp == 79i32 {}
+    else if sp == 104i32 || sp == 80i32 || sp == 81i32 {}
+    else { switched = false }
+    if switched { change_switch(mut m, a, li) }
+    true
+}
+
+fn player_use(mut g: Game, a: Assets, mut m: Map) {
+    if g.player.dead || g.exit_requested { return }
+    let p = g.player
+    let dx = std.f64.cos(p.angle)
+    let dy = std.f64.sin(p.angle)
+    let best_t = 1.0e30f64
+    let best_line = -1i32
+    let li: u64 = 0
+    let nl = m.lines.len()
+    while li < nl {
+        let l = m.lines[li]
+        if l.special != 0i32 {
+            let denom = dx * l.dy - dy * l.dx
+            if denom > 0.000001 || denom < -0.000001 {
+                let t = ((l.x1 - p.x) * l.dy - (l.y1 - p.y) * l.dx) / denom
+                if t > 0.0 && t <= 64.0 && t < best_t {
+                    let u = ((l.x1 - p.x) * dy - (l.y1 - p.y) * dx) / denom
+                    if u >= -0.0001 && u <= 1.0001 {
+                        let side = point_on_side(p.x, p.y, l.x1, l.y1, l.dx, l.dy)
+                        if side == 0u32 {
+                            best_t = t
+                            best_line = li.to_i32()
+                        }
+                    }
+                }
+            }
+        }
+        li += 1u64
+    }
+    if best_line >= 0 {
+        let _ = use_special(mut g, a, mut m, best_line.to_u32())
+    }
+}
+
+fn cross_special(mut g: Game, a: Assets, mut m: Map, li: u32, side_before: u32) {
+    let l = m.lines[li.to_u64()]
+    let sp = l.special
+    let tg = l.tag
+    if l.s1 >= 0 { let front = m.sides[l.s1.to_u64()].sector; let _ = front }
+    let clear = false
+    if sp == 2i32 { sectors_apply_door_open(mut g, m, tg, true, 2.0, -1i32, false); clear = true }
+    else if sp == 3i32 { sectors_apply_door_close(mut g, m, tg, 2.0, false); clear = true }
+    else if sp == 4i32 { sectors_apply_door_open(mut g, m, tg, false, 2.0, 150i32, false); clear = true }
+    else if sp == 5i32 { sectors_apply_floor(mut g, mut m, tg, 0u8, -1i32); clear = true }
+    else if sp == 8i32 { build_stairs(mut g, m, tg, false); clear = true }
+    else if sp == 10i32 { sectors_apply_plat(mut g, m, tg, 4.0, 105i32); clear = true }
+    else if sp == 16i32 { sectors_apply_door_close(mut g, m, tg, 2.0, true); clear = true }
+    else if sp == 36i32 { sectors_apply_floor(mut g, mut m, tg, 3u8, -1i32); clear = true }
+    else if sp == 39i32 { if try_teleport(mut g, m, tg, side_before) { clear = true } else { clear = true } }
+    else if sp == 52i32 { trigger_exit(mut g, false) }
+    else if sp == 71i32 { sectors_apply_floor(mut g, mut m, tg, 3u8, -1i32) }
+    else if sp == 75i32 { sectors_apply_door_close(mut g, m, tg, 2.0, false) }
+    else if sp == 76i32 { sectors_apply_door_close(mut g, m, tg, 2.0, true) }
+    else if sp == 82i32 { sectors_apply_floor(mut g, mut m, tg, 2u8, -1i32) }
+    else if sp == 83i32 { sectors_apply_floor(mut g, mut m, tg, 1u8, -1i32) }
+    else if sp == 84i32 { sectors_apply_floor(mut g, mut m, tg, 1u8, -1i32) }
+    else if sp == 86i32 { sectors_apply_door_open(mut g, m, tg, true, 2.0, -1i32, false) }
+    else if sp == 87i32 { sectors_apply_plat(mut g, m, tg, 4.0, 105i32) }
+    else if sp == 88i32 { sectors_apply_plat(mut g, m, tg, 4.0, 105i32) }
+    else if sp == 90i32 { sectors_apply_door_open(mut g, m, tg, false, 2.0, 150i32, false) }
+    else if sp == 91i32 { sectors_apply_floor(mut g, mut m, tg, 0u8, -1i32) }
+    else if sp == 92i32 { sectors_apply_floor(mut g, mut m, tg, 5u8, -1i32) }
+    else if sp == 93i32 { sectors_apply_floor(mut g, mut m, tg, 5u8, -1i32) }
+    else if sp == 94i32 { sectors_apply_floor(mut g, mut m, tg, 8u8, -1i32) }
+    else if sp == 95i32 { sectors_apply_floor(mut g, mut m, tg, 9u8, -1i32) }
+    else if sp == 96i32 { sectors_apply_floor(mut g, mut m, tg, 0u8, -1i32) }
+    else if sp == 97i32 { let _ = try_teleport(mut g, m, tg, side_before) }
+    else if sp == 98i32 { sectors_apply_floor(mut g, mut m, tg, 3u8, -1i32) }
+    else if sp == 100i32 { build_stairs(mut g, m, tg, true); clear = true }
+    else if sp == 104i32 { clear = true }
+    else if sp == 105i32 || sp == 108i32 { sectors_apply_door_open(mut g, m, tg, false, 8.0, 150i32, false) }
+    else if sp == 106i32 || sp == 109i32 { sectors_apply_door_open(mut g, m, tg, true, 8.0, -1i32, false) }
+    else if sp == 107i32 || sp == 110i32 { sectors_apply_door_close(mut g, m, tg, 8.0, false) }
+    else if sp == 119i32 { sectors_apply_floor(mut g, mut m, tg, 4u8, -1i32); clear = true }
+    else if sp == 120i32 || sp == 121i32 { sectors_apply_plat(mut g, m, tg, 8.0, 105i32) }
+    else if sp == 124i32 { trigger_exit(mut g, true) }
+    else if sp == 128i32 { sectors_apply_floor(mut g, mut m, tg, 4u8, -1i32) }
+    else if sp == 129i32 || sp == 130i32 { sectors_apply_floor(mut g, mut m, tg, 7u8, -1i32) }
+    else if sp == 35i32 {}
+    if clear { m.lines[li.to_u64()].special = 0i32 }
+    let _ = a
+}
+
+pub fn check_cross(mut g: Game, a: Assets, mut m: Map, ax: f64, ay: f64, bx: f64, by: f64) {
+    let rdx = bx - ax
+    let rdy = by - ay
+    if rdx == 0.0 && rdy == 0.0 { return }
+    let li: u64 = 0
+    let nl = m.lines.len()
+    while li < nl {
+        let l = m.lines[li]
+        if l.special != 0i32 {
+            let denom = rdx * l.dy - rdy * l.dx
+            if denom > 0.000001 || denom < -0.000001 {
+                let t = ((l.x1 - ax) * l.dy - (l.y1 - ay) * l.dx) / denom
+                if t > 0.00001 && t <= 1.00001 {
+                    let u = ((l.x1 - ax) * rdy - (l.y1 - ay) * rdx) / denom
+                    if u >= -0.0002 && u <= 1.0002 {
+                        let side = point_on_side(ax, ay, l.x1, l.y1, l.dx, l.dy)
+                        cross_special(mut g, a, mut m, li.to_u32(), side)
+                    }
+                }
+            }
+        }
+        li += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Line of sight, weapon fire, damage
+// ---------------------------------------------------------------------------
+
+pub fn has_los(m: Map, x1: f64, y1: f64, z1: f64, x2: f64, y2: f64, z2: f64) -> bool {
+    let dx = x2 - x1
+    let dy = y2 - y1
+    let dist = std.f64.sqrt(dx * dx + dy * dy)
+    if dist < 0.001 { return true }
+    let rdx = dx / dist
+    let rdy = dy / dist
+    let cur = point_sector(m, x1, y1)
+    let t_in = 0.0f64
+    let steps: u32 = 0u32
+    while steps < 48u32 {
+        steps += 1u32
+        let lines = m.sectors[cur.to_u64()].lines
+        let best_t = dist
+        let best_li = -1i32
+        let best_cs = -1i32
+        let li_i: u64 = 0
+        while li_i < lines.len() {
+            let li = lines[li_i]
+            let l = m.lines[li.to_u64()]
+            let denom = rdx * l.dy - rdy * l.dx
+            if denom > 0.000000001 || denom < -0.000000001 {
+                let t = ((l.x1 - x1) * l.dy - (l.y1 - y1) * l.dx) / denom
+                if t > t_in + 0.001 && t < best_t {
+                    let u = ((l.x1 - x1) * rdy - (l.y1 - y1) * rdx) / denom
+                    if u >= -0.0002 && u <= 1.0002 {
+                        let cs = line_side_for(m, li, cur)
+                        if cs >= 0 { best_t = t; best_li = li.to_i32(); best_cs = cs }
+                    }
+                }
+            }
+            li_i += 1u64
+        }
+        if best_li < 0 { return true }
+        let li_u = best_li.to_u32()
+        let l = m.lines[li_u.to_u64()]
+        let os = other_side(m, li_u, best_cs)
+        if os < 0 { return false }
+        let next = m.sides[os.to_u64()].sector
+        if next < 0 { return false }
+        let f = m.sectors[cur.to_u64()]
+        let b = m.sectors[next.to_u64()]
+        let open_bot = if f.floor_now > b.floor_now { f.floor_now } else { b.floor_now }
+        let open_top = if f.ceil_now < b.ceil_now { f.ceil_now } else { b.ceil_now }
+        let z_at = z1 + (z2 - z1) * (best_t / dist)
+        if z_at <= open_bot + 0.01 || z_at >= open_top - 0.01 { return false }
+        cur = next
+        t_in = best_t
+    }
+    true
+}
+
+fn shot_blocked_at(m: Map, l: LineDef, z: f64) -> bool {
+    if l.s1 < 0 || l.s2 < 0 { return true }
+    let s1 = m.sides[l.s1.to_u64()].sector
+    let s2 = m.sides[l.s2.to_u64()].sector
+    if s1 < 0 || s2 < 0 { return true }
+    let a = m.sectors[s1.to_u64()]
+    let b = m.sectors[s2.to_u64()]
+    let ob = if a.floor_now > b.floor_now { a.floor_now } else { b.floor_now }
+    let ot = if a.ceil_now < b.ceil_now { a.ceil_now } else { b.ceil_now }
+    !(z > ob + 0.5 && z < ot - 0.5)
+}
+
+/// Nearest wall hit along a 2D ray; returns (distance, line index or -1).
+pub fn wall_trace(m: Map, ox: f64, oy: f64, oz: f64, rdx: f64, rdy: f64, maxd: f64) -> (f64, i32) {
+    let best = maxd
+    let best_li = -1i32
+    let li: u64 = 0
+    let nl = m.lines.len()
+    while li < nl {
+        let l = m.lines[li]
+        let denom = rdx * l.dy - rdy * l.dx
+        if denom > 0.000000001 || denom < -0.000000001 {
+            let t = ((l.x1 - ox) * l.dy - (l.y1 - oy) * l.dx) / denom
+            if t > 0.01 && t < best {
+                let u = ((l.x1 - ox) * rdy - (l.y1 - oy) * rdx) / denom
+                if u >= -0.0002 && u <= 1.0002 && shot_blocked_at(m, l, oz) {
+                    best = t
+                    best_li = li.to_i32()
+                }
+            }
+        }
+        li += 1u64
+    }
+    (best, best_li)
+}
+
+pub fn fire_hitscan(mut g: Game, w: Wad, a: Assets, mut m: Map, ox: f64, oy: f64, oz: f64, ang: f64, dmg: i32) {
+    let dirx = std.f64.cos(ang)
+    let diry = std.f64.sin(ang)
+    let (wall_d, wall_li) = wall_trace(m, ox, oy, oz, dirx, diry, 2400.0)
+    // Nearest enemy intersecting the ray before the wall.
+    let best_t = wall_d
+    let best_e = -1i64
+    let i: u64 = 0
+    let ne = g.enemies.len()
+    while i < ne {
+        let e = g.enemies[i]
+        if e.alive {
+            let dx = e.x - ox
+            let dy = e.y - oy
+            let t = dx * dirx + dy * diry
+            if t > 1.0 && t < best_t {
+                let perp = dx * (-diry) + dy * dirx
+                let ap = if perp < 0.0 { -perp } else { perp }
+                if ap <= e.radius + 1.0 {
+                    best_t = t
+                    best_e = i.to_i64()
+                }
+            }
+        }
+        i += 1u64
+    }
+    if best_e >= 0i64 {
+        let ei = best_e.to_u64()
+        let e = g.enemies[ei]
+        spawn_effect(mut g, ox + dirx * best_t, oy + diry * best_t, oz, "BLUD", 0u8, 2u8, 3i32, false)
+        damage_enemy(mut g, w, a, mut m, ei, dmg, true)
+        sound_play(mut g.snd, "SLOP")
+    } else if wall_li >= 0 {
+        let t = wall_d - 2.0
+        spawn_effect(mut g, ox + dirx * t, oy + diry * t, oz, "PUFF", 0u8, 3u8, 3i32, false)
+        let l = m.lines[wall_li.to_u32().to_u64()]
+        if l.special == 46i32 {
+            let os = l.s2
+            change_switch(mut m, a, wall_li.to_u32())
+            if os >= 0 {
+                let bs = m.sides[os.to_u64()].sector
+                if bs >= 0 { door_open(mut g, m, bs.to_u32(), true, 2.0, -1i32, false) }
+            }
+        }
+    }
+}
+
+fn enemy_sight_sound(kind: u8) -> str {
+    if kind == EK_ZOMBIE { "POSIT1" } else if kind == EK_SHOTGUN { "POSIT2" } else if kind == EK_IMP { "BGSIT1" } else if kind == EK_DEMON || kind == EK_SPECTRE { "SGTSIT" } else if kind == EK_BARON { "BRSSIT" } else { "" }
+}
+
+fn enemy_death_sound(kind: u8) -> str {
+    if kind == EK_ZOMBIE { "PODTH1" } else if kind == EK_SHOTGUN { "PODTH2" } else if kind == EK_IMP { "BRSDTH" } else if kind == EK_DEMON || kind == EK_SPECTRE { "SGTDTH" } else if kind == EK_BARON { "BRSDTH" } else { "" }
+}
+
+fn death_total_for(kind: u8) -> i32 {
+    if kind == EK_ZOMBIE || kind == EK_SHOTGUN { 40i32 } else if kind == EK_IMP { 48i32 } else if kind == EK_DEMON || kind == EK_SPECTRE { 48i32 } else { 64i32 }
+}
+
+/// Wakes nearby idle monsters (gunfire noise).
+pub fn wake_noise(mut g: Game, m: Map, x: f64, y: f64, radius: f64) {
+    let r2 = radius * radius
+    let i: u64 = 0
+    while i < g.enemies.len() {
+        let e = g.enemies[i]
+        if e.alive && e.state == 0u8 && e.kind != EK_BARREL {
+            let dx = e.x - x
+            let dy = e.y - y
+            if dx * dx + dy * dy < r2 {
+                let ne = e
+                ne.state = 1u8
+                ne.tics = 0i32
+                ne.awake = true
+                g.enemies[i] = ne
+                let snd = enemy_sight_sound(ne.kind)
+                if snd.len() > 0u64 { sound_play(mut g.snd, snd) }
+            }
+        }
+        i += 1u64
+    }
+}
+
+fn fire_weapon(mut g: Game, w: Wad, a: Assets, mut m: Map) {
+    let p = g.player
+    if p.weapon_cd > 0i32 { return }
+    let slot = p.weapon
+    if !weapon_has_ammo(p, slot) {
+        message(mut g, "Out of ammo!")
+        auto_switch(mut g)
+        g.player.weapon_cd = 10i32
+        return
+    }
+    let dirx = std.f64.cos(p.angle)
+    let diry = std.f64.sin(p.angle)
+    let eye = p.z + 41.0
+    let gp = g.player
+    if slot == W_FIST {
+        let hit = melee_target(g, m, p.x, p.y, dirx, diry, 72.0)
+        if hit >= 0i64 {
+            let dmg = if p.berserk { rng_range(mut g, 20, 140) } else { rng_range(mut g, 2, 20) }
+            damage_enemy(mut g, w, a, mut m, hit.to_u64(), dmg, true)
+            sound_play(mut g.snd, "PUNCH")
+        } else {
+            sound_play(mut g.snd, "PUNCH")
+        }
+        gp.weapon_cd = 12i32; gp.weapon_anim = 12i32; gp.face_attack = 20i32
+    } else if slot == W_CHAINSAW {
+        let hit = melee_target(g, m, p.x, p.y, dirx, diry, 78.0)
+        if hit >= 0i64 {
+            let dmg = rng_range(mut g, 2, 20)
+            damage_enemy(mut g, w, a, mut m, hit.to_u64(), dmg, true)
+            sound_play(mut g.snd, "SAWHIT")
+        } else {
+            sound_play(mut g.snd, "SAWFUL")
+        }
+        gp.weapon_cd = 4i32; gp.weapon_anim = 4i32; gp.face_attack = 20i32
+    } else if slot == W_PISTOL && p.ammo[0] > 0i32 {
+        gp.ammo[0] -= 1i32
+        let ang = p.angle + rng_range(mut g, -25, 25).to_f64() * 0.0006
+        let dmg = rng_range(mut g, 5, 15)
+        fire_hitscan(mut g, w, a, mut m, p.x, p.y, eye, ang, dmg)
+        sound_play(mut g.snd, "PISTOL")
+        gp.weapon_cd = 14i32; gp.weapon_anim = 12i32; gp.weapon_flash = 3i32; gp.face_attack = 20i32
+    } else if slot == W_SHOTGUN && p.ammo[1] > 0i32 {
+        gp.ammo[1] -= 1i32
+        let k: u32 = 0u32
+        while k < 7u32 {
+            let ang = p.angle + rng_range(mut g, -110, 110).to_f64() * 0.0006
+            let dmg = rng_range(mut g, 5, 15)
+            fire_hitscan(mut g, w, a, mut m, p.x, p.y, eye, ang, dmg)
+            k += 1u32
+        }
+        sound_play(mut g.snd, "SHOTGN")
+        gp.weapon_cd = 34i32; gp.weapon_anim = 34i32; gp.weapon_flash = 5i32; gp.face_attack = 25i32
+    } else if slot == W_CHAINGUN && p.ammo[0] > 0i32 {
+        gp.ammo[0] -= 1i32
+        let ang = p.angle + rng_range(mut g, -45, 45).to_f64() * 0.0006
+        let dmg = rng_range(mut g, 5, 15)
+        fire_hitscan(mut g, w, a, mut m, p.x, p.y, eye, ang, dmg)
+        sound_play(mut g.snd, "PISTOL")
+        gp.weapon_cd = 4i32; gp.weapon_anim = 6i32; gp.weapon_flash = 2i32; gp.face_attack = 20i32
+    } else if slot == W_ROCKET && p.ammo[2] > 0i32 {
+        gp.ammo[2] -= 1i32
+        spawn_projectile(mut g, m, PK_ROCKET, p.x + dirx * 18.0, p.y + diry * 18.0, p.z + 32.0, dirx * 20.0, diry * 20.0, 0i32, true)
+        sound_play(mut g.snd, "RLAUNC")
+        gp.weapon_cd = 20i32; gp.weapon_anim = 16i32; gp.weapon_flash = 5i32; gp.face_attack = 25i32
+    }
+    g.player = gp
+    wake_noise(mut g, m, p.x, p.y, 1100.0)
+}
+
+pub fn weapon_has_ammo(p: Player, slot: i32) -> bool {
+    if slot == W_FIST || slot == W_CHAINSAW { return true }
+    if slot == W_PISTOL || slot == W_CHAINGUN { return p.ammo[0] > 0i32 }
+    if slot == W_SHOTGUN { return p.ammo[1] > 0i32 }
+    if slot == W_ROCKET { return p.ammo[2] > 0i32 }
+    false
+}
+
+fn melee_target(g: Game, m: Map, px: f64, py: f64, dirx: f64, diry: f64, reach: f64) -> i64 {
+    let best = -1i64
+    let best_d = reach + 64.0
+    let i: u64 = 0
+    while i < g.enemies.len() {
+        let e = g.enemies[i]
+        if e.alive {
+            let dx = e.x - px
+            let dy = e.y - py
+            let fwd = dx * dirx + dy * diry
+            let side = -dx * diry + dy * dirx
+            if fwd > 0.0 && fwd < reach + e.radius {
+                let ap = if side < 0.0 { -side } else { side }
+                if ap < e.radius + 22.0 && fwd < best_d {
+                    let d = std.f64.sqrt(dx * dx + dy * dy)
+                    if d < best_d && (ap < e.radius + 22.0) {
+                        if d < reach + e.radius { best_d = d; best = i.to_i64() }
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    best
+}
+
+pub fn auto_switch(mut g: Game) {
+    let p = g.player
+    let order = [5i32, 4i32, 3i32, 2i32, 1i32, 0i32]
+    for slot in order {
+        if (p.weapons & (1u32 << slot.to_u32())) != 0u32 && weapon_has_ammo(p, slot) {
+            if slot != p.weapon {
+                g.player.pending_weapon = slot
+            }
+            return
+        }
+    }
+}
+
+pub fn damage_player(mut g: Game, dmg_in: i32, sx: f64, sy: f64) {
+    let _ = sx
+    let _ = sy
+    let p = g.player
+    if p.dead || p.god || p.invuln > 0i32 || g.mode != MODE_PLAY { return }
+    let dmg = dmg_in
+    if g.difficulty == 0i32 { dmg = dmg / 2i32 }
+    else if g.difficulty == 1i32 { dmg = dmg * 3i32 / 4i32 }
+    else if g.difficulty == 3i32 { dmg = dmg * 5i32 / 4i32 }
+    else if g.difficulty == 4i32 { dmg = dmg * 3i32 / 2i32 }
+    if dmg < 1i32 { dmg = 1i32 }
+    if p.armor > 0i32 && p.armor_kind >= 0i32 {
+        let saved = if p.armor_kind == 1i32 { dmg / 2i32 } else { dmg / 3i32 }
+        if saved > p.armor { saved = p.armor }
+        p.armor -= saved
+        dmg -= saved
+        if p.armor <= 0i32 { p.armor_kind = -1i32 }
+    }
+    p.health -= dmg
+    p.damage_flash = 16i32
+    p.face_pain = 18i32
+    sound_play(mut g.snd, "PLPAIN")
+    if p.health <= 0i32 {
+        p.health = 0i32
+        p.dead = true
+        g.mode = MODE_DEAD
+        g.dead_tics = 0i32
+        g.dead_sel = 0i32
+        g.paused = false
+        sound_play(mut g.snd, "PDIEHI")
+    }
+    g.player = p
+}
+
+pub fn damage_enemy(mut g: Game, w: Wad, a: Assets, mut m: Map, ei: u64, dmg: i32, from_player: bool) {
+    if ei >= g.enemies.len() { return }
+    let e = g.enemies[ei]
+    if !e.alive || e.state >= 4u8 { return }
+    let ne = e
+    ne.health -= dmg
+    if e.kind == EK_BARREL {
+        if ne.health <= 0i32 {
+            ne.alive = false
+            ne.state = 6u8
+            ne.tics = rng_range(mut g, 3, 10)
+        }
+        g.enemies[ei] = ne
+        return
+    }
+    if ne.health <= 0i32 {
+        ne.alive = false
+        ne.state = 4u8
+        ne.death_total = death_total_for(e.kind)
+        ne.tics = ne.death_total
+        ne.attack_type = 0u8
+        g.kills += 1i32
+        let ds = enemy_death_sound(e.kind)
+        if ds.len() > 0u64 { sound_play(mut g.snd, ds) }
+        if from_player {
+            // Dropped items do not count toward the level's item total.
+            if e.kind == EK_ZOMBIE {
+                let pk = make_pickup(PKE_AMMO, 0u8, 10i32, "CLIP", false, e.x, e.y, e.sec, 1u32)
+                g.pickups.push(pk)
+            } else if e.kind == EK_SHOTGUN {
+                let pk = make_pickup(PKE_WEAPON, 2u8, 0i32, "SHOT", false, e.x, e.y, e.sec, 2u32)
+                g.pickups.push(pk)
+            }
+        }
+        g.enemies[ei] = ne
+        return
+    }
+    // Wake and possibly flinch.
+    if ne.state == 0u8 { ne.state = 1u8; ne.awake = true; ne.tics = 0i32 }
+    let chance = 0i32
+    if e.kind == EK_ZOMBIE || e.kind == EK_SHOTGUN { chance = 55i32 }
+    else if e.kind == EK_IMP { chance = 50i32 }
+    else if e.kind == EK_DEMON || e.kind == EK_SPECTRE { chance = 45i32 }
+    else { chance = 10i32 }
+    if rng_range(mut g, 0, 199) < chance && ne.tics <= 0i32 {
+        ne.state = 3u8
+        ne.tics = 5i32
+        ne.attack_type = 0u8
+        sound_play(mut g.snd, "DMPAIN")
+    }
+    g.enemies[ei] = ne
+}
+
+pub fn explode(mut g: Game, w: Wad, a: Assets, mut m: Map, x: f64, y: f64, z: f64, radius: f64, max_dmg: i32, from_player: bool, spr_name: str, f0: u8, f1: u8, snd_name: str) {
+    spawn_effect(mut g, x, y, z, spr_name, f0, f1, 4i32, true)
+    if snd_name.len() > 0u64 { sound_play(mut g.snd, snd_name) }
+    let i: u64 = 0
+    let n = g.enemies.len()
+    while i < n {
+        let e = g.enemies[i]
+        if e.alive {
+            let dx = e.x - x
+            let dy = e.y - y
+            let d = std.f64.sqrt(dx * dx + dy * dy)
+            if d < radius {
+                let dmg = (max_dmg.to_f64() * (1.0 - d / radius)).to_i32()
+                if dmg < 1i32 { dmg = 1i32 }
+                damage_enemy(mut g, w, a, mut m, i, dmg, from_player)
+            }
+        }
+        i += 1u64
+    }
+    let p = g.player
+    let pdx = p.x - x
+    let pdy = p.y - y
+    let pd = std.f64.sqrt(pdx * pdx + pdy * pdy)
+    if pd < radius && !p.dead {
+        let dmg = (max_dmg.to_f64() * (1.0 - pd / radius) * 0.75).to_i32()
+        if dmg < 1i32 { dmg = 1i32 }
+        damage_player(mut g, dmg, x, y)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pickups
+// ---------------------------------------------------------------------------
+
+fn apply_pickup(mut g: Game, pk: Pickup) -> bool {
+    let p = g.player
+    if pk.kind == PKE_AMMO {
+        let ty = pk.sub.to_u64()
+        if ty > 3u64 { return false }
+        let cur = p.ammo[ty]
+        let nv = cur + pk.amount
+        if nv > p.max_ammo[ty] { nv = p.max_ammo[ty] }
+        if nv == cur { return false }
+        p.ammo[ty] = nv
+        g.player = p
+        let nm = if pk.sub == 0u8 { "Picked up some bullets." } else if pk.sub == 1u8 { "Picked up some shells." } else if pk.sub == 2u8 { "Picked up a rocket." } else { "Picked up some cells." }
+        message(mut g, nm)
+        sound_play(mut g.snd, "ITEMUP")
+        return true
+    } else if pk.kind == PKE_HEALTH {
+        if pk.sub == 0u8 {
+            if p.health >= 100i32 { return false }
+            let nh = p.health + pk.amount
+            if nh > 100i32 { nh = 100i32 }
+            p.health = nh
+            g.player = p
+            if pk.amount >= 25i32 { message(mut g, "Picked up a medikit.") } else { message(mut g, "Picked up a stimpack.") }
+        } else if pk.sub == 1u8 {
+            if p.health >= 200i32 { return false }
+            let nh = p.health + pk.amount
+            if nh > 200i32 { nh = 200i32 }
+            p.health = nh
+            g.player = p
+            message(mut g, "Picked up a health bonus.")
+        } else {
+            if p.health >= 200i32 { return false }
+            let nh = p.health + 100i32
+            if nh > 200i32 { nh = 200i32 }
+            p.health = nh
+            g.player = p
+            message(mut g, "Supercharge!")
+            sound_play(mut g.snd, "GETPOW")
+            let gg = g.player; gg.bonus_flash = 12i32; g.player = gg
+            return true
+        }
+        sound_play(mut g.snd, "ITEMUP")
+        return true
+    } else if pk.kind == PKE_ARMOR {
+        if pk.sub == 0u8 {
+            if p.armor >= 200i32 { return false }
+            let na = p.armor + pk.amount
+            if na > 200i32 { na = 200i32 }
+            p.armor = na
+            if p.armor_kind < 0i32 { p.armor_kind = 0i32 }
+            g.player = p
+            message(mut g, "Picked up an armor bonus.")
+            sound_play(mut g.snd, "ITEMUP")
+            return true
+        } else if pk.sub == 1u8 {
+            if p.armor >= 100i32 { return false }
+            p.armor = 100i32; p.armor_kind = 0i32
+            g.player = p
+            message(mut g, "Picked up the armor.")
+            sound_play(mut g.snd, "ITEMUP")
+            return true
+        } else {
+            if p.armor >= 200i32 && p.armor_kind == 1i32 { return false }
+            p.armor = 200i32; p.armor_kind = 1i32
+            g.player = p
+            message(mut g, "Picked up the MegaArmor!")
+            sound_play(mut g.snd, "ITEMUP")
+            return true
+        }
+    } else if pk.kind == PKE_KEY {
+        if (p.keys & pk.sub.to_i32()) != 0i32 { return false }
+        p.keys |= pk.sub.to_i32()
+        g.player = p
+        if pk.sub == 1u8 { message(mut g, "Picked up a blue keycard.") }
+        else if pk.sub == 2u8 { message(mut g, "Picked up a yellow keycard.") }
+        else { message(mut g, "Picked up a red keycard.") }
+        sound_play(mut g.snd, "ITEMUP")
+        return true
+    } else if pk.kind == PKE_POWER {
+        if pk.sub == 0u8 {
+            p.invuln = 30i32 * 35i32
+            g.player = p
+            message(mut g, "Invulnerability!")
+            sound_play(mut g.snd, "GETPOW")
+            return true
+        } else if pk.sub == 1u8 {
+            if p.berserk && p.health >= 100i32 { return false }
+            p.berserk = true
+            if p.health < 100i32 { p.health = 100i32 }
+            g.player = p
+            message(mut g, "Berserk!")
+            sound_play(mut g.snd, "GETPOW")
+            return true
+        } else if pk.sub == 2u8 {
+            p.comp_map = true
+            g.player = p
+            message(mut g, "Computer Area Map!")
+            sound_play(mut g.snd, "GETPOW")
+            return true
+        } else {
+            p.light_amp = 60i32 * 35i32
+            g.player = p
+            message(mut g, "Light Amplification Visor!")
+            sound_play(mut g.snd, "GETPOW")
+            return true
+        }
+    } else if pk.kind == PKE_BACKPACK {
+        if p.backpack { return false }
+        p.backpack = true
+        p.max_ammo = [400i32, 100i32, 100i32, 600i32]
+        g.player = p
+        message(mut g, "Picked up a backpack full of ammo!")
+        sound_play(mut g.snd, "ITEMUP")
+        return true
+    } else if pk.kind == PKE_WEAPON {
+        let slot = pk.sub.to_i32()
+        if slot < 0i32 || slot >= W_COUNT { return false }
+        let bit = 1u32 << slot.to_u32()
+        let already = (p.weapons & bit) != 0u32
+        if p.weapon == slot && already { return false }
+        p.weapons |= bit
+        if slot == 2i32 {
+            let a = p.ammo[1] + 8i32
+            if a > p.max_ammo[1] { a = p.max_ammo[1] }
+            p.ammo[1] = a
+            if !already { message(mut g, "You got the shotgun!") }
+        } else if slot == 3i32 {
+            let a = p.ammo[0] + 20i32
+            if a > p.max_ammo[0] { a = p.max_ammo[0] }
+            p.ammo[0] = a
+            if !already { message(mut g, "You got the chaingun!") }
+        } else if slot == 4i32 {
+            let a = p.ammo[2] + 2i32
+            if a > p.max_ammo[2] { a = p.max_ammo[2] }
+            p.ammo[2] = a
+            if !already { message(mut g, "You got the rocket launcher!") }
+        } else if slot == 5i32 {
+            if !already { message(mut g, "You got the chainsaw!") }
+        }
+        g.player = p
+        sound_play(mut g.snd, "WPNUP")
+        if !already { g.player.pending_weapon = slot }
+        return true
+    }
+    false
+}
+
+fn try_pickups(mut g: Game, m: Map) {
+    let p = g.player
+    if p.dead { return }
+    let i: u64 = 0
+    let n = g.pickups.len()
+    while i < n {
+        let pk = g.pickups[i]
+        if pk.active {
+            let dx = p.x - pk.x
+            let dy = p.y - pk.y
+            if dx * dx + dy * dy < 30.0 * 30.0 {
+                let hd = p.z - m.sectors[pk.sec.to_u64()].floor_now
+                if hd > -40.0 && hd < 40.0 {
+                    if apply_pickup(mut g, pk) {
+                        g.pickups[i].active = false
+                        if pk.count_item { g.items += 1i32 }
+                        g.player.pickup_flash = 8i32
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Sector lights / damaging floors / level completion
+// ---------------------------------------------------------------------------
+
+fn update_sector_lights(mut g: Game, mut m: Map) {
+    let si: u64 = 0
+    let n = m.sectors.len()
+    while si < n {
+        let base = m.sectors[si].light
+        let sp = m.sectors[si].special
+        let now = base
+        let s64 = si
+        if sp == 1i32 || sp == 8i32 || sp == 17i32 {
+            let h = (g.tic / 2u32).to_u64() ^ (s64 * 2654435761u64)
+            if (h & 15u64) == 0u64 { now = base / 5i32 }
+            else if (h & 3u64) == 0u64 { now = base * 3i32 / 4i32 }
+        } else if sp == 2i32 || sp == 4i32 || sp == 12i32 {
+            if (((g.tic / 3u32).to_u64() + s64) & 3u64) == 0u64 { now = 0i32 }
+        } else if sp == 3i32 || sp == 13i32 {
+            if (((g.tic / 6u32).to_u64() + s64) & 3u64) == 0u64 { now = 0i32 }
+        }
+        if now < 0i32 { now = 0i32 }
+        m.sectors[si].light_now = now
+        si += 1u64
+    }
+}
+
+fn sector_effects(mut g: Game, mut m: Map) {
+    let p = g.player
+    if p.dead { return }
+    let sec = p.sector
+    if sec < 0 || sec.to_u64() >= m.sectors.len() { return }
+    let sp = m.sectors[sec.to_u64()].special
+    if sp == 9i32 {
+        m.sectors[sec.to_u64()].special = 0i32
+        g.secrets += 1i32
+        message(mut g, "A secret is revealed!")
+        sound_play(mut g.snd, "ITEMUP")
+        return
+    }
+    if (g.level_tics & 31u32) != 0u32 { return }
+    if sp == 5i32 { damage_player(mut g, 10i32, p.x, p.y) }
+    else if sp == 7i32 { damage_player(mut g, 5i32, p.x, p.y) }
+    else if sp == 4i32 || sp == 16i32 { damage_player(mut g, 20i32, p.x, p.y) }
+    else if sp == 11i32 {
+        let pp = g.player
+        pp.god = false
+        if pp.invuln > 0i32 { pp.invuln = 0i32 }
+        pp.health -= 20i32
+        if pp.health < 1i32 { pp.health = 1i32 }
+        pp.damage_flash = 16i32
+        g.player = pp
+        sound_play(mut g.snd, "PLPAIN")
+        if pp.health <= 10i32 { trigger_exit(mut g, false) }
+    }
+}
+
+pub fn finish_level(mut g: Game, w: Wad, a: Assets, mut m: Map) {
+    let _ = w
+    let _ = a
+    let _ = m
+    g.mode = MODE_INTER
+    g.inter_tics = 0i32
+    g.paused = false
+    g.automap = false
+    g.player.vx = 0.0; g.player.vy = 0.0
+    let cur = g.level.clone()
+    let nm: str = ""
+    if g.secret_exit && cur == "E1M3" { nm = "E1M9" }
+    else if cur == "E1M1" { nm = "E1M2" }
+    else if cur == "E1M2" { nm = "E1M3" }
+    else if cur == "E1M3" { nm = "E1M4" }
+    else if cur == "E1M4" { nm = "E1M5" }
+    else if cur == "E1M5" { nm = "E1M6" }
+    else if cur == "E1M6" { nm = "E1M7" }
+    else if cur == "E1M7" { nm = "E1M8" }
+    else if cur == "E1M8" { nm = "" }
+    else if cur == "E1M9" { nm = "E1M4" }
+    g.next_map = nm
+    g.message = ""
+    g.message_tics = 0i32
+}
+
+// ---------------------------------------------------------------------------
+// Per-tic gameplay
+// ---------------------------------------------------------------------------
+
+fn key_hit(inp: Input, code: i32) -> bool {
+    let i: u32 = 0u32
+    while i < inp.nkeys {
+        if inp.keys[i.to_u64()] == code { return true }
+        i += 1u32
+    }
+    false
+}
+
+fn apply_cheat_keys(mut g: Game, inp: Input) {
+    let i: u32 = 0u32
+    while i < inp.nkeys {
+        let k = inp.keys[i.to_u64()]
+        let lc = 0u8
+        if k >= 97i32 && k <= 122i32 { lc = (k - 97i32).to_u8() + 97u8 }
+        else if k >= 65i32 && k <= 90i32 { lc = (k - 65i32).to_u8() + 97u8 }
+        if lc >= 97u8 {
+            std.text.push_byte(mut g.cheat_buf, lc)
+            if g.cheat_buf.len() > 32u64 { g.cheat_buf = "" }
+            if g.cheat_buf.ends_with("iddqd") {
+                let p = g.player
+                g.player.god = !p.god
+                if g.player.god { message(mut g, "Degreelessness Mode On") } else { message(mut g, "Degreelessness Mode Off") }
+                sound_play(mut g.snd, "GETPOW")
+                g.cheat_buf = ""
+            } else if g.cheat_buf.ends_with("idkfa") {
+                let p = g.player
+                p.weapons = 63u32
+                p.ammo = [p.max_ammo[0], p.max_ammo[1], p.max_ammo[2], p.max_ammo[3]]
+                p.keys = 7i32
+                g.player = p
+                message(mut g, "Very Happy Ammo Added")
+                sound_play(mut g.snd, "WPNUP")
+                g.cheat_buf = ""
+            } else if g.cheat_buf.ends_with("idclip") || g.cheat_buf.ends_with("idspispopd") {
+                let p = g.player
+                g.player.noclip = !p.noclip
+                if g.player.noclip { message(mut g, "No Clipping Mode On") } else { message(mut g, "No Clipping Mode Off") }
+                g.cheat_buf = ""
+            }
+        }
+        i += 1u32
+    }
+}
+
+fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
+    g.tic += 1u32
+    g.level_tics += 1u32
+    if g.message_tics > 0i32 { g.message_tics -= 1i32 }
+    let pp = g.player
+    if pp.weapon_cd > 0i32 { pp.weapon_cd -= 1i32 }
+    if pp.weapon_anim > 0i32 { pp.weapon_anim -= 1i32 }
+    if pp.weapon_flash > 0i32 { pp.weapon_flash -= 1i32 }
+    if pp.damage_flash > 0i32 { pp.damage_flash -= 1i32 }
+    if pp.pickup_flash > 0i32 { pp.pickup_flash -= 1i32 }
+    if pp.bonus_flash > 0i32 { pp.bonus_flash -= 1i32 }
+    if pp.face_attack > 0i32 { pp.face_attack -= 1i32 }
+    if pp.face_pain > 0i32 { pp.face_pain -= 1i32 }
+    if pp.invuln > 0i32 { pp.invuln -= 1i32 }
+    if pp.light_amp > 0i32 { pp.light_amp -= 1i32 }
+    g.player = pp
+
+    // Key-down actions.
+    let ki: u32 = 0u32
+    while ki < inp.nkeys {
+        let k = inp.keys[ki.to_u64()]
+        if k == KEY_ESC {
+            g.paused = true
+            g.pause_sel = 0i32
+            return
+        } else if k == KEY_TAB {
+            g.automap = !g.automap
+        } else if k >= 49i32 && k <= 54i32 {
+            let slot = k - 49i32
+            let p = g.player
+            if (p.weapons & (1u32 << slot.to_u32())) != 0u32 && slot != p.weapon {
+                g.player.pending_weapon = slot
+            }
+        }
+        ki += 1u32
+    }
+    apply_cheat_keys(mut g, inp)
+
+    update_sector_lights(mut g, mut m)
+    update_movers(mut g, mut m)
+
+    // Pending weapon switch.
+    if g.player.pending_weapon >= 0i32 && g.player.weapon_cd <= 0i32 {
+        let slot = g.player.pending_weapon
+        g.player.weapon = slot
+        g.player.pending_weapon = -1i32
+        g.player.weapon_cd = 8i32
+        g.player.weapon_anim = 8i32
+        g.player.weapon_flash = 0i32
+    }
+
+    // Player turning and movement.
+    let p = g.player
+    let mdx = clamp_f64(inp.mouse_dx, -300.0, 300.0)
+    p.angle = wrap_tau(p.angle + inp.turn * 0.055 + mdx * 0.0026)
+    let dirx = std.f64.cos(p.angle)
+    let diry = std.f64.sin(p.angle)
+    let rx = -diry
+    let ry = dirx
+    let spd = if inp.run { 1.0 } else { 0.5 }
+    let ax = (dirx * inp.forward * 50.0 + rx * inp.strafe * 40.0) * 0.03125 * spd
+    let ay = (diry * inp.forward * 50.0 + ry * inp.strafe * 40.0) * 0.03125 * spd
+    p.vx += ax
+    p.vy += ay
+    let oldx = p.x
+    let oldy = p.y
+    g.player = p
+    if p.vx != 0.0 || p.vy != 0.0 {
+        move_player(mut g, m, p.vx, p.vy)
+    }
+    p = g.player
+    if p.x != oldx || p.y != oldy {
+        check_cross(mut g, a, mut m, oldx, oldy, p.x, p.y)
+    }
+    // Friction and stopping.
+    p = g.player
+    p.vx *= 0.90625
+    p.vy *= 0.90625
+    if p.vx > -0.02 && p.vx < 0.02 { p.vx = 0.0 }
+    if p.vy > -0.02 && p.vy < 0.02 { p.vy = 0.0 }
+    // Sector floor tracking, view bob.
+    let sec_i = point_sector(m, p.x, p.y)
+    p.sector = sec_i
+    let fh = m.sectors[sec_i.to_u64()].floor_now
+    p.z = fh
+    let speed = std.f64.sqrt(p.vx * p.vx + p.vy * p.vy)
+    let target_bob = 0.0f64
+    if speed > 1.0 { target_bob = 1.0f64; p.bob_phase += 0.28 + speed * 0.03 }
+    p.bob_amt += (target_bob - p.bob_amt) * 0.2
+    if p.angle < 0.0 { p.angle = wrap_tau(p.angle) }
+    let bob = std.f64.sin(p.bob_phase) * 1.4 * p.bob_amt
+    let target_z = fh + 41.0 + bob
+    p.view_z += (target_z - p.view_z) * 0.35
+    g.player = p
+
+    if g.exit_requested {
+        g.exit_delay -= 1i32
+        if g.exit_delay <= 0i32 {
+            finish_level(mut g, w, a, mut m)
+            return
+        }
+    }
+
+    // Damage floors and secrets.
+    sector_effects(mut g, mut m)
+    if g.mode != MODE_PLAY { return }
+
+    // Use / fire.
+    if inp.use_edge && !g.exit_requested {
+        player_use(mut g, a, mut m)
+    }
+    if inp.fire && !g.player.dead {
+        fire_weapon(mut g, w, a, mut m)
+        if g.player.weapon_anim <= 0i32 { g.player.weapon_anim = 1i32 }
+    }
+
+    // World simulation.
+    update_enemies(mut g, w, a, mut m)
+    if g.mode != MODE_PLAY { return }
+    update_projectiles(mut g, w, a, mut m)
+    if g.mode != MODE_PLAY { return }
+    update_effects(mut g)
+    try_pickups(mut g, m)
+
+    // Keep player above moving floors and inside the map.
+    p = g.player
+    let sec2 = point_sector(m, p.x, p.y)
+    p.sector = sec2
+    p.z = m.sectors[sec2.to_u64()].floor_now
+    g.player = p
+}
+
+pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
+    if inp.quit { g.quit_app = true }
+    if g.mode == MODE_TITLE {
+        if key_hit(inp, KEY_ESC) { g.quit_app = true }
+        else if key_hit(inp, KEY_UP) { g.menu_sel = (g.menu_sel + 3i32) % 4i32 }
+        else if key_hit(inp, KEY_DOWN) { g.menu_sel = (g.menu_sel + 1i32) % 4i32 }
+        else if g.menu_sel == 1i32 && key_hit(inp, KEY_LEFT) { g.difficulty = (g.difficulty + 4i32) % 5i32 }
+        else if g.menu_sel == 1i32 && key_hit(inp, KEY_RIGHT) { g.difficulty = (g.difficulty + 1i32) % 5i32 }
+        else if key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE) {
+            if g.menu_sel == 0i32 {
+                let diff = g.difficulty
+                game_start_level(mut g, w, a, mut m, "E1M1", diff, true)
+            } else if g.menu_sel == 1i32 {
+                g.difficulty = (g.difficulty + 1i32) % 5i32
+            } else if g.menu_sel == 2i32 {
+                g.help_return = MODE_TITLE
+                g.mode = MODE_HELP
+            } else {
+                g.quit_app = true
+            }
+        }
+    } else if g.mode == MODE_HELP {
+        if key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_ESC) || key_hit(inp, KEY_SPACE) {
+            g.mode = g.help_return
+        }
+    } else if g.mode == MODE_PLAY {
+        if g.paused {
+            if key_hit(inp, KEY_ESC) { g.paused = false }
+            else if key_hit(inp, KEY_UP) { g.pause_sel = (g.pause_sel + 2i32) % 3i32 }
+            else if key_hit(inp, KEY_DOWN) { g.pause_sel = (g.pause_sel + 1i32) % 3i32 }
+            else if key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE) {
+                if g.pause_sel == 0i32 { g.paused = false }
+                else if g.pause_sel == 1i32 {
+                    let nm = g.level.clone()
+                    let diff = g.difficulty
+                    game_start_level(mut g, w, a, mut m, nm, diff, true)
+                } else {
+                    g.paused = false
+                    g.mode = MODE_TITLE
+                    g.menu_sel = 0i32
+                }
+            }
+        } else {
+            play_tic(mut g, inp, w, a, mut m)
+        }
+    } else if g.mode == MODE_DEAD {
+        g.dead_tics += 1i32
+        if g.dead_tics > 20i32 {
+            if key_hit(inp, KEY_UP) || key_hit(inp, KEY_DOWN) { g.dead_sel = 1i32 - g.dead_sel }
+            else if key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE) {
+                if g.dead_sel == 0i32 {
+                    let nm = g.level.clone()
+                    let diff = g.difficulty
+                    game_start_level(mut g, w, a, mut m, nm, diff, true)
+                } else {
+                    g.mode = MODE_TITLE
+                    g.menu_sel = 0i32
+                }
+            } else if key_hit(inp, KEY_ESC) {
+                g.mode = MODE_TITLE
+                g.menu_sel = 0i32
+            }
+        }
+    } else if g.mode == MODE_INTER {
+        g.inter_tics += 1i32
+        if g.inter_tics > 12i32 && (key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE)) {
+            if g.next_map.len() > 0u64 {
+                let nm = g.next_map.clone()
+                let diff = g.difficulty
+                game_start_level(mut g, w, a, mut m, nm, diff, false)
+            } else {
+                g.mode = MODE_VICTORY
+                g.victory_tics = 0i32
+            }
+        }
+    } else if g.mode == MODE_VICTORY {
+        g.victory_tics += 1i32
+        if g.victory_tics > 15i32 && (key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE) || key_hit(inp, KEY_ESC)) {
+            g.mode = MODE_TITLE
+            g.menu_sel = 0i32
+        }
+    }
+}

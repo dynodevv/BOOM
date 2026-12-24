@@ -1,4 +1,4 @@
-// BOOM entry point and boot/title shell.
+// BOOM entry point: WAD boot, SDL loop, input polling, screenshots, headless mode.
 namespace boom
 
 pub const FB_W: u32 = 320u32
@@ -18,51 +18,12 @@ pub fn write_ppm(path: str, fb: [u32], w: u32, h: u32) needs { std.sys.Fs } fail
     std.sys.Fs.write(path, out)?
 }
 
-fn fill_rect(mut fb: Vec<u32>, x: i32, y: i32, w: i32, h: i32, color: u32) {
-    let yy = y
-    while yy < y + h {
-        if yy >= 0 && yy.to_u32() < FB_H {
-            let xx = x
-            while xx < x + w {
-                if xx >= 0 && xx.to_u32() < FB_W {
-                    fb[yy.to_u64() * FB_W.to_u64() + xx.to_u64()] = color
-                }
-                xx += 1
-            }
-        }
-        yy += 1
-    }
-}
-
-pub fn draw_patch_opaque(mut fb: Vec<u32>, a: Assets, p: PatchTex, x0: i32, y0: i32, light: u32) {
-    let pw = p.w.to_u64()
-    let ph = p.h.to_u64()
-    let lvl = clamp_i32(light.to_i32(), 0i32, 31i32).to_u64()
-    let y: u64 = 0
-    while y < ph {
-        let dy = y0 + y.to_i32()
-        if dy >= 0 && dy.to_u32() < FB_H {
-            let x: u64 = 0
-            while x < pw {
-                let dx = x0 + x.to_i32()
-                if dx >= 0 && dx.to_u32() < FB_W {
-                    let v = p.px[y * pw + x]
-                    let c = if v == 0u16 { a.light_lut[0u64] } else { a.light_lut[lvl * 256u64 + (v.to_u32() - 1u32).to_u64()] }
-                    fb[dy.to_u64() * FB_W.to_u64() + dx.to_u64()] = c
-                }
-                x += 1
-            }
-        }
-        y += 1
-    }
-}
-
 fn arg_after(args: Vec<str>, flag: str) -> Option<str> {
     let i: u64 = 0
     let n = args.len()
     while i + 1u64 < n {
         if args[i] == flag { return .Some(args[i + 1u64].clone()) }
-        i += 1
+        i += 1u64
     }
     .None
 }
@@ -72,7 +33,7 @@ fn has_flag(args: Vec<str>, flag: str) -> bool {
     let n = args.len()
     while i < n {
         if args[i] == flag { return true }
-        i += 1
+        i += 1u64
     }
     false
 }
@@ -96,6 +57,54 @@ fn locate_wad(args: Vec<str>) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     .None
 }
 
+fn push_key(mut inp: Input, k: i32) {
+    if inp.nkeys < 8u32 {
+        inp.keys[inp.nkeys.to_u64()] = k
+        inp.nkeys += 1u32
+    }
+}
+
+/// Polls SDL events and held keys into one Input snapshot.
+fn poll_input(mouse_down: bool) -> (Input, bool) needs { Sdl } {
+    let inp = input_empty()
+    let md = mouse_down
+    let ev: [i32; 4] = [0i32; 4]
+    while Sdl.next_event(mut ev) != 0 {
+        let kind = ev[0]
+        if kind == EV_QUIT {
+            inp.quit = true
+        } else if kind == EV_KEYDOWN {
+            let k = ev[1]
+            push_key(mut inp, k)
+            if k == KEY_E || k == KEY_SPACE { inp.use_edge = true }
+        } else if kind == EV_MOUSEMOVE {
+            inp.mouse_dx += ev[1].to_f64()
+        } else if kind == EV_MOUSEDOWN && ev[1] == MOUSE_LEFT {
+            md = true
+            inp.mouse_left_down = true
+        } else if kind == EV_MOUSEUP && ev[1] == MOUSE_LEFT {
+            md = false
+        }
+    }
+    let w = Sdl.key_down(119i32) != 0
+    let a = Sdl.key_down(97i32) != 0
+    let s = Sdl.key_down(115i32) != 0
+    let d = Sdl.key_down(100i32) != 0
+    let up = Sdl.key_down(KEY_UP) != 0
+    let down = Sdl.key_down(KEY_DOWN) != 0
+    let left = Sdl.key_down(KEY_LEFT) != 0
+    let right = Sdl.key_down(KEY_RIGHT) != 0
+    let shift = Sdl.key_down(KEY_SHIFT) != 0 || Sdl.key_down(KEY_RSHIFT) != 0
+    let ctrl = Sdl.key_down(KEY_CTRL) != 0 || Sdl.key_down(KEY_RCTRL) != 0
+    inp.forward = (if w || up { 1.0 } else { 0.0 }) - (if s || down { 1.0 } else { 0.0 })
+    inp.strafe = (if d { 1.0 } else { 0.0 }) - (if a { 1.0 } else { 0.0 })
+    inp.turn = (if right { 1.0 } else { 0.0 }) - (if left { 1.0 } else { 0.0 })
+    inp.run = shift
+    inp.mouse_left_down = md
+    inp.fire = ctrl || md
+    (inp, md)
+}
+
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     provide { Sdl } {
         let args = std.os.args()
@@ -111,55 +120,82 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             std.Malformed { .. } => { std.sys.Stdio.eprintln("BOOM: ${wad_path} is not a valid WAD file"); return 1u8 },
         }
         let assets = assets_load(wad)
-        if has_flag(args, "--nosky") { assets.sky_tex = -1i32 }
         let fb = Vec.filled(FB_W.to_u64() * FB_H.to_u64(), 0xFF000000u32)
-        let map_name = arg_after(args, "--map") ?? ""
-        if map_name.len() > 0u64 {
-            let map = map_load(wad, assets, map_name)
-            let sx = 0.0f64
-            let sy = 0.0f64
-            let sang = 0.0f64
-            for th in map.things {
-                if th.kind == 1 { sx = th.x; sy = th.y; sang = th.angle }
+        let zbuf = Vec.filled(FB_W.to_u64() * FB_H.to_u64(), 4000000000u32)
+        let g = game_new(wad)
+        let map = empty_map("")
+        let headless = has_flag(args, "--headless") || has_flag(args, "--screenshot-only") || has_flag(args, "--playtest")
+        let ticks: u64 = 0u64
+        if arg_after(args, "--ticks") is .Some(ts) { ticks = std.num.parse_u64(ts) ?? 0u64 }
+        let skill = 2i32
+        if arg_after(args, "--skill") is .Some(ss) { skill = (std.num.parse_i64(ss) ?? 2i64).to_i32() }
+        if skill < 0i32 { skill = 0i32 }
+        if skill > 4i32 { skill = 4i32 }
+        let play_name = arg_after(args, "--play") ?? ""
+        let auto = has_flag(args, "--auto")
+
+        if headless {
+            if play_name.len() > 0u64 {
+                game_start_level(mut g, wad, assets, mut map, play_name, skill, true)
             }
-            if arg_after(args, "--ang") is .Some(angs) { sang = deg_to_rad(std.num.parse_f64(angs) ?? 0.0) }
-            let sec = point_sector(map, sx, sy)
-            let cam = Camera {
-                x: sx, y: sy, z: map.sectors[sec.to_u64()].floor_h + 41.0, angle: sang,
-                view_h: VIEW_H, cy: VIEW_CY, focal: FOCAL, sector: sec,
+            let n: u64 = 0u64
+            while n < ticks {
+                let inp = input_empty()
+                if auto {
+                    inp = input_empty()
+                    inp.forward = 1.0
+                    inp.run = true
+                    inp.fire = true
+                }
+                game_update(mut g, inp, wad, assets, mut map)
+                n += 1u64
             }
-            let zbuf = Vec.filled(FB_W.to_u64() * FB_H.to_u64(), 4000000000u32)
-            render_world(mut fb, mut zbuf, assets, map, cam)
-            let sprites = Vec.with_capacity<SpriteDraw>(0u64)
-            render_sprites(mut fb, mut zbuf, assets, cam, sprites)
-        } else {
-            let ti = find_ui(assets, "TITLEPIC")
-            if ti >= 0 {
-                draw_patch_opaque(mut fb, assets, assets.ui[ti.to_u64()], 0i32, 0i32, 0u32)
-            } else {
-                fill_rect(mut fb, 0i32, 0i32, 320i32, 200i32, 0xFF202020u32)
+            game_render(mut fb, mut zbuf, g, wad, assets, map)
+            if arg_after(args, "--screenshot") is .Some(shot) {
+                try { write_ppm(shot, fb, FB_W, FB_H)? } catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("BOOM: cannot write ${shot}"); return 1u8 } }
             }
+            return 0u8
         }
-        if arg_after(args, "--screenshot") is .Some(shot) {
-            try { write_ppm(shot, fb, FB_W, FB_H)? } catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("BOOM: cannot write ${shot}"); return 1u8 } }
-            if has_flag(args, "--screenshot-only") { return 0u8 }
-        }
-        if has_flag(args, "--headless") { return 0u8 }
+
         if Sdl.init(FB_W, FB_H) != 0 {
-            std.sys.Stdio.eprintln("BOOM: SDL init failed")
+            std.sys.Stdio.eprintln("BOOM: SDL init failed (is a display available?)")
             return 1u8
         }
-        let now = Sdl.ticks()
-        while Sdl.ticks() - now < 4000u64 {
-            Sdl.present(fb)
-            let ev: [i32; 4] = [0i32; 4]
-            let quit = false
-            while Sdl.next_event(mut ev) != 0 {
-                if ev[0] == EV_KEYDOWN || ev[0] == EV_QUIT { quit = true }
-            }
-            if quit { break }
-            Sdl.delay(16u32)
+        let audio_ok = false
+        if !has_flag(args, "--nosound") {
+            audio_ok = Sdl.audio_open(AUDIO_RATE, 512u32) == 0
         }
+        if play_name.len() > 0u64 {
+            game_start_level(mut g, wad, assets, mut map, play_name, skill, true)
+        }
+        let mouse_down = false
+        let mouse_captured = false
+        let next_ms = Sdl.ticks()
+        let last = Sdl.ticks()
+        while !g.quit_app {
+            let (inp, md) = poll_input(mouse_down)
+            mouse_down = md
+            game_update(mut g, inp, wad, assets, mut map)
+            if g.quit_app { break }
+            audio_pump(mut g.snd, audio_ok)
+            game_render(mut fb, mut zbuf, g, wad, assets, map)
+            Sdl.present(fb)
+            let want_mouse = g.mode == MODE_PLAY && !g.paused && !g.player.dead
+            if want_mouse != mouse_captured {
+                mouse_captured = want_mouse
+                if want_mouse { Sdl.set_mouse(1i32) } else { Sdl.set_mouse(0i32) }
+            }
+            next_ms += 28u64
+            let now = Sdl.ticks()
+            if now < next_ms {
+                Sdl.delay((next_ms - now).to_u32())
+            } else if now > next_ms + 120u64 {
+                next_ms = now
+            }
+            last = now
+            let _ = last
+        }
+        Sdl.audio_close()
         Sdl.shutdown()
     }
     0u8

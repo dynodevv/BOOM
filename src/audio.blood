@@ -1,0 +1,139 @@
+// DMX sound effects, voice mixer and SDL audio queue pump.
+namespace boom
+
+pub const AUDIO_RATE: u32 = 11025u32
+pub const AUDIO_CHUNK: u64 = 512u64
+
+pub struct SoundSample {
+    pub name: str
+    pub pcm: Vec<u8>
+}
+
+@derive(Copy)
+pub struct Voice {
+    pub active: bool
+    pub sample: u32
+    pub pos: u64
+    pub vol: i32
+}
+
+pub struct SoundBank {
+    pub samples: Vec<SoundSample>
+    pub voices: Vec<Voice>
+    pub enabled: bool
+}
+
+pub fn sound_load(w: Wad) -> SoundBank {
+    let samples = Vec.with_capacity<SoundSample>(64u64)
+    let i: u64 = 0
+    let n = w.lumps.len()
+    while i < n {
+        let l = w.lumps[i]
+        if l.name.starts_with("DS") && l.size > 8u32 {
+            let off = l.off.to_u64()
+            let size = l.size.to_u64()
+            // DMX header: u16 format=3, u16 rate, u32 length
+            let fmt = rd_u16(w.data, off)
+            let rate = rd_u16(w.data, off + 2u64)
+            let len = rd_u32(w.data, off + 4u64).to_u64()
+            if fmt == 3u32 && rate == 11025u32 && len > 0u64 && 8u64 + len <= size {
+                let pcm = Vec.with_capacity<u8>(len)
+                let k: u64 = 0
+                while k < len {
+                    pcm.push(w.data[off + 8u64 + k])
+                    k += 1
+                }
+                samples.push(SoundSample { name: l.name.clone(), pcm: move pcm })
+            }
+        }
+        i += 1
+    }
+    SoundBank { samples: move samples, voices: Vec.with_capacity<Voice>(24u64), enabled: true }
+}
+
+pub fn sound_find(sb: SoundBank, ds_name: str) -> i32 {
+    let i: u64 = 0
+    let n = sb.samples.len()
+    while i < n {
+        if sb.samples[i].name == ds_name { return i.to_i32() }
+        i += 1
+    }
+    -1i32
+}
+
+/// Plays a sound by its four-letter DOOM name, e.g. "PISTOL" for DSPISTOL.
+pub fn sound_play(mut sb: SoundBank, short_name: str) {
+    if !sb.enabled { return }
+    let full = "DS${short_name}"
+    let si = sound_find(sb, full)
+    if si < 0 { return }
+    let vn = sb.voices.len()
+    // Reuse a finished voice if there is one.
+    let i: u64 = 0
+    while i < vn {
+        if !sb.voices[i].active {
+            sb.voices[i] = Voice { active: true, sample: si.to_u32(), pos: 0u64, vol: 100i32 }
+            return
+        }
+        i += 1
+    }
+    if vn < 32u64 {
+        sb.voices.push(Voice { active: true, sample: si.to_u32(), pos: 0u64, vol: 100i32 })
+    } else {
+        // Steal the oldest-ish (lowest remaining) voice slot.
+        sb.voices[0] = Voice { active: true, sample: si.to_u32(), pos: 0u64, vol: 100i32 }
+    }
+}
+
+pub fn sound_stop_all(mut sb: SoundBank) {
+    let n = sb.voices.len()
+    let i: u64 = 0
+    while i < n {
+        sb.voices[i].active = false
+        i += 1
+    }
+}
+
+fn mix_chunk(mut sb: SoundBank, mut out: Vec<i16>, count: u64) {
+    // out must already be filled with count zeros.
+    let nv = sb.voices.len()
+    let vi: u64 = 0
+    while vi < nv {
+        if sb.voices[vi].active {
+            let si = sb.voices[vi].sample.to_u64()
+            if si >= sb.samples.len() {
+                sb.voices[vi].active = false
+            } else {
+                let plen = sb.samples[si].pcm.len()
+                let vol = sb.voices[vi].vol
+                let pos = sb.voices[vi].pos
+                let k: u64 = 0
+                while k < count && pos < plen {
+                    let s = (sb.samples[si].pcm[pos].to_i32() - 128i32) * 256i32
+                    let add = s * vol / 100i32
+                    let sum = out[k].to_i32() + add
+                    if sum > 32767i32 { sum = 32767i32 }
+                    if sum < -32768i32 { sum = -32768i32 }
+                    out[k] = sum.to_i16()
+                    pos += 1u64
+                    k += 1u64
+                }
+                sb.voices[vi].pos = pos
+                if pos >= plen { sb.voices[vi].active = false }
+            }
+        }
+        vi += 1u64
+    }
+}
+
+/// Keeps the SDL audio queue topped up while enabled; safe to call when audio failed to open.
+pub fn audio_pump(mut sb: SoundBank, audio_ok: bool) needs { Sdl } {
+    if !audio_ok || !sb.enabled { return }
+    let guard: u32 = 0u32
+    while Sdl.audio_queued() < 2048u32 && guard < 8u32 {
+        guard += 1u32
+        let chunk = Vec.filled(AUDIO_CHUNK, 0i16)
+        mix_chunk(mut sb, mut chunk, AUDIO_CHUNK)
+        Sdl.audio_queue(chunk)
+    }
+}

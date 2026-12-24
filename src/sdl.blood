@@ -14,6 +14,7 @@ pub const KEY_ENTER: i32 = 13
 pub const KEY_TAB: i32 = 9
 pub const KEY_SPACE: i32 = 32
 pub const KEY_BACKSPACE: i32 = 8
+pub const KEY_E: i32 = 101
 pub const KEY_F1: i32 = 1073741882
 pub const KEY_F2: i32 = 1073741883
 pub const KEY_F3: i32 = 1073741884
