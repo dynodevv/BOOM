@@ -20,9 +20,9 @@ GitHub Releases ships ready-to-run archives for:
 
 | Platform | Archive | Requirements |
 | --- | --- | --- |
-| Linux x86-64 | `boom-0.1.0-linux-x86_64.tar.gz` | glibc 2.28+ x86-64. SDL2 is bundled. |
+| Linux x86-64 | `boom-0.1.0-linux-x86_64.tar.gz` | glibc 2.28+ x86-64. Baseline x86-64 build (no AVX2/AVX-512 required). SDL2 is bundled. |
 | macOS arm64 | `boom-0.1.0-macos-arm64.tar.gz` | Apple Silicon, macOS 15+. SDL2.framework is bundled. |
-| Windows x86-64 | `boom-0.1.0-windows-x86_64.zip` | Windows 10/11 x86-64. SDL2.dll is bundled. |
+| Windows x86-64 | `boom-0.1.0-windows-x86_64.zip` | Windows 10/11 x86-64. Baseline x86-64 build (no AVX2/AVX-512 required). SDL2.dll is bundled. |
 
 Each archive contains the game binary, `doom1.wad`, `README.md`, `LICENSE` (GPLv2), `NOTICE`,
 `SHAREWARE_NOTICE.txt`, `licenses/` (SDL2, Blood runtime and shareware-WAD notices), and the SDL2
