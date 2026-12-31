@@ -153,6 +153,14 @@ pub fn empty_map(name: str) -> Map {
 pub fn map_load(w: Wad, a: Assets, name: str) -> Map {
     let base = wad_find(w, name)
     if base < 0 { return empty_map(name) }
+    let required = ["THINGS", "LINEDEFS", "SIDEDEFS", "VERTEXES", "SEGS", "SSECTORS", "NODES", "SECTORS"]
+    let ri: i32 = 0i32
+    while ri < 8i32 {
+        let idx = base + 1i32 + ri
+        if idx < 0i32 || idx.to_u64() >= w.lumps.len() { return empty_map(name) }
+        if !name_eq_ci(w.lumps[idx.to_u64()].name, required[ri.to_u64()]) { return empty_map(name) }
+        ri += 1i32
+    }
     let m = empty_map(name)
 
     // Vertices.
@@ -197,6 +205,7 @@ pub fn map_load(w: Wad, a: Assets, name: str) -> Map {
         })
         si += 1
     }
+    if m.sectors.len() == 0u64 { return empty_map(name) }
 
     // SideDefs.
     let (sdoff, sdsize) = lump_at(w, base + 3)
@@ -209,7 +218,8 @@ pub fn map_load(w: Wad, a: Assets, name: str) -> Map {
         let topn = ascii_name(w.data, o + 4u64, 8u64)
         let botn = ascii_name(w.data, o + 12u64, 8u64)
         let midn = ascii_name(w.data, o + 20u64, 8u64)
-        let sec = rd_i16(w.data, o + 28u64)
+        let sec_raw = rd_i16(w.data, o + 28u64)
+        let sec = if sec_raw >= 0i32 && sec_raw.to_u64() < ns { sec_raw } else { 0i32 }
         m.sides.push(SideDef {
             sector: sec, texoff, rowoff,
             top: find_tex(a, topn), mid: find_tex(a, midn), bot: find_tex(a, botn),
@@ -228,8 +238,10 @@ pub fn map_load(w: Wad, a: Assets, name: str) -> Map {
         let fl = rd_u16(w.data, o + 4u64)
         let sp = rd_i16(w.data, o + 6u64)
         let tg = rd_i16(w.data, o + 8u64)
-        let sd1 = rd_i16(w.data, o + 10u64)
-        let sd2 = rd_i16(w.data, o + 12u64)
+        let sd1r = rd_i16(w.data, o + 10u64)
+        let sd2r = rd_i16(w.data, o + 12u64)
+        let sd1 = if sd1r >= 0i32 && sd1r.to_u64() < nsd { sd1r } else { -1i32 }
+        let sd2 = if sd2r >= 0i32 && sd2r.to_u64() < nsd { sd2r } else { -1i32 }
         let x1 = if a1 < nv { verts[a1].0 } else { 0.0 }
         let y1 = if a1 < nv { verts[a1].1 } else { 0.0 }
         let x2 = if a2 < nv { verts[a2].0 } else { 0.0 }
@@ -317,8 +329,12 @@ pub fn map_load(w: Wad, a: Assets, name: str) -> Map {
     if bmsize >= 8u64 {
         m.bmap_x = rd_i16(w.data, bmoff)
         m.bmap_y = rd_i16(w.data, bmoff + 2u64)
-        m.bmap_w = rd_i16(w.data, bmoff + 4u64)
-        m.bmap_h = rd_i16(w.data, bmoff + 6u64)
+        let bw = rd_i16(w.data, bmoff + 4u64)
+        let bh = rd_i16(w.data, bmoff + 6u64)
+        if bw >= 0i32 && bh >= 0i32 && bw <= 2048i32 && bh <= 2048i32 {
+            m.bmap_w = bw
+            m.bmap_h = bh
+        }
         let nsh = bmsize / 2u64
         let k: u64 = 0u64
         while k < nsh {
@@ -470,12 +486,16 @@ pub fn point_sector(m: Map, x: f64, y: f64) -> i32 {
     let guard: u32 = 0u32
     while node >= 0 && guard < 4096u32 {
         guard += 1u32
+        if node.to_u64() >= m.nodes.len() { return 0i32 }
         let n = m.nodes[node.to_u64()]
         let side = point_on_side(x, y, n.x, n.y, n.dx, n.dy)
         let child = if side == 0u32 { n.c0 } else { n.c1 }
         if (child & 32768u32) != 0u32 {
             let sub = child & 32767u32
-            if sub.to_u64() < m.subsectors.len() { return m.subsectors[sub.to_u64()].sector }
+            if sub.to_u64() < m.subsectors.len() {
+                let sec = m.subsectors[sub.to_u64()].sector
+                if sec >= 0i32 && sec.to_u64() < m.sectors.len() { return sec }
+            }
             return 0i32
         }
         node = child.to_i32()

@@ -558,8 +558,10 @@ pub fn sound_update_params(mut sb: SoundBank) {
 }
 
 fn mix_chunk(mut sb: SoundBank, mut out: Vec<i16>, frames: u64) {
+    let max_frames = out.len() / 2u64
+    let nframes = if frames > max_frames { max_frames } else { frames }
     let k: u64 = 0
-    while k < frames {
+    while k < nframes {
         let mut_l = out[k * 2u64].to_i32()
         let mut_r = out[k * 2u64 + 1u64].to_i32()
         let vi: u64 = 0

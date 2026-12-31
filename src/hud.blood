@@ -17,9 +17,10 @@ pub fn fill_box(mut fb: Vec<u32>, x: i32, y: i32, w: i32, h: i32, color: u32) {
     }
 }
 
-pub fn blit_patch(mut fb: Vec<u32>, a: Assets, p: PatchTex, x0: i32, y0: i32, level: u64) {
+pub fn blit_patch(mut fb: Vec<u32>, a: Assets, p: PatchTex, x0: i32, y0: i32, level_in: u64) {
     let pw = p.w.to_u64()
     let ph = p.h.to_u64()
+    let level = if level_in > 31u64 { 31u64 } else { level_in }
     let lut_base = level * 256u64
     let y: u64 = 0
     while y < ph {
@@ -630,7 +631,7 @@ fn wi_draw_el(mut fb: Vec<u32>, g: Game, a: Assets) {
 }
 
 fn wi_draw_on_lnode(mut fb: Vec<u32>, a: Assets, epsd: i32, n: i32, names: [str; 2], count: i32) {
-    if epsd < 0i32 || epsd > 2i32 { return }
+    if epsd < 0i32 || epsd > 2i32 || n < 0i32 || n > 8i32 { return }
     let lx = WI_LNODES[(epsd * 9i32 + n).to_u64() * 2u64]
     let ly = WI_LNODES[(epsd * 9i32 + n).to_u64() * 2u64 + 1u64]
     let i = 0i32
@@ -789,7 +790,7 @@ fn draw_victory(mut fb: Vec<u32>, g: Game, a: Assets) {
 }
 
 fn screen_blocks(g: Game) -> i32 {
-    g.screen_size + 3i32
+    clamp_i32(g.screen_size, 0i32, 8i32) + 3i32
 }
 
 /// Returns (view_w, view_h, window_x, window_y) matching R_ExecuteSetViewSize / R_InitBuffer.

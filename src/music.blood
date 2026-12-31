@@ -189,7 +189,9 @@ pub fn music_new(w: Wad) -> MusicPlayer {
         let k: u64 = 0
         let off = l.off.to_u64()
         let sz = l.size.to_u64()
-        while k < sz { genmidi.push(w.data[off + k]); k += 1u64 }
+        if off + sz <= w.data.len() {
+            while k < sz { genmidi.push(w.data[off + k]); k += 1u64 }
+        }
     }
     let slots = Vec.with_capacity<OplSlot>(18u64)
     let j: u64 = 0
@@ -284,6 +286,7 @@ fn music_parse(w: Wad, name: str, mut mp: MusicPlayer) {
     if lump.size < 16u32 { return }
     let off = lump.off.to_u64()
     let size = lump.size.to_u64()
+    if off + size > w.data.len() || off + 16u64 > w.data.len() { return }
     if !mus_is_magic(w.data, off) { return }
     let scorelen = rd_u16(w.data, off + 4u64).to_u64()
     let scorestart = rd_u16(w.data, off + 6u64).to_u64()
@@ -353,6 +356,7 @@ fn music_parse(w: Wad, name: str, mut mp: MusicPlayer) {
         } else {
             break
         }
+        if tick > 1000000000u64 { break }
         if mut_kind <= 4u8 {
             let at = (tick * 11025u64) / 140u64
             mp.events.push(MusEvent { at, kind: mut_kind, chan, a: mut_a, b: mut_bv })
@@ -368,6 +372,7 @@ fn music_parse(w: Wad, name: str, mut mp: MusicPlayer) {
                 delta = delta * 128u64 + (d & 127u8).to_u64()
                 if (d & 128u8) == 0u8 { done = true }
             }
+            if delta > 1000000000u64 || tick > 1000000000u64 - delta { break }
             tick += delta
         }
     }
@@ -1022,8 +1027,10 @@ fn music_event(mut mp: MusicPlayer, ev: MusEvent) {
 
 pub fn music_mix(mut mp: MusicPlayer, mut out: Vec<i16>, frames: u64) {
     if !mp.active { return }
+    let max_frames = out.len() / 2u64
+    let nframes = if frames > max_frames { max_frames } else { frames }
     let k = 0u64
-    while k < frames {
+    while k < nframes {
         while mp.pos < mp.events.len() && mp.elapsed >= mp.events[mp.pos].at {
             let ev = mp.events[mp.pos]
             music_event(mut mp, ev)

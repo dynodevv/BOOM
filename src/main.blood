@@ -150,16 +150,20 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             }
             if arg_after(args, "--cam") is .Some(cs) {
                 let parts = cs.split(",")
-                if parts.len() == 3u64 {
+                if parts.len() == 3u64 && map.sectors.len() > 0u64 {
                     let cx = std.num.parse_f64(parts[0u64]) ?? 0.0
                     let cy = std.num.parse_f64(parts[1u64]) ?? 0.0
                     let ca = std.num.parse_f64(parts[2u64]) ?? 0.0
-                    g.player.x = cx; g.player.y = cy
-                    g.player.angle = deg_to_rad(ca)
-                    let sec = point_sector(map, cx, cy)
-                    g.player.sector = sec
-                    g.player.z = map.sectors[sec.to_u64()].floor_now
-                    g.player.view_z = g.player.z + 41.0
+                    if map.lines.len() > 0u64 {
+                        g.player.x = cx; g.player.y = cy
+                        g.player.angle = deg_to_rad(ca)
+                        let sec = point_sector(map, cx, cy)
+                        if sec >= 0i32 && sec.to_u64() < map.sectors.len() {
+                            g.player.sector = sec
+                            g.player.z = map.sectors[sec.to_u64()].floor_now
+                            g.player.view_z = g.player.z + 41.0
+                        }
+                    }
                 }
             }
             if has_flag(args, "--god") { g.player.god = true }

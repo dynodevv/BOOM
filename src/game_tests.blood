@@ -1744,3 +1744,1190 @@ test "palette shifts use exact PLAYPAL rows and reverse-map duplicates" {
     assert fb2[0u64] == assets.pal_lut[256u64 + assets.pal_rev.lookup(0xFFFFFFFFu32).unwrap_or(0u8).to_u64()]
     }
 }
+
+// ---------------------------------------------------------------------------
+// Stress and integration coverage: full flows, rendering matrix, audio, WAD edges
+// ---------------------------------------------------------------------------
+
+fn test_trigger_map_exit(mut g: Game, mut m: Map) -> bool {
+    // Prefer the normal exit on maps that also have a secret exit (E1M3).
+    let pass: u32 = 0u32
+    while pass < 2u32 {
+        let i: u64 = 0u64
+        while i < m.lines.len() {
+            let sp = m.lines[i].special
+            let is_secret = sp == 51i32 || sp == 124i32
+            let is_normal = sp == 11i32 || sp == 52i32
+            if (pass == 0u32 && is_normal) || (pass == 1u32 && is_secret) {
+                if sp == 52i32 || sp == 124i32 {
+                    p_cross_special_line(mut g, mut m, i.to_i32(), 0i32, g.player.mo_idx)
+                } else {
+                    let _ = p_use_special_line(mut g, mut m, g.player.mo_idx, i.to_i32(), 0i32)
+                }
+                if g.exit_requested { return true }
+            }
+            i += 1u64
+        }
+        pass += 1u32
+    }
+    false
+}
+
+fn test_advance_intermission(mut g: Game, w: Wad, a: Assets, mut m: Map, max_guard: u32) -> u32 needs { std.sys.Fs } {
+    let guard: u32 = 0u32
+    let idle = input_empty()
+    while g.mode == MODE_INTER && guard < max_guard {
+        if (guard & 1u32) == 0u32 {
+            game_update(mut g, test_key(KEY_ENTER), w, a, mut m)
+        } else {
+            game_update(mut g, idle, w, a, mut m)
+        }
+        guard += 1u32
+    }
+    guard
+}
+
+fn test_render_frame(g: Game, w: Wad, a: Assets, m: Map) {
+    let fb = Vec.filled(64000u64, 0xFF000000u32)
+    let zbuf = Vec.filled(64000u64, 4000000000u32)
+    game_render(mut fb, mut zbuf, g, w, a, m)
+}
+
+test "full E1M1 through E1M8 chain with accelerated intermissions and finale return" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    let names = ["E1M1", "E1M2", "E1M3", "E1M4", "E1M5", "E1M6", "E1M7", "E1M8"]
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    let out = Vec.filled(1024u64, 0i16)
+    let mi: i32 = 1i32
+    while mi < 8i32 {
+        assert g.mode == MODE_PLAY
+        assert g.level == names[(mi - 1i32).to_u64()]
+        assert g.player.mo_idx >= 0i32
+        g.player.god = true
+        // A few real gameplay ticks and a rendered frame on each map.
+        let walk = input_empty()
+        walk.forward = 1.0
+        walk.run = true
+        let t: u32 = 0u32
+        while t < 4u32 {
+            game_update(mut g, walk, wad, assets, mut map)
+            t += 1u32
+        }
+        test_render_frame(g, wad, assets, map)
+        assert test_trigger_map_exit(mut g, mut map)
+        game_update(mut g, input_empty(), wad, assets, mut map)
+        assert g.mode == MODE_INTER
+        let _ = music_mix(mut g.snd.music, mut out, 512u64)
+        test_render_frame(g, wad, assets, map)
+        game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+        test_render_frame(g, wad, assets, map)
+        let guard = test_advance_intermission(mut g, wad, assets, mut map, 2500u32)
+        assert guard < 2500u32
+        assert g.mode == MODE_PLAY
+        mi += 1i32
+    }
+    assert g.level == "E1M8"
+    assert g.mode == MODE_PLAY
+    g.player.god = true
+    // E1M8 finale: direct finish (the boss floor lowering is covered elsewhere).
+    game_start_level(mut g, wad, assets, mut map, "E1M8", 2i32, false)
+    test_render_frame(g, wad, assets, map)
+    finish_level(mut g, wad, assets, mut map)
+    assert g.mode == MODE_VICTORY
+    assert g.snd.music.last_played == "D_VICTOR"
+    test_render_frame(g, wad, assets, map)
+    let idle = input_empty()
+    let vg: u32 = 0u32
+    while g.finale_stage == 0u8 && vg < 4000u32 {
+        game_update(mut g, idle, wad, assets, mut map)
+        if vg == 100u32 { test_render_frame(g, wad, assets, map) }
+        vg += 1u32
+    }
+    assert g.finale_stage == 1u8
+    assert g.mode == MODE_VICTORY
+    test_render_frame(g, wad, assets, map)
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.mode == MODE_TITLE
+    assert g.snd.music.last_played == "D_INTROA"
+    test_render_frame(g, wad, assets, map)
+    }
+}
+
+test "death and respawn through real mobj damaging and use key, repeated cycles" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    let idle = input_empty()
+    let cycle: u32 = 0u32
+    while cycle < 4u32 {
+        let mi = g.player.mo_idx
+        assert mi >= 0i32 && mi.to_u64() < g.mobjs.len()
+        p_damage_mobj(mut g, mut map, mi, -1i32, mi, 100000i32)
+        assert g.player.dead
+        assert g.player.player_state == 1u8
+        assert g.player.health == 0i32
+        let t: u32 = 0u32
+        while t < 5u32 {
+            game_update(mut g, idle, wad, assets, mut map)
+            t += 1u32
+        }
+        test_render_frame(g, wad, assets, map)
+        let use = input_empty()
+        use.use_edge = true
+        game_update(mut g, use, wad, assets, mut map)
+        assert g.player.player_state == 2u8
+        game_update(mut g, idle, wad, assets, mut map)
+        assert g.mode == MODE_PLAY
+        assert !g.player.dead
+        assert g.player.player_state == 0u8
+        assert g.player.health == 100i32
+        assert g.player.ammo[0u64] == 50i32
+        assert g.level == "E1M1"
+        assert g.player.mo_idx >= 0i32
+        test_render_frame(g, wad, assets, map)
+        cycle += 1u32
+    }
+    // Legacy death-screen path also reloads on Enter.
+    g.player.dead = true
+    g.player.health = 0i32
+    g.mode = MODE_DEAD
+    g.dead_tics = 0i32
+    test_render_frame(g, wad, assets, map)
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.mode == MODE_PLAY
+    assert !g.player.dead
+    assert g.player.health == 100i32
+    }
+}
+
+test "title attract loop advances through credits, demos and title pages automatically" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    let idle = input_empty()
+    let esc = test_key(KEY_ESC)
+    let t: u32 = 0u32
+    while t < 169u32 {
+        game_update(mut g, idle, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.mode == MODE_TITLE && g.attract_page == 0u8
+    test_render_frame(g, wad, assets, map)
+    game_update(mut g, idle, wad, assets, mut map)
+    assert g.mode == MODE_PLAY && g.attract_demo && g.level == "E1M5"
+    test_render_frame(g, wad, assets, map)
+    game_update(mut g, esc, wad, assets, mut map)
+    assert g.mode == MODE_TITLE && g.attract_page == 1u8
+    test_render_frame(g, wad, assets, map)
+    t = 0u32
+    while t < 199u32 {
+        game_update(mut g, idle, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.mode == MODE_TITLE && g.attract_page == 1u8
+    game_update(mut g, idle, wad, assets, mut map)
+    assert g.mode == MODE_PLAY && g.attract_demo && g.level == "E1M3"
+    game_update(mut g, esc, wad, assets, mut map)
+    assert g.mode == MODE_TITLE && g.attract_page == 2u8
+    test_render_frame(g, wad, assets, map)
+    t = 0u32
+    while t < 200u32 {
+        game_update(mut g, idle, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.mode == MODE_PLAY && g.attract_demo && g.level == "E1M7"
+    test_render_frame(g, wad, assets, map)
+    game_update(mut g, esc, wad, assets, mut map)
+    assert g.mode == MODE_TITLE && g.attract_page == 0u8
+    t = 0u32
+    while t < 170u32 {
+        game_update(mut g, idle, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.mode == MODE_PLAY && g.attract_demo && g.level == "E1M5"
+    }
+}
+
+test "rendering matrix covers menus, help, automap, all screen sizes, weapons, intermission and victory" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    // Title pages and every menu page incl. options/messages.
+    g.mode = MODE_TITLE
+    g.attract_page = 0u8
+    let mp: u8 = 0u8
+    while mp < 6u8 {
+        g.menu_page = mp
+        g.menu_sel = if mp == 1u8 { 4i32 } else if mp == 2u8 { 2i32 } else if mp == 4u8 { 7i32 } else { 0i32 }
+        g.menu_msg = "TEST MESSAGE LINE\nSECOND LINE"
+        test_render_frame(g, wad, assets, map)
+        mp += 1u8
+    }
+    g.attract_page = 1u8
+    test_render_frame(g, wad, assets, map)
+    g.attract_page = 2u8
+    test_render_frame(g, wad, assets, map)
+    g.attract_page = 0u8
+    g.menu_page = 0u8
+    g.mode = MODE_HELP
+    g.help_page = 0u8
+    test_render_frame(g, wad, assets, map)
+    g.help_page = 1u8
+    test_render_frame(g, wad, assets, map)
+
+    // Play view at every screen size, automap, paused menus, dead screen, messages.
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    g.player.god = true
+    let ss: i32 = 0i32
+    while ss <= 8i32 {
+        g.screen_size = ss
+        g.mode = MODE_PLAY
+        g.paused = false
+        g.automap = false
+        g.show_messages = true
+        g.message = "RENDERING TEST MESSAGE"
+        g.message_tics = 100i32
+        test_render_frame(g, wad, assets, map)
+        g.automap = true
+        test_render_frame(g, wad, assets, map)
+        g.automap = false
+        g.paused = true
+        g.menu_page = 4u8
+        g.menu_sel = 7i32
+        test_render_frame(g, wad, assets, map)
+        g.paused = false
+        g.mode = MODE_DEAD
+        g.player.dead = true
+        g.player.health = 0i32
+        test_render_frame(g, wad, assets, map)
+        g.player.dead = false
+        g.player.health = 100i32
+        g.mode = MODE_PLAY
+        ss += 1i32
+    }
+
+    // Weapon slots and psprite drawing, including non-shareware slots.
+    let slots = [0i32, 1i32, 2i32, 3i32, 4i32, 5i32, 6i32, 7i32, 8i32]
+    let si: u64 = 0u64
+    while si < slots.len() {
+        let w = slots[si]
+        g.player.weapons = g.player.weapons | (1u32 << w.to_u32())
+        g.player.weapon = w
+        g.player.pending_weapon = -1i32
+        g.player.ammo = [200i32, 50i32, 300i32, 50i32]
+        g.player.health = 100i32
+        g.player.cmd_buttons = 1u32
+        p_setup_psprites(mut g, mut map)
+        test_render_frame(g, wad, assets, map)
+        let fire = input_empty()
+        fire.fire = true
+        let ft: u32 = 0u32
+        while ft < 70u32 {
+            game_update(mut g, fire, wad, assets, mut map)
+            ft += 1u32
+        }
+        test_render_frame(g, wad, assets, map)
+        si += 1u64
+    }
+
+    // Intermission stats / show-next-loc / no-state for every episode slot.
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    finish_level(mut g, wad, assets, mut map)
+    assert g.mode == MODE_INTER
+    let epsd: i32 = 0i32
+    while epsd <= 3i32 {
+        g.w_epsd = epsd
+        g.w_last = 2i32
+        g.w_next = 1i32
+        g.w_didsecret = true
+        g.inter_state = WI_STAT_STATCOUNT
+        g.inter_cnt_kills = 33i32
+        g.inter_cnt_items = 66i32
+        g.inter_cnt_secret = 100i32
+        g.inter_cnt_time = 12i32
+        g.inter_cnt_par = 30i32
+        test_render_frame(g, wad, assets, map)
+        g.inter_state = WI_STAT_SHOWNEXTLOC
+        test_render_frame(g, wad, assets, map)
+        g.inter_state = WI_STAT_NONE
+        test_render_frame(g, wad, assets, map)
+        epsd += 1i32
+    }
+    // Secret exit and E1M9 next-loc map paths.
+    g.w_epsd = 0i32
+    g.w_secretexit = true
+    g.w_last = 2i32
+    g.w_next = 8i32
+    g.inter_state = WI_STAT_SHOWNEXTLOC
+    test_render_frame(g, wad, assets, map)
+    g.w_last = 8i32
+    g.w_next = 3i32
+    g.w_didsecret = true
+    g.inter_state = WI_STAT_NONE
+    test_render_frame(g, wad, assets, map)
+    g.w_last = 2i32
+    g.w_next = 8i32
+    g.inter_state = WI_STAT_STATCOUNT
+    test_render_frame(g, wad, assets, map)
+
+    // Victory finale stage 0 and stage 1 at various scroll positions.
+    g.mode = MODE_VICTORY
+    g.finale_stage = 0u8
+    g.victory_tics = 0i32
+    test_render_frame(g, wad, assets, map)
+    g.victory_tics = 120i32
+    test_render_frame(g, wad, assets, map)
+    g.victory_tics = 6000i32
+    test_render_frame(g, wad, assets, map)
+    g.finale_stage = 1u8
+    g.victory_tics = 0i32
+    test_render_frame(g, wad, assets, map)
+    g.victory_tics = 300i32
+    test_render_frame(g, wad, assets, map)
+    }
+}
+
+
+
+
+test "secret exit full chain E1M3 to E1M9 to E1M4 through intermissions" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M3", 2i32, true)
+    let li: i64 = -1i64
+    let i: u64 = 0u64
+    while i < map.lines.len() {
+        if map.lines[i].special == 51i32 { li = i.to_i64() }
+        i += 1u64
+    }
+    assert li >= 0i64
+    let _ = p_use_special_line(mut g, mut map, g.player.mo_idx, li.to_i32(), 0i32)
+    assert g.exit_requested && g.secret_exit
+    game_update(mut g, input_empty(), wad, assets, mut map)
+    assert g.mode == MODE_INTER
+    assert g.next_map == "E1M9"
+    let guard = test_advance_intermission(mut g, wad, assets, mut map, 2500u32)
+    assert guard < 2500u32
+    assert g.mode == MODE_PLAY && g.level == "E1M9"
+    assert test_trigger_map_exit(mut g, mut map)
+    game_update(mut g, input_empty(), wad, assets, mut map)
+    assert g.mode == MODE_INTER
+    assert g.next_map == "E1M4"
+    let guard2 = test_advance_intermission(mut g, wad, assets, mut map, 2500u32)
+    assert guard2 < 2500u32
+    assert g.mode == MODE_PLAY && g.level == "E1M4"
+    test_render_frame(g, wad, assets, map)
+    }
+}
+
+test "all Episode 1 special lines trigger through DOOM special dispatch and simulate" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let names = ["E1M1", "E1M2", "E1M3", "E1M4", "E1M5", "E1M6", "E1M7", "E1M8", "E1M9"]
+    for nm in names {
+        let map = empty_map("")
+        let g = game_new(wad)
+        game_start_level(mut g, wad, assets, mut map, nm, 2i32, true)
+        g.player.god = true
+        g.player.health = 100i32
+        g.player.cards = [true, true, true, true, true, true]
+        g.player.keys = 7i32
+        // First play a short stretch with movement/fire/use inputs and rendering.
+        let inp = input_empty()
+        inp.forward = 1.0
+        inp.run = true
+        inp.fire = true
+        let pt: u32 = 0u32
+        while pt < 30u32 {
+            if g.mode == MODE_PLAY && !g.paused {
+                game_update(mut g, inp, wad, assets, mut map)
+            } else if g.mode == MODE_INTER {
+                game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+            } else {
+                game_update(mut g, input_empty(), wad, assets, mut map)
+            }
+            if (pt % 10u32) == 0u32 { test_render_frame(g, wad, assets, map) }
+            pt += 1u32
+        }
+        if g.mode != MODE_PLAY {
+            game_start_level(mut g, wad, assets, mut map, nm, 2i32, true)
+        }
+        g.player.god = true
+        g.player.health = 100i32
+        g.player.cards = [true, true, true, true, true, true]
+        g.player.keys = 7i32
+        // Trigger every special line independently through use / cross / shoot dispatch.
+        let i: u64 = 0u64
+        while i < map.lines.len() {
+            let sp = map.lines[i].special
+            if sp != 0i32 {
+                g.player.dead = false
+                g.player.player_state = 0u8
+                g.player.health = 100i32
+                g.player.god = true
+                g.player.attacker = -1i32
+                g.mode = MODE_PLAY
+                if sp == 24i32 || sp == 46i32 || sp == 47i32 {
+                    p_shoot_special_line(mut g, mut map, g.player.mo_idx, i.to_i32())
+                }
+                let _ = p_use_special_line(mut g, mut map, g.player.mo_idx, i.to_i32(), 0i32)
+                if sp == 124i32 {
+                    let _ = p_use_special_line(mut g, mut map, g.player.mo_idx, i.to_i32(), 1i32)
+                }
+                p_cross_special_line(mut g, mut map, i.to_i32(), 0i32, g.player.mo_idx)
+                let t: u32 = 0u32
+                while t < 3u32 {
+                    doom_run_thinkers(mut g, mut map)
+                    p_update_specials(mut g, mut map)
+                    t += 1u32
+                }
+                g.exit_requested = false
+                g.exit_delay = 0i32
+                g.secret_exit = false
+                if g.mode != MODE_PLAY { g.mode = MODE_PLAY }
+            }
+            i += 1u64
+        }
+        let t2: u32 = 0u32
+        while t2 < 300u32 {
+            doom_run_thinkers(mut g, mut map)
+            p_update_specials(mut g, mut map)
+            t2 += 1u32
+        }
+        game_start_level(mut g, wad, assets, mut map, nm, 2i32, true)
+        g.mode = MODE_PLAY
+    }
+    }
+}
+
+test "every DOOM mobj kind spawns, activates, fights and dies without trapping" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    g.player.god = true
+    g.player.health = 100i32
+    let kind: i32 = 1i32
+    while kind < DOOM_NUMMOBJTYPES.to_i32() {
+        let offx = ((kind % 5i32) - 2i32).to_i64() * 24i64 * 65536i64
+        let offy = (((kind / 5i32) % 5i32) - 2i32).to_i64() * 24i64 * 65536i64
+        let sx = g.player.fx + offx
+        let sy = g.player.fy + offy
+        let idx = p_spawn_mobj(mut g, map, sx, sy, ONFLOORZ, kind)
+        let info = MOBJINFO[kind.to_u64()]
+        let target = g.player.mo_idx
+        if idx >= 0i32 && idx.to_u64() < g.mobjs.len() {
+            g.mobjs[idx.to_u64()].target = target
+            let tgt = g.mobjs[target.to_u64()]
+            g.mobjs[idx.to_u64()].angle = fixed_vec_angle_bam(tgt.x - g.mobjs[idx.to_u64()].x, tgt.y - g.mobjs[idx.to_u64()].y)
+            if info.seestate != S_NULL && kind != MT_PLAYER {
+                let _ = p_set_mobj_state(mut g, mut map, idx, info.seestate)
+            }
+        }
+        let t: u32 = 0u32
+        while t < 40u32 {
+            g.exit_requested = false
+            g.mode = MODE_PLAY
+            g.player.god = true
+            g.player.health = 100i32
+            g.player.dead = false
+            g.player.player_state = 0u8
+            doom_run_thinkers(mut g, mut map)
+            p_update_specials(mut g, mut map)
+            t += 1u32
+        }
+        if idx >= 0i32 && idx.to_u64() < g.mobjs.len() && g.mobjs[idx.to_u64()].exists {
+            p_damage_mobj(mut g, mut map, idx, g.player.mo_idx, g.player.mo_idx, 100000i32)
+        }
+        let t2: u32 = 0u32
+        while t2 < 20u32 {
+            g.exit_requested = false
+            g.mode = MODE_PLAY
+            g.player.god = true
+            g.player.health = 100i32
+            g.player.dead = false
+            g.player.player_state = 0u8
+            doom_run_thinkers(mut g, mut map)
+            p_update_specials(mut g, mut map)
+            t2 += 1u32
+        }
+        g.exit_requested = false
+        g.secret_exit = false
+        g.mode = MODE_PLAY
+        kind += 1i32
+    }
+    test_render_frame(g, wad, assets, map)
+    }
+}
+
+test "E1M5 pistol auto-fire ray traversal does not hang (blockmap guard regression)" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M5", 2i32, true)
+    g.player.god = true
+    let inp = input_empty()
+    inp.forward = 1.0
+    inp.run = true
+    inp.fire = true
+    let t: u32 = 0u32
+    while t < 250u32 {
+        game_update(mut g, inp, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.mode == MODE_PLAY
+    assert g.player.ammo[0u64] < 50i32
+    assert g.player.x < -250.0
+    test_render_frame(g, wad, assets, map)
+    }
+}
+
+test "empty list of music voices resets, long playback, transitions and short buffers" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let sb = sound_load(wad)
+    let out = Vec.filled(2048u64, 0i16)
+    music_start(mut sb, wad, "D_INTER")
+    assert sb.music.active
+    let t: u64 = 0u64
+    while t < 1100u64 {
+        music_mix(mut sb.music, mut out, 1024u64)
+        assert sb.music.free_voices.len() + sb.music.alloced.len() == 9u64
+        if (t % 100u64) == 0u64 { assert sb.music.active }
+        t += 1u64
+    }
+    let songs = ["D_E1M1", "D_E1M2", "D_E1M3", "D_E1M4", "D_E1M5", "D_INTRO", "D_INTER", "D_VICTOR"]
+    let cycle: u32 = 0u32
+    while cycle < 12u32 {
+        let si: u64 = 0u64
+        while si < songs.len() {
+            music_start(mut sb, wad, songs[si])
+            let k: u32 = 0u32
+            while k < 20u32 {
+                music_mix(mut sb.music, mut out, 1024u64)
+                k += 1u32
+            }
+            assert sb.music.free_voices.len() + sb.music.alloced.len() == 9u64
+            si += 1u64
+        }
+        cycle += 1u32
+    }
+    // Fill all 8 SFX voices and exercise voice stealing for every sound name.
+    let c2: u32 = 0u32
+    while c2 < 8u32 {
+        let si2: u64 = 1u64
+        while si2 < SFX_NAMES.len() {
+            sound_play(mut sb, SFX_NAMES[si2])
+            mix_chunk(mut sb, mut out, 1024u64)
+            si2 += 1u64
+        }
+        c2 += 1u32
+    }
+    // Output shorter than requested frames must not trap.
+    let tiny = Vec.filled(8u64, 0i16)
+    music_start(mut sb, wad, "D_INTRO")
+    music_mix(mut sb.music, mut tiny, 512u64)
+    sound_play(mut sb, "PISTOL")
+    mix_chunk(mut sb, mut tiny, 512u64)
+    music_stop(mut sb)
+    assert !sb.music.active
+    assert sb.music.free_voices.len() == 9u64
+    }
+}
+
+test "demo playback with periodic rendering and audio mixing for all three demos" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let lumps = ["DEMO1", "DEMO2", "DEMO3"]
+    let out = Vec.filled(1024u64, 0i16)
+    for lump in lumps {
+        let map = empty_map("")
+        let g = game_new(wad)
+        assert demo_start(mut g, wad, assets, mut map, lump)
+        let guard: u32 = 0u32
+        while g.demo_active && guard < 20000u32 {
+            let inp = demo_next_input(mut g)
+            if !g.demo_active { break }
+            game_update(mut g, inp, wad, assets, mut map)
+            guard += 1u32
+            if (guard % 250u32) == 0u32 {
+                let _ = music_mix(mut g.snd.music, mut out, 512u64)
+                mix_chunk(mut g.snd, mut out, 512u64)
+                test_render_frame(g, wad, assets, map)
+            }
+        }
+        assert !g.demo_active
+        assert g.mode == MODE_PLAY
+        test_render_frame(g, wad, assets, map)
+    }
+    }
+}
+
+
+fn test_wad_push_u32(mut v: Vec<u8>, x: u32) {
+    v.push((x & 255u32).to_u8())
+    v.push(((x >> 8u32) & 255u32).to_u8())
+    v.push(((x >> 16u32) & 255u32).to_u8())
+    v.push(((x >> 24u32) & 255u32).to_u8())
+}
+
+fn test_wad_push_name(mut v: Vec<u8>, name: str) {
+    let i: u64 = 0u64
+    while i < 8u64 {
+        if i < name.len() { v.push(name.byte(i)) } else { v.push(0u8) }
+        i += 1u64
+    }
+}
+
+fn test_wad_write(path: str, v: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, v)?
+}
+
+test "empty, marker-only and malformed WAD files do not trap in loading, game flow or rendering" {
+    provide { std.sys.SystemFs } {
+    // Valid PWAD with zero lumps.
+    let p_empty = "/tmp/opencode/boom_test_empty.wad"
+    let b = Vec.with_capacity<u8>(32u64)
+    b.push(80u8); b.push(87u8); b.push(65u8); b.push(68u8)
+    test_wad_push_u32(mut b, 0u32)
+    test_wad_push_u32(mut b, 12u32)
+    test_wad_write(p_empty, b)?
+    let w = wad_open(p_empty)?
+    assert w.lumps.len() == 0u64
+    let a = assets_load(w)
+    assert a.pal.len() == 256u64
+    assert a.light_lut.len() == 8192u64
+    assert a.textures.len() == 0u64
+    assert a.flats.len() == 0u64
+    assert a.sky_tex < 0i32
+    let sb = sound_load(w)
+    assert sb.samples.len() == 0u64
+    music_start(mut sb, w, "D_INTRO")
+    assert !sb.music.active
+    sound_play(mut sb, "PISTOL")
+    let out = Vec.filled(1024u64, 0i16)
+    mix_chunk(mut sb, mut out, 512u64)
+    music_mix(mut sb.music, mut out, 512u64)
+    let map = empty_map("")
+    let g = game_new(w)
+    assert g.mode == MODE_TITLE
+    test_render_frame(g, w, a, map)
+    game_update(mut g, test_key(KEY_ENTER), w, a, mut map)
+    game_update(mut g, test_key(KEY_ENTER), w, a, mut map)
+    game_update(mut g, test_key(KEY_ENTER), w, a, mut map)
+    assert g.mode == MODE_TITLE
+    assert !demo_start(mut g, w, a, mut map, "DEMO1")
+    game_start_level(mut g, w, a, mut map, "E1M1", 2i32, true)
+    assert g.mode == MODE_TITLE
+    assert map.sectors.len() == 0u64
+    test_render_frame(g, w, a, map)
+    // Every render mode must survive an empty map/assets set.
+    g.mode = MODE_HELP
+    test_render_frame(g, w, a, map)
+    g.mode = MODE_DEAD
+    test_render_frame(g, w, a, map)
+    g.mode = MODE_INTER
+    g.inter_state = WI_STAT_STATCOUNT
+    test_render_frame(g, w, a, map)
+    g.inter_state = WI_STAT_SHOWNEXTLOC
+    test_render_frame(g, w, a, map)
+    g.mode = MODE_VICTORY
+    g.finale_stage = 0u8
+    g.victory_tics = 100i32
+    test_render_frame(g, w, a, map)
+    g.finale_stage = 1u8
+    test_render_frame(g, w, a, map)
+    g.mode = MODE_PLAY
+    test_render_frame(g, w, a, map)
+    game_update(mut g, input_empty(), w, a, mut map)
+    test_render_frame(g, w, a, map)
+
+    // Map marker with an empty/truncated map lump sequence.
+    let p_map = "/tmp/opencode/boom_test_map.wad"
+    let bm = Vec.with_capacity<u8>(256u64)
+    bm.push(80u8); bm.push(87u8); bm.push(65u8); bm.push(68u8)
+    test_wad_push_u32(mut bm, 1u32)
+    test_wad_push_u32(mut bm, 12u32)
+    test_wad_push_u32(mut bm, 12u32)
+    test_wad_push_u32(mut bm, 0u32)
+    test_wad_push_name(mut bm, "E1M1")
+    test_wad_write(p_map, bm)?
+    let wm = wad_open(p_map)?
+    let am = assets_load(wm)
+    let mm = map_load(wm, am, "E1M1")
+    assert mm.sectors.len() == 0u64
+    let gm = game_new(wm)
+    game_start_level(mut gm, wm, am, mut mm, "E1M1", 2i32, true)
+    assert gm.mode == MODE_TITLE
+    test_render_frame(gm, wm, am, mm)
+
+    // Valid map marker names but zero-size map data.
+    let p_map2 = "/tmp/opencode/boom_test_map2.wad"
+    let names = ["E1M1", "THINGS", "LINEDEFS", "SIDEDEFS", "VERTEXES", "SEGS", "SSECTORS", "NODES", "SECTORS", "REJECT", "BLOCKMAP"]
+    let bm2 = Vec.with_capacity<u8>(256u64)
+    bm2.push(80u8); bm2.push(87u8); bm2.push(65u8); bm2.push(68u8)
+    test_wad_push_u32(mut bm2, 11u32)
+    test_wad_push_u32(mut bm2, 12u32)
+    let dir_end = 12u32 + 11u32 * 16u32
+    for nm in names {
+        test_wad_push_u32(mut bm2, dir_end)
+        test_wad_push_u32(mut bm2, 0u32)
+        test_wad_push_name(mut bm2, nm)
+    }
+    test_wad_write(p_map2, bm2)?
+    let wm2 = wad_open(p_map2)?
+    let am2 = assets_load(wm2)
+    let mm2 = map_load(wm2, am2, "E1M1")
+    assert mm2.sectors.len() == 0u64
+    let gm2 = game_new(wm2)
+    game_start_level(mut gm2, wm2, am2, mut mm2, "E1M1", 2i32, false)
+    assert gm2.mode == MODE_TITLE
+    test_render_frame(gm2, wm2, am2, mm2)
+
+    // Directory entry pointing past EOF must be rejected as malformed.
+    let p_bad = "/tmp/opencode/boom_test_bad.wad"
+    let bb = Vec.with_capacity<u8>(64u64)
+    bb.push(80u8); bb.push(87u8); bb.push(65u8); bb.push(68u8)
+    test_wad_push_u32(mut bb, 1u32)
+    test_wad_push_u32(mut bb, 12u32)
+    test_wad_push_u32(mut bb, 100u32)
+    test_wad_push_u32(mut bb, 16u32)
+    test_wad_push_name(mut bb, "BAD")
+    test_wad_write(p_bad, bb)?
+    let bad_rejected = try {
+        let _ = wad_open(p_bad)?
+        false
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => true,
+    }
+    assert bad_rejected
+    }
+}
+
+test "rapid repeated level transitions, resets and music changes stay consistent" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let names = ["E1M1", "E1M2", "E1M3", "E1M4", "E1M5", "E1M6", "E1M7", "E1M8", "E1M9"]
+    let map = empty_map("")
+    let g = game_new(wad)
+    let out = Vec.filled(1024u64, 0i16)
+    let cycle: u32 = 0u32
+    while cycle < 12u32 {
+        let nm = names[(cycle % 9u32).to_u64()]
+        let reset = (cycle % 2u32) == 0u32
+        game_start_level(mut g, wad, assets, mut map, nm, (cycle % 5u32).to_i32(), reset)
+        assert g.mode == MODE_PLAY
+        assert g.level == nm
+        g.player.god = true
+        g.player.health = 100i32
+        let t: u32 = 0u32
+        while t < 10u32 {
+            let inp = input_empty()
+            inp.forward = 1.0
+            inp.fire = true
+            game_update(mut g, inp, wad, assets, mut map)
+            let _ = music_mix(mut g.snd.music, mut out, 512u64)
+            mix_chunk(mut g.snd, mut out, 512u64)
+            t += 1u32
+        }
+        test_render_frame(g, wad, assets, map)
+        // Re-trigger level exit repeatedly through game flow.
+        if nm != "E1M8" && g.mode == MODE_PLAY {
+            let _ = test_trigger_map_exit(mut g, mut map)
+            game_update(mut g, input_empty(), wad, assets, mut map)
+            if g.mode == MODE_INTER {
+                let guard = test_advance_intermission(mut g, wad, assets, mut map, 2500u32)
+                assert guard < 2500u32
+            }
+        }
+        cycle += 1u32
+    }
+    // Missing map names must fall back to the title without corrupting a later valid start.
+    game_start_level(mut g, wad, assets, mut map, "NOPE", 2i32, true)
+    assert g.mode == MODE_TITLE
+    test_render_frame(g, wad, assets, map)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    assert g.mode == MODE_PLAY && g.level == "E1M1"
+    test_render_frame(g, wad, assets, map)
+    }
+}
+
+
+test "all special pickup mobj types can be touched and applied" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    let kind: i32 = 0i32
+    while kind < DOOM_NUMMOBJTYPES.to_i32() {
+        let info = MOBJINFO[kind.to_u64()]
+        if (info.flags & MF_SPECIAL) != 0u32 {
+            // Reset the player to a state where every pickup is accepted.
+            g.player.dead = false
+            g.player.player_state = 0u8
+            g.player.health = 50i32
+            g.player.armor = 0i32
+            g.player.armor_kind = 0i32
+            g.player.ammo = [0i32, 0i32, 0i32, 0i32]
+            g.player.max_ammo = [200i32, 50i32, 300i32, 50i32]
+            g.player.weapons = 3u32
+            g.player.weapon = W_PISTOL
+            g.player.pending_weapon = -1i32
+            g.player.keys = 0i32
+            g.player.backpack = false
+            g.player.berserk = false
+            g.player.comp_map = false
+            g.player.invuln = 0i32
+            g.player.light_amp = 0i32
+            g.player.powers = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+            g.player.cards = [false, false, false, false, false, false]
+            g.mode = MODE_PLAY
+            let mi = g.player.mo_idx
+            let idx = p_spawn_mobj(mut g, map, g.mobjs[mi.to_u64()].x, g.mobjs[mi.to_u64()].y, ONFLOORZ, kind)
+            p_touch_special_thing(mut g, map, idx, mi)
+            // Also exercise direct pickup via movement/check position.
+            if g.mobjs[idx.to_u64()].exists {
+                let _ = p_spawn_mobj(mut g, map, g.mobjs[mi.to_u64()].x, g.mobjs[mi.to_u64()].y, ONFLOORZ, kind)
+                let _ = p_try_move(mut g, mut map, mi, g.mobjs[mi.to_u64()].x, g.mobjs[mi.to_u64()].y)
+            }
+        }
+        kind += 1i32
+    }
+    test_render_frame(g, wad, assets, map)
+    }
+}
+
+test "all sector specials on all Episode 1 maps dispatch safely" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let names = ["E1M1", "E1M2", "E1M3", "E1M4", "E1M5", "E1M6", "E1M7", "E1M8", "E1M9"]
+    for nm in names {
+        let map = empty_map("")
+        let g = game_new(wad)
+        game_start_level(mut g, wad, assets, mut map, nm, 2i32, true)
+        let si: u64 = 0u64
+        while si < map.sectors.len() {
+            let sp = map.sectors[si].special
+            if sp != 0i32 {
+                let mi = g.player.mo_idx
+                assert mi >= 0i32
+                let sfx = to_fixed(map.sectors[si].floor_now)
+                g.player.god = false
+                g.player.health = 100i32
+                g.player.dead = false
+                g.player.player_state = 0u8
+                g.player.powers = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+                g.player.attacker = -1i32
+                g.player.sector = si.to_i32()
+                g.mode = MODE_PLAY
+                g.exit_requested = false
+                g.secret_exit = false
+                g.level_tics = 33u32
+                g.mobjs[mi.to_u64()].sec = si.to_i32()
+                g.mobjs[mi.to_u64()].z = sfx
+                g.mobjs[mi.to_u64()].floorz = sfx
+                g.mobjs[mi.to_u64()].momz = 0i64
+                doom_player_special(mut g, mut map)
+                g.exit_requested = false
+                g.mode = MODE_PLAY
+            }
+            si += 1u64
+        }
+        game_start_level(mut g, wad, assets, mut map, nm, 2i32, true)
+        let t: u32 = 0u32
+        while t < 40u32 {
+            game_update(mut g, input_empty(), wad, assets, mut map)
+            t += 1u32
+        }
+        test_render_frame(g, wad, assets, map)
+    }
+    }
+}
+
+test "cheat keys toggle god, noclip and full inventory safely" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    let c1 = ["i", "d", "d", "q", "d"]
+    for ch in c1 {
+        game_update(mut g, test_key(ch.byte(0u64).to_i32()), wad, assets, mut map)
+    }
+    assert g.player.god
+    let c2 = ["i", "d", "c", "l", "i", "p"]
+    for ch in c2 {
+        game_update(mut g, test_key(ch.byte(0u64).to_i32()), wad, assets, mut map)
+    }
+    assert g.player.noclip
+    let run = input_empty()
+    run.forward = 1.0
+    run.run = true
+    let t: u32 = 0u32
+    while t < 16u32 {
+        game_update(mut g, run, wad, assets, mut map)
+        t += 1u32
+    }
+    test_render_frame(g, wad, assets, map)
+    for ch in c2 {
+        game_update(mut g, test_key(ch.byte(0u64).to_i32()), wad, assets, mut map)
+    }
+    assert !g.player.noclip
+    let c3 = ["i", "d", "k", "f", "a"]
+    for ch in c3 {
+        game_update(mut g, test_key(ch.byte(0u64).to_i32()), wad, assets, mut map)
+    }
+    assert g.player.weapons == 511u32
+    assert g.player.keys == 7i32
+    assert g.player.ammo[0u64] == g.player.max_ammo[0u64]
+    test_render_frame(g, wad, assets, map)
+    }
+}
+
+test "deterministic random input fuzzing across play, pause, help, tabs, death and menus" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    let out = Vec.filled(1024u64, 0i16)
+    let keys = [KEY_ESC, KEY_TAB, KEY_F1, KEY_ENTER, KEY_SPACE, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, 49i32, 50i32, 51i32, 52i32, 53i32]
+    let seed: u64 = 0x123456789abcdef0u64
+    let t: u32 = 0u32
+    while t < 1800u32 {
+        let x = seed
+        let x1 = x ^ (x << 13u64)
+        let x2 = x1 ^ (x1 >> 7u64)
+        let x3 = x2 ^ (x2 << 17u64)
+        seed = x3
+        let inp = input_empty()
+        inp.forward = ((x3 & 3u64).to_i32() - 1i32).to_f64()
+        inp.strafe = (((x3 >> 2u64) & 3u64).to_i32() - 1i32).to_f64()
+        inp.turn = (((x3 >> 4u64) & 3u64).to_i32() - 1i32).to_f64() * 0.5
+        inp.fire = ((x3 >> 6u64) & 1u64) != 0u64
+        inp.use_edge = ((x3 >> 7u64) & 1u64) != 0u64
+        inp.run = ((x3 >> 8u64) & 1u64) != 0u64
+        if ((x3 >> 9u64) & 7u64) == 0u64 {
+            let ki = (x3 >> 12u64) % keys.len()
+            inp.keys[0u64] = keys[ki]
+            inp.nkeys = 1u32
+        }
+        game_update(mut g, inp, wad, assets, mut map)
+        if g.quit_app { g.quit_app = false }
+        if (t % 20u32) == 0u32 {
+            let _ = music_mix(mut g.snd.music, mut out, 512u64)
+            mix_chunk(mut g.snd, mut out, 512u64)
+        }
+        if (t % 100u32) == 0u32 {
+            let ss = ((x3 >> 16u64) % 9u64).to_i32()
+            if g.mode == MODE_PLAY || g.mode == MODE_DEAD { g.screen_size = ss }
+            test_render_frame(g, wad, assets, map)
+        }
+        if g.mode == MODE_VICTORY && g.finale_stage == 0u8 {
+            g.victory_tics = 5000i32
+        }
+        t += 1u32
+    }
+    test_render_frame(g, wad, assets, map)
+    }
+}
+
+
+test "malformed MUS and DMX sound lump contents do not trap" {
+    provide { std.sys.SystemFs } {
+    let path = "/tmp/opencode/boom_test_snd.wad"
+    let b = Vec.with_capacity<u8>(256u64)
+    b.push(80u8); b.push(87u8); b.push(65u8); b.push(68u8)
+    test_wad_push_u32(mut b, 2u32)
+    test_wad_push_u32(mut b, 12u32)
+    // Directory entry 1: D_BAD at offset 44, size 48.
+    test_wad_push_u32(mut b, 44u32)
+    test_wad_push_u32(mut b, 48u32)
+    test_wad_push_name(mut b, "D_BAD")
+    // Directory entry 2: DSBAD at offset 92, size 16.
+    test_wad_push_u32(mut b, 92u32)
+    test_wad_push_u32(mut b, 16u32)
+    test_wad_push_name(mut b, "DSBAD")
+    // MUS header with valid magic, huge score length and mid-lump score start.
+    b.push(77u8); b.push(85u8); b.push(83u8); b.push(26u8)
+    b.push(255u8); b.push(255u8) // scorelen 65535
+    b.push(16u8); b.push(0u8)   // scorestart 16
+    let hi: u64 = 8u64
+    while hi < 16u64 { b.push(0u8); hi += 1u64 }
+    // Pattern bytes: event + continuation delta bytes that overflow old tick math.
+    let pi: u64 = 0u64
+    while pi < 32u64 {
+        if pi == 0u64 { b.push(128u8) } else { b.push(255u8) }
+        pi += 1u64
+    }
+    // Malformed DMX header claiming a longer PCM body than the lump holds.
+    b.push(3u8); b.push(0u8)
+    b.push(17u8); b.push(43u8)
+    b.push(232u8); b.push(3u8); b.push(0u8); b.push(0u8)
+    let di: u64 = 0u64
+    while di < 8u64 { b.push(0u8); di += 1u64 }
+    test_wad_write(path, b)?
+    let w = wad_open(path)?
+    let sb = sound_load(w)
+    assert sb.samples.len() == 0u64
+    music_start(mut sb, w, "D_BAD")
+    let out = Vec.filled(1024u64, 0i16)
+    let t: u32 = 0u32
+    while t < 64u32 {
+        music_mix(mut sb.music, mut out, 512u64)
+        t += 1u32
+    }
+    music_stop(mut sb)
+    assert !sb.music.active
+    }
+}
+
+test "map with no player start falls back safely without stale player proxy" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = map_load(wad, assets, "E1M1")
+    map.things.clear()
+    let g = game_new(wad)
+    g.level = "E1M1"
+    g.episode = 1i32
+    g.mapnum = 1i32
+    g.difficulty = 2i32
+    g.mode = MODE_PLAY
+    doom_spawn_level(mut g, mut map, 2i32, true)
+    assert g.player.mo_idx == -1i32
+    test_render_frame(g, wad, assets, map)
+    let t: u32 = 0u32
+    while t < 20u32 {
+        let inp = input_empty()
+        inp.forward = 1.0
+        inp.fire = true
+        inp.use_edge = true
+        game_update(mut g, inp, wad, assets, mut map)
+        t += 1u32
+    }
+    test_render_frame(g, wad, assets, map)
+    // A later valid level start restores a live player proxy.
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    assert g.mode == MODE_PLAY
+    assert g.player.mo_idx >= 0i32
+    test_render_frame(g, wad, assets, map)
+    }
+}
+
+
+test "every DOOM action function executes safely on live mobjs and player state" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    g.player.god = true
+    g.player.health = 100i32
+    g.player.weapon = W_PISTOL
+    g.player.weapons = 63u32
+    g.player.ammo = [200i32, 50i32, 300i32, 50i32]
+    let act: u16 = 1u16
+    while act <= 74u16 {
+        g.mode = MODE_PLAY
+        g.exit_requested = false
+        g.secret_exit = false
+        g.player.god = true
+        g.player.health = 100i32
+        g.player.dead = false
+        g.player.player_state = 0u8
+        g.player.ammo = [200i32, 50i32, 300i32, 50i32]
+        g.player.weapon = W_PISTOL
+        g.player.pending_weapon = -1i32
+        g.player.cmd_buttons = 0u32
+        let mi = g.player.mo_idx
+        let idx = p_spawn_mobj(mut g, map, g.mobjs[mi.to_u64()].x + 40i64 * 65536i64, g.mobjs[mi.to_u64()].y, ONFLOORZ, MT_TROOP)
+        if idx >= 0i32 && idx.to_u64() < g.mobjs.len() {
+            g.mobjs[idx.to_u64()].target = mi
+            g.mobjs[idx.to_u64()].tracer = mi
+            g.mobjs[idx.to_u64()].health = 100i32
+            g.mobjs[idx.to_u64()].angle = fixed_vec_angle_bam(g.mobjs[mi.to_u64()].x - g.mobjs[idx.to_u64()].x, g.mobjs[mi.to_u64()].y - g.mobjs[idx.to_u64()].y)
+        }
+        g.brain_targets.clear()
+        g.brain_targets.push(mi)
+        g.brain_target_on = 0i32
+        g.brain_easy = 0i32
+        g.level_tics = 1u32
+        p_exec_action(mut g, mut map, idx, act)
+        let t: u32 = 0u32
+        while t < 3u32 {
+            doom_run_thinkers(mut g, mut map)
+            p_update_specials(mut g, mut map)
+            t += 1u32
+        }
+        g.exit_requested = false
+        g.secret_exit = false
+        g.mode = MODE_PLAY
+        act += 1u16
+    }
+    test_render_frame(g, wad, assets, map)
+    }
+}
+

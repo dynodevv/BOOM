@@ -206,7 +206,7 @@ fn a_vile_target(mut g: Game, mut m: Map, idx: i32) {
     if actor.target < 0i32 || actor.target.to_u64() >= g.mobjs.len() { return }
     a_face_target(mut g, idx)
     let tgt = g.mobjs[actor.target.to_u64()]
-    let fog = p_spawn_mobj(mut g, m, tgt.x, tgt.x, tgt.z, MT_FIRE)
+    let fog = p_spawn_mobj(mut g, m, tgt.x, tgt.y, tgt.z, MT_FIRE)
     g.mobjs[idx.to_u64()].tracer = fog
     g.mobjs[fog.to_u64()].target = idx
     g.mobjs[fog.to_u64()].tracer = actor.target
@@ -477,7 +477,9 @@ fn a_brain_spit(mut g: Game, mut m: Map, idx: i32) {
     let tics = g.mobjs[newmobj.to_u64()].tics
     if nm.momy != 0i64 && tics != 0i32 {
         let dy = targ.y - mo.y
-        g.mobjs[newmobj.to_u64()].reactiontime = ((dy / nm.momy) / tics.to_i64()).to_i32()
+        let r0 = (dy / nm.momy) / tics.to_i64()
+        let r = if r0 > 2147483647i64 { 2147483647i32 } else if r0 < -2147483648i64 { -2147483648i32 } else { r0.to_i32() }
+        g.mobjs[newmobj.to_u64()].reactiontime = r
     }
     en_snd_null(mut g, sfx_bospit)
 }

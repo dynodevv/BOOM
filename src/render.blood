@@ -95,7 +95,7 @@ fn draw_wall_region(
     win_y: i32,
     masked: bool,
 ) {
-    if tex_idx < 0 || z_hi <= z_lo || t <= 0.001 { return }
+    if tex_idx < 0 || tex_idx.to_u64() >= a.textures.len() || z_hi <= z_lo || t <= 0.001 { return }
     let tex = a.textures[tex_idx.to_u64()]
     let tw = tex.w.to_u64()
     if tw == 0u64 { return }
@@ -145,7 +145,7 @@ fn draw_plane_col(
     sector_light: i32,
     cam: Camera,
 ) {
-    if flat_idx < 0 || t_out <= 0.0 { return }
+    if flat_idx < 0 || flat_idx.to_u64() >= a.flats.len() || t_out <= 0.0 { return }
     let flat = a.flats[flat_idx.to_u64()]
     let dz = cam.z - z
     if dz == 0.0 { return }
@@ -188,6 +188,7 @@ fn draw_sky(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, cam: Camera) {
     let w = cam.view_w.to_u64()
     let x: u64 = 0
     let sky_i = a.sky_tex
+    let sky_ok = sky_i >= 0 && sky_i.to_u64() < a.textures.len()
     let dx = std.f64.cos(cam.angle)
     let dy = std.f64.sin(cam.angle)
     let px = dy
@@ -199,7 +200,7 @@ fn draw_sky(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, cam: Camera) {
         let rdx = dx + px * camx
         let rdy = dy + py * camx
         let y: u64 = 0
-        if sky_i >= 0 {
+        if sky_ok {
             let tex = a.textures[sky_i.to_u64()]
             let sw = tex.w.to_u64()
             let sh = tex.h.to_u64()
@@ -269,6 +270,17 @@ fn anim_lut(a: Assets, tic: u32, istex: bool) -> Vec<i32> {
 
 /// Renders sky, all wall/floor/ceiling columns, and depth. Sprites are drawn afterwards.
 pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam: Camera) {
+    if m.sectors.len() == 0u64 || cam.sector < 0i32 || cam.sector.to_u64() >= m.sectors.len() {
+        let px = 0u64
+        let n = fb.len()
+        let nz = zbuf.len()
+        while px < n {
+            if px < nz { zbuf[px] = 4000000000u32 }
+            fb[px] = 4278190080u32
+            px += 1u64
+        }
+        return
+    }
     draw_sky(mut fb, mut zbuf, a, cam)
     let flat_lut = anim_lut(a, cam.tic, false)
     let tex_lut = anim_lut(a, cam.tic, true)
@@ -323,7 +335,9 @@ pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam
             }
             let bli = best_line.to_u32()
             let os = other_side(m, bli, best_side)
-            let next_sec = if os >= 0 { m.sides[os.to_u64()].sector } else { -1i32 }
+            let mut_next = if os >= 0 && os.to_u64() < m.sides.len() { m.sides[os.to_u64()].sector } else { -1i32 }
+            if mut_next < 0i32 || mut_next.to_u64() >= m.sectors.len() { mut_next = -1i32 }
+            let next_sec = mut_next
             segs.push(ColSeg { sector: cur, t_in, t_out: best_t, line: best_line, cur_side: best_side, next_sec })
             if next_sec < 0 { break }
             let f = m.sectors[cur.to_u64()]
@@ -467,6 +481,7 @@ pub fn render_sprites(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, cam: Came
         let pi = find_sprite_code(a, sp.code, sp.frame, sp.rot)
         if pi < 0 { pi = find_sprite_code(a, sp.code, sp.frame, 0u8) }
         if pi < 0 { continue }
+        if pi.to_u64() >= a.sprites.len() { continue }
         let p = a.sprites[pi.to_u64()]
         let pw = p.w.to_i64()
         let ph = p.h.to_i64()

@@ -51,7 +51,9 @@ fn st_update_face_widget(mut g: Game) {
         }
     }
     if g.st_priority < 8i32 {
-        if g.player.damage_flash > 0i32 && g.player.attacker >= 0i32 && g.player.attacker != g.player.mo_idx {
+        let have_mo = g.player.mo_idx >= 0i32 && g.player.mo_idx.to_u64() < g.mobjs.len()
+        let have_atk = g.player.attacker >= 0i32 && g.player.attacker.to_u64() < g.mobjs.len()
+        if g.player.damage_flash > 0i32 && have_atk && have_mo && g.player.attacker != g.player.mo_idx {
             g.st_priority = 7i32
             let d = g.player.health - g.st_oldhealth
             if d > 20i32 {

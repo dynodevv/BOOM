@@ -124,7 +124,8 @@ pub fn to_fixed(v: f64) -> i64 {
 pub fn rad_to_bam(a: f64) -> u32 {
     let turns = a / 6.283185307179586
     let t = turns - std.f64.floor(turns)
-    (t * 4294967296.0 + 0.5).to_u64().to_u32() & 0xffffffffu32
+    let raw = (t * 4294967296.0 + 0.5).to_u64()
+    (raw & 0xffffffffu64).to_u32()
 }
 
 pub fn bam_to_rad(b: u32) -> f64 {
@@ -669,15 +670,49 @@ pub fn make_pickup(kind: u8, sub: u8, amount: i32, spr_name: str, count_item: bo
 /// Loads a map and populates all things. Keeps the player's inventory unless reset_inventory.
 pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, difficulty: i32, reset_inventory: bool) {
     m = map_load(w, a, name)
+    let diff = clamp_i32(difficulty, 0i32, 4i32)
+    let mut_ep = 1i32
+    let mut_mp = 1i32
+    let mut_idx = 1u8
+    if name.len() >= 4u64 {
+        let c3 = name.byte(3u64)
+        if c3 >= 48u8 && c3 <= 57u8 {
+            mut_idx = c3 - 48u8
+            mut_mp = mut_idx.to_i32()
+        }
+        if name.byte(0u64) == 'E' && name.byte(1u64) >= 48u8 && name.byte(1u64) <= 57u8 {
+            mut_ep = (name.byte(1u64) - 48u8).to_i32()
+        }
+    }
+    g.level = name.clone()
+    g.level_index = mut_idx
+    g.mapnum = mut_mp
+    g.episode = mut_ep
+    g.difficulty = diff
+    if m.sectors.len() == 0u64 || m.lines.len() == 0u64 {
+        g.mode = MODE_TITLE
+        g.paused = false
+        g.automap = false
+        g.exit_requested = false
+        g.exit_delay = 0i32
+        g.secret_exit = false
+        g.next_map = ""
+        g.inter_tics = 0i32
+        g.victory_tics = 0i32
+        g.demo_active = false
+        g.attract_demo = false
+        g.help_page = 0u8
+        g.menu_page = 0u8
+        g.menu_sel = 0i32
+        g.cheat_buf = ""
+        g.player.attacker = -1i32
+        g.player.mo_idx = -1i32
+        return
+    }
     // Vanilla S_Start kills all playing sounds at level start.
     sound_stop_all(mut g.snd)
     sound_clear_random(mut g.snd)
     g.enemies.clear(); g.pickups.clear(); g.props.clear(); g.projectiles.clear(); g.effects.clear(); g.movers.clear()
-    g.level = name.clone()
-    g.level_index = if name.len() >= 4u64 { (name.byte(3u64) - 48u8) } else { 1u8 }
-    g.mapnum = if name.len() >= 4u64 { (name.byte(3u64) - 48u8).to_i32() } else { 1i32 }
-    g.episode = if name.len() >= 4u64 && name.byte(0u64) == 'E' { (name.byte(1u64) - 48u8).to_i32() } else { 1i32 }
-    g.difficulty = difficulty
     g.level_tics = 0u32
     g.tic = 0u32
     g.kills = 0i32; g.items = 0i32; g.secrets = 0i32
@@ -715,7 +750,7 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
 
     // Skill bits from P_SpawnMapThing: ITYTD/HNTR use easy (bit 1), HMP uses medium (bit 2),
     // UV/Nightmare use hard (bit 4). Player starts are always spawned.
-    let skill_bit: u32 = if difficulty == 2i32 { 2u32 } else if difficulty >= 3i32 { 4u32 } else { 1u32 };
+    let skill_bit: u32 = if diff == 2i32 { 2u32 } else if diff >= 3i32 { 4u32 } else { 1u32 };
     // Spawn from THINGS.
     for th in m.things {
         let k = th.kind
@@ -723,16 +758,18 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
         if k != 1 && (th.flags & skill_bit) == 0u32 { continue }
         if k == 1 {
             let sec = point_sector(m, th.x, th.y)
-            let fh = m.sectors[sec.to_u64()].floor_h
-            if reset_inventory || g.level_tics == 0u32 {
-                g.player.x = th.x; g.player.y = th.y; g.player.angle = th.angle
-                g.player.bang = rad_to_bam(th.angle)
-                g.player.sector = sec; g.player.z = fh; g.player.vz = 0.0
-                g.player.fx = to_fixed(th.x); g.player.fy = to_fixed(th.y); g.player.fz = to_fixed(fh)
-                g.player.fmx = 0i64; g.player.fmy = 0i64; g.player.fmz = 0i64
-                g.player.view_height = 2686976i64; g.player.view_delta = 0i64
-                g.player.floor_z = fh; g.player.ceil_z = m.sectors[sec.to_u64()].ceil_h
-                g.player.view_z = fh + 41.0
+            if sec >= 0i32 && sec.to_u64() < m.sectors.len() {
+                let fh = m.sectors[sec.to_u64()].floor_h
+                if reset_inventory || g.level_tics == 0u32 {
+                    g.player.x = th.x; g.player.y = th.y; g.player.angle = th.angle
+                    g.player.bang = rad_to_bam(th.angle)
+                    g.player.sector = sec; g.player.z = fh; g.player.vz = 0.0
+                    g.player.fx = to_fixed(th.x); g.player.fy = to_fixed(th.y); g.player.fz = to_fixed(fh)
+                    g.player.fmx = 0i64; g.player.fmy = 0i64; g.player.fmz = 0i64
+                    g.player.view_height = 2686976i64; g.player.view_delta = 0i64
+                    g.player.floor_z = fh; g.player.ceil_z = m.sectors[sec.to_u64()].ceil_h
+                    g.player.view_z = fh + 41.0
+                }
             }
         } else if k == 3004 {
             spawn_enemy_ex(mut g, m, EK_ZOMBIE, th.x, th.y, th.angle, amb)
@@ -841,7 +878,7 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
     // Vanilla DOOM simulation state (mobjs, player proxy, psprites) for this level.
     // Legacy approximate arrays above are kept only for legacy unit tests/fallbacks;
     // their RNG draws are discarded by the P_ClearRandom inside doom_spawn_level.
-    doom_spawn_level(mut g, mut m, difficulty, reset_inventory)
+    doom_spawn_level(mut g, mut m, diff, reset_inventory)
     sound_game_update(mut g)
     let song = "D_${name}"
     music_start(mut g.snd, w, song)
@@ -2290,7 +2327,7 @@ priv fn try_pickups(mut g: Game, m: Map) {
             // P_TouchSpecialThing vertical test delta = special.z - player.z in [-8, height].
             let dx = f64_abs(p.x - pk.x)
             let dy = f64_abs(p.y - pk.y)
-            if dx < 36.0 && dy < 36.0 {
+            if dx < 36.0 && dy < 36.0 && pk.sec >= 0i32 && pk.sec.to_u64() < m.sectors.len() {
                 let pkz = m.sectors[pk.sec.to_u64()].floor_h
                 let delta = pkz - p.z
                 if delta <= 56.0 && delta >= -8.0 {
@@ -2351,7 +2388,8 @@ fn sector_effects(mut g: Game, mut m: Map) {
     // Falling, not all the way down yet?
     if p.fz != to_fixed(m.sectors[sec.to_u64()].floor_now) { return }
     // leveltime is 0-based in DOOM; g.level_tics is incremented at the start of the tic.
-    if ((g.level_tics - 1u32) & 31u32) != 0u32 { return }
+    let lt = if g.level_tics > 0u32 { g.level_tics - 1u32 } else { 0u32 }
+    if (lt & 31u32) != 0u32 { return }
     if sp == 5i32 { damage_player(mut g, 10i32, p.x, p.y) }
     else if sp == 7i32 { damage_player(mut g, 5i32, p.x, p.y) }
     else if sp == 4i32 || sp == 16i32 { damage_player(mut g, 20i32, p.x, p.y) }
@@ -2470,7 +2508,8 @@ pub fn finish_level(mut g: Game, w: Wad, a: Assets, mut m: Map) {
 
 fn key_hit(inp: Input, code: i32) -> bool {
     let i: u32 = 0u32
-    while i < inp.nkeys {
+    let nkeys = if inp.nkeys > 8u32 { 8u32 } else { inp.nkeys }
+    while i < nkeys {
         if inp.keys[i.to_u64()] == code { return true }
         i += 1u32
     }
@@ -2691,7 +2730,8 @@ fn apply_cheat_char(mut g: Game, ch: u8, w: Wad, a: Assets, mut m: Map) -> bool 
 
 fn apply_cheat_keys(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) -> bool {
     let i: u32 = 0u32
-    while i < inp.nkeys {
+    let nkeys = if inp.nkeys > 8u32 { 8u32 } else { inp.nkeys }
+    while i < nkeys {
         let k = inp.keys[i.to_u64()]
         let mut_lc = -1i32
         if k >= 97i32 && k <= 122i32 { mut_lc = k }
@@ -2744,8 +2784,9 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
     g.player = pp
 
     // Key-down actions (interactive play; demo inputs have no keys).
+    let nkeys0 = if inp.nkeys > 8u32 { 8u32 } else { inp.nkeys }
     let ki: u32 = 0u32
-    while ki < inp.nkeys {
+    while ki < nkeys0 {
         let k = inp.keys[ki.to_u64()]
         ki += 1u32
         if k == KEY_TAB {
@@ -2848,7 +2889,8 @@ fn doom_calc_height(mut g: Game, onground: bool) {
         g.player.view_z = (p.fz + p.view_height).to_f64() / 65536.0
         let _ = vz1
     } else {
-        let ang = (409u32 * (g.level_tics - 1u32)) & 8191u32
+        let lt = if g.level_tics > 0u32 { g.level_tics - 1u32 } else { 0u32 }
+        let ang = (409u32 * lt) & 8191u32
         let bob_off = fmul(bob / 2i64, doom_finesine(ang).to_i64())
         if g.player.player_state == 0u8 {
             g.player.view_height += g.player.view_delta
@@ -2876,7 +2918,7 @@ fn doom_player_special(mut g: Game, mut m: Map) {
     let floorz = to_fixed(m.sectors[sec.to_u64()].floor_now)
     if mo.z != floorz { return }
     let sp = m.sectors[sec.to_u64()].special
-    let lt = g.level_tics - 1u32
+    let lt = if g.level_tics > 0u32 { g.level_tics - 1u32 } else { 0u32 }
     if sp == 5i32 {
         if g.player.powers[3u64] == 0i32 && (lt & 31u32) == 0u32 { p_damage_mobj(mut g, mut m, mi, -1i32, -1i32, 10i32) }
     } else if sp == 7i32 {
@@ -3770,10 +3812,13 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) needs
     if g.mode == MODE_TITLE {
         let active = inp.nkeys > 0u32 || inp.fire || inp.use_edge || inp.mouse_left_down
         if g.attract_page != 0u8 {
-            if active || inp.quit { advance_attract(mut g, w, a, mut m); return }
-            g.tic += 1u32
+            if active || inp.quit {
+                advance_attract(mut g, w, a, mut m)
+                return
+            }
             g.page_tic -= 1i32
             if g.page_tic <= 0i32 { advance_attract(mut g, w, a, mut m) }
+            g.tic += 1u32
             return
         }
         g.tic += 1u32
@@ -3805,6 +3850,7 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) needs
                 let ep = g.episode
                 let mp = g.mapnum
                 game_start_level(mut g, w, a, mut m, nm, diff, true)
+                if g.mode != MODE_PLAY { return }
                 g.episode = ep; g.mapnum = mp
                 g.mode = MODE_PLAY
             }
@@ -3844,11 +3890,25 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) needs
         }
     } else if g.mode == MODE_VICTORY {
         g.victory_tics += 1i32
-        if g.finale_stage == 0u8 && g.episode == 1i32 {
+        let mut_leave = false
+        if g.finale_stage == 0u8 {
             if g.victory_tics > endscreen_text().len().to_i32() * 3i32 + 250i32 {
                 g.victory_tics = 0i32
                 g.finale_stage = 1u8
             }
+        } else if g.finale_stage == 1u8 {
+            if g.victory_tics > 250i32 || key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE) || inp.use_edge {
+                mut_leave = true
+            }
+        }
+        if key_hit(inp, KEY_ESC) { mut_leave = true }
+        if mut_leave {
+            g.mode = MODE_TITLE
+            g.menu_page = 0u8
+            g.menu_sel = 0i32
+            g.victory_tics = 0i32
+            g.finale_stage = 0u8
+            music_start(mut g.snd, w, "D_INTRO")
         }
     }
 }
@@ -3873,6 +3933,10 @@ pub fn demo_start(mut g: Game, w: Wad, a: Assets, mut m: Map, lump_name: str) ->
     if sk < 0i32 { sk = 0i32 }
     if sk > 4i32 { sk = 4i32 }
     game_start_level(mut g, w, a, mut m, mapname, sk, true)
+    if g.mode != MODE_PLAY {
+        g.demo_active = false
+        return false
+    }
     g.demo_active = true
     g.demo_data = move data
     g.demo_pos = 13u64

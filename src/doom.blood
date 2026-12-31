@@ -268,9 +268,11 @@ pub fn p_spawn_mobj(mut g: Game, m: Map, x: i64, y: i64, z: i64, kind: i32) -> i
     if mo.sec >= 0 && mo.sec.to_u64() < m.sectors.len() {
         mo.floorz = fx(m.sectors[mo.sec.to_u64()].floor_now)
         mo.ceilz = fx(m.sectors[mo.sec.to_u64()].ceil_now)
+    } else {
+        mo.sec = -1i32
+        mo.floorz = 0i64
+        mo.ceilz = 0i64
     }
-    mo.floorz = fx(m.sectors[mo.sec.to_u64()].floor_now)
-    mo.ceilz = fx(m.sectors[mo.sec.to_u64()].ceil_now)
     mo.dropoffz = mo.floorz
     if z == ONFLOORZ { mo.z = mo.floorz }
     else if z == ONCEILINGZ { mo.z = mo.ceilz - info.height }
@@ -295,6 +297,7 @@ pub fn p_set_mobj_state(mut g: Game, mut m: Map, idx: i32, st0: u16) -> bool {
     let st = st0
     let guard: u32 = 0u32
     while guard < 64u32 {
+        guard += 1u32
         if !g.mobjs[idx.to_u64()].exists { return false }
         if st == S_NULL {
             let mo = g.mobjs[idx.to_u64()]
@@ -437,10 +440,11 @@ pub fn box_on_line_side_fx(l: LineDef, bl: i64, br: i64, bt: i64, bb: i64) -> i3
 }
 
 fn line_opening_fx(m: Map, l: LineDef) -> (i64, i64, i64, bool) {
-    if l.s2 < 0i32 { return (0i64, 0i64, 0i64, true) }
+    if l.s2 < 0i32 || l.s1 < 0i32 { return (0i64, 0i64, 0i64, true) }
+    if l.s1.to_u64() >= m.sides.len() || l.s2.to_u64() >= m.sides.len() { return (0i64, 0i64, 0i64, true) }
     let fs = m.sides[l.s1.to_u64()].sector
     let bs = m.sides[l.s2.to_u64()].sector
-    if fs < 0i32 || bs < 0i32 { return (0i64, 0i64, 0i64, true) }
+    if fs < 0i32 || bs < 0i32 || fs.to_u64() >= m.sectors.len() || bs.to_u64() >= m.sectors.len() { return (0i64, 0i64, 0i64, true) }
     let f = m.sectors[fs.to_u64()]
     let b = m.sectors[bs.to_u64()]
     let fc = fx(f.ceil_now); let bc = fx(b.ceil_now)
@@ -706,6 +710,7 @@ fn mobj_slide_trace(m: Map, g: Game, idx: i32, x1_in: i64, y1_in: i64, tdx: i64,
     let mut_mapx = xt1; let mut_mapy = yt1
     let count: u32 = 0u32
     while count < 64u32 {
+        count += 1u32
         if mut_mapx >= 0i32 && mut_mapy >= 0i32 && mut_mapx < m.bmap_w && mut_mapy < m.bmap_h {
             add_block_line_intercepts(m, tr, mut_mapx, mut_mapy, mut seen, mut out)
         }
@@ -1366,7 +1371,11 @@ pub fn p_damage_mobj(mut g: Game, mut m: Map, target_idx: i32, inflictor_idx: i3
         }
         let health0 = g.player.health - mut_damage
         g.player.health = if health0 < 0i32 { 0i32 } else { health0 }
-        g.player.attacker = source_idx
+        if source_idx >= 0i32 && source_idx.to_u64() < g.mobjs.len() {
+            g.player.attacker = source_idx
+        } else {
+            g.player.attacker = -1i32
+        }
         g.player.damage_flash = clamp_i32(g.player.damage_flash + mut_damage, 0i32, 100i32)
     }
     let t1 = g.mobjs[target_idx.to_u64()]
@@ -1404,7 +1413,9 @@ pub fn p_damage_mobj(mut g: Game, mut m: Map, target_idx: i32, inflictor_idx: i3
 }
 
 pub fn p_kill_mobj(mut g: Game, mut m: Map, target_idx: i32, source_idx: i32) {
+    if target_idx < 0i32 || target_idx.to_u64() >= g.mobjs.len() { return }
     let t0 = g.mobjs[target_idx.to_u64()]
+    if !t0.exists { return }
     let info = MOBJINFO[t0.kind.to_u64()]
     let t1 = g.mobjs[target_idx.to_u64()]
     t1.flags &= ~(MF_SHOOTABLE | MF_FLOAT | MF_SKULLFLY)
@@ -1648,14 +1659,15 @@ fn p_shoot_hitline(mut g: Game, mut m: Map, it: Intercept, li: LineDef) -> bool 
     let y = g.shoot_trace_y + fmul(g.shoot_trace_dy, frac)
     let z = g.shootz + fmul(g.aimslope, fmul(frac, g.attackrange))
     let _ = src
+    if li.s1 < 0i32 || li.s1.to_u64() >= m.sides.len() { return false }
     let fs = m.sides[li.s1.to_u64()].sector
-    if fs >= 0i32 {
+    if fs >= 0i32 && fs.to_u64() < m.sectors.len() {
         let f = m.sectors[fs.to_u64()]
         if f.ceil_tex == SKY_FLAT {
             if z > fx(f.ceil_now) { return false }
-            if li.s2 >= 0i32 {
+            if li.s2 >= 0i32 && li.s2.to_u64() < m.sides.len() {
                 let bs = m.sides[li.s2.to_u64()].sector
-                if bs >= 0i32 && m.sectors[bs.to_u64()].ceil_tex == SKY_FLAT { return false }
+                if bs >= 0i32 && bs.to_u64() < m.sectors.len() && m.sectors[bs.to_u64()].ceil_tex == SKY_FLAT { return false }
             }
         }
     }
@@ -1759,6 +1771,7 @@ fn p_traverse(mut g: Game, mut m: Map, mode: i32, x1_in: i64, y1_in: i64, x2_in:
     let count: u32 = 0u32
     let _ = ystep; let _ = xstep
     while count < 64u32 {
+        count += 1u32
         add_block_line_intercepts(m, tr, mut_mapx, mut_mapy, mut seen, mut out)
         add_block_thing_intercepts(g, m, tr, mut_mapx, mut_mapy, mut out)
         if mut_mapx == xt2 && mut_mapy == yt2 { break }
@@ -2130,7 +2143,8 @@ pub fn p_exec_psprite_action(mut g: Game, mut m: Map, pos: i32, act: u16) {
         } else {
             g.player.attackdown = false
         }
-        let lt = (g.level_tics - 1u32).to_f64()
+        let lt64 = if g.level_tics > 0u32 { g.level_tics - 1u32 } else { 0u32 }
+        let lt = lt64.to_f64()
         let angle = (128.0 * lt).to_u32() & 8191u32
         let bob = g.player.bob
         g.player.psp_sx[0u64] = 65536i64 + fmul(bob, doom_finecosine(angle).to_i64())
@@ -2356,6 +2370,7 @@ fn p_cross_subsector_sight(mut g: Game, m: Map, num: i32) -> bool {
     let count = sub.count.to_u64()
     let k: u64 = 0u64
     while k < count {
+        if first + k >= m.segs.len() { break }
         let sg = m.segs[first + k]
         let li = sg.line.to_u64()
         k += 1u64
@@ -2402,7 +2417,8 @@ fn p_cross_subsector_sight(mut g: Game, m: Map, num: i32) -> bool {
     true
 }
 
-fn p_cross_bsp_node_sight(mut g: Game, m: Map, bspnum: i32) -> bool {
+fn p_cross_bsp_node_sight_d(mut g: Game, m: Map, bspnum: i32, depth: i32) -> bool {
+    if depth > 512i32 { return true }
     if (bspnum & 0x8000) != 0 {
         let sub = if bspnum == -1i32 { 0i32 } else { bspnum & (~0x8000) }
         return p_cross_subsector_sight(mut g, m, sub)
@@ -2414,11 +2430,11 @@ fn p_cross_bsp_node_sight(mut g: Game, m: Map, bspnum: i32) -> bool {
     let mut_side = p_divline_side(strace.x, strace.y, dl)
     if mut_side == 2i32 { mut_side = 0i32 }
     let child0 = if mut_side == 0i32 { nd.c0 } else { nd.c1 }
-    if !p_cross_bsp_node_sight(mut g, m, child0.to_i32()) { return false }
+    if !p_cross_bsp_node_sight_d(mut g, m, child0.to_i32(), depth + 1i32) { return false }
     let side2 = p_divline_side(g.sight_t2x, g.sight_t2y, dl)
     if mut_side == side2 { return true }
     let child1 = if mut_side == 0i32 { nd.c1 } else { nd.c0 }
-    p_cross_bsp_node_sight(mut g, m, child1.to_i32())
+    p_cross_bsp_node_sight_d(mut g, m, child1.to_i32(), depth + 1i32)
 }
 
 pub fn p_check_sight(m: Map, mut g: Game, t1i: i32, t2i: i32) -> bool {
@@ -2441,7 +2457,7 @@ pub fn p_check_sight(m: Map, mut g: Game, t1i: i32, t2i: i32) -> bool {
     g.sight_t2x = t2.x; g.sight_t2y = t2.y
     g.sight_dx = t2.x - t1.x; g.sight_dy = t2.y - t1.y
     if m.nodes.len() == 0u64 { return true }
-    p_cross_bsp_node_sight(mut g, m, (m.nodes.len() - 1u64).to_i32())
+    p_cross_bsp_node_sight_d(mut g, m, (m.nodes.len() - 1u64).to_i32(), 0i32)
 }
 
 // ---------------------------------------------------------------------------
@@ -2454,6 +2470,7 @@ pub const OPPOSITE: [i32; 9] = [4i32, 5i32, 6i32, 7i32, 0i32, 1i32, 2i32, 3i32, 
 pub const DIAGS: [i32; 4] = [3i32, 1i32, 5i32, 7i32]
 
 pub fn p_noise_alert(mut g: Game, m: Map, target_idx: i32, emitter_idx: i32) {
+    if emitter_idx < 0i32 || emitter_idx.to_u64() >= g.mobjs.len() { return }
     let em = g.mobjs[emitter_idx.to_u64()]
     g.sound_valid += 1u32
     let stamp = g.sound_valid
@@ -2463,6 +2480,7 @@ pub fn p_noise_alert(mut g: Game, m: Map, target_idx: i32, emitter_idx: i32) {
 fn p_recursive_sound(mut g: Game, m: Map, sec: i32, soundblocks: i32, target_idx: i32, stamp: u32) {
     if sec < 0i32 || sec.to_u64() >= m.sectors.len() { return }
     let si = sec.to_u64()
+    if si >= g.sound_stamp.len() || si >= g.sound_traversed.len() || si >= g.soundtarget.len() { return }
     if g.sound_stamp[si] == stamp && g.sound_traversed[si] <= soundblocks + 1i32 { return }
     g.sound_stamp[si] = stamp
     g.sound_traversed[si] = soundblocks + 1i32
@@ -3061,8 +3079,8 @@ pub fn p_exec_action(mut g: Game, mut m: Map, idx: i32, act: u16) {
 fn doom_thing_angle_bam(th: ThingSpawn) -> u32 {
     let degf = th.angle * 57.29577951308232
     let deg = (degf + 0.5).to_i32()
-    let q = deg / 45i32
-    (q.to_u32() << 29u32) & 0xffffffffu32
+    let q = (((deg % 360i32) + 360i32) % 360i32) / 45i32
+    ((q.to_u64() << 29u64) & 0xffffffffu64).to_u32()
 }
 
 pub fn doom_sync_player_proxy(mut g: Game, m: Map) {
@@ -3144,6 +3162,10 @@ fn find_mobjinfo_by_doomednum(kind: i32) -> i32 {
 
 /// P_SetupLevel thing spawning (P_SpawnMapThing order = THINGS lump order).
 pub fn doom_spawn_level(mut g: Game, mut m: Map, difficulty: i32, reset_inventory: bool) {
+    let diff = clamp_i32(difficulty, 0i32, 4i32)
+    g.difficulty = diff
+    g.player.mo_idx = -1i32
+    g.player.attacker = -1i32
     g.mobjs.clear()
     g.lights.clear()
     g.thinkers.clear()
@@ -3171,7 +3193,7 @@ pub fn doom_spawn_level(mut g: Game, mut m: Map, difficulty: i32, reset_inventor
     g.total_kills = 0i32; g.total_items = 0i32; g.total_secrets = 0i32
     g.kills = 0i32; g.items = 0i32; g.secrets = 0i32
     p_clear_random(mut g)
-    let bit = if difficulty == 0i32 || difficulty == 1i32 { 1u32 } else if difficulty == 4i32 { 4u32 } else { 1u32 << (difficulty - 1i32).to_u32() }
+    let bit = if diff == 0i32 || diff == 1i32 { 1u32 } else if diff == 4i32 { 4u32 } else { 1u32 << (diff - 1i32).to_u32() }
     let ti: u64 = 0
     while ti < m.things.len() {
         let th = m.things[ti]

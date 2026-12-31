@@ -344,7 +344,9 @@ priv fn update_enemies(mut g: Game, w: Wad, a: Assets, mut m: Map) {
                     if pdx * pdx + pdy * pdy > (e.radius + 14.0) * (e.radius + 14.0) {
                         moved = true
                         e.x = nx; e.y = ny; e.sec = nsec
-                        e.z = m.sectors[nsec.to_u64()].floor_now
+                        if nsec >= 0i32 && nsec.to_u64() < m.sectors.len() {
+                            e.z = m.sectors[nsec.to_u64()].floor_now
+                        }
                     }
                 }
                 if !moved {
@@ -437,6 +439,13 @@ priv fn update_projectiles(mut g: Game, w: Wad, a: Assets, mut m: Map) {
                 dead = true
             } else {
                 let ns = point_sector(m, nx, ny)
+                if ns < 0i32 || ns.to_u64() >= m.sectors.len() {
+                    dead = true
+                    spawn_effect(mut g, pr.x, pr.y, pr.z, "BAL1", 2u8, 4u8, 4i32, true)
+                    sound_play(mut g.snd, "FIRXPL")
+                    k = steps
+                    continue
+                }
                 let fh = m.sectors[ns.to_u64()].floor_now
                 let ch = m.sectors[ns.to_u64()].ceil_now
                 if pr.z <= fh + 1.0 || pr.z >= ch - 1.0 {
