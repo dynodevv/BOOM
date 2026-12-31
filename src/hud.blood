@@ -851,26 +851,30 @@ fn draw_view_border(mut fb: Vec<u32>, a: Assets, vw: u32, vh: u32, wx: i32, wy: 
 // Main render dispatch
 // ---------------------------------------------------------------------------
 
-pub fn game_render(mut fb: Vec<u32>, mut zbuf: Vec<u32>, g: Game, w: Wad, a: Assets, m: Map) {
+pub fn draw_menu_overlay(mut fb: Vec<u32>, g: Game, a: Assets) {
+    if g.menu_active || g.msg_active { draw_doom_menu(mut fb, g, a) }
+}
+
+fn game_render_inner(mut fb: Vec<u32>, mut zbuf: Vec<u32>, g: Game, w: Wad, a: Assets, m: Map, overlay: bool) {
     let _ = w
     if g.mode == MODE_TITLE {
         draw_title(mut fb, g, a)
-        if g.menu_active || g.msg_active { draw_doom_menu(mut fb, g, a) }
+        if overlay { draw_menu_overlay(mut fb, g, a) }
         return
     }
     if g.mode == MODE_HELP {
         draw_help(mut fb, g, a)
-        if g.menu_active || g.msg_active { draw_doom_menu(mut fb, g, a) }
+        if overlay { draw_menu_overlay(mut fb, g, a) }
         return
     }
     if g.mode == MODE_INTER {
         draw_intermission(mut fb, g, a)
-        if g.menu_active || g.msg_active { draw_doom_menu(mut fb, g, a) }
+        if overlay { draw_menu_overlay(mut fb, g, a) }
         return
     }
     if g.mode == MODE_VICTORY {
         draw_finale(mut fb, g, a)
-        if g.menu_active || g.msg_active { draw_doom_menu(mut fb, g, a) }
+        if overlay { draw_menu_overlay(mut fb, g, a) }
         return
     }
     // PLAY or DEAD
@@ -907,10 +911,18 @@ pub fn game_render(mut fb: Vec<u32>, mut zbuf: Vec<u32>, g: Game, w: Wad, a: Ass
         let px = if automap_on { (320i32 - 68i32) / 2i32 } else { wx + (vw.to_i32() - 68i32) / 2i32 }
         let _ = draw_ui(mut fb, a, "M_PAUSE", px, py)
     }
-    if g.menu_active || g.msg_active { draw_doom_menu(mut fb, g, a) }
     if g.mode == MODE_PLAY || g.mode == MODE_DEAD {
         apply_palette_shift(mut fb, a, st_palette_index(g))
     }
+    if overlay { draw_menu_overlay(mut fb, g, a) }
+}
+
+pub fn game_render(mut fb: Vec<u32>, mut zbuf: Vec<u32>, g: Game, w: Wad, a: Assets, m: Map) {
+    game_render_inner(mut fb, mut zbuf, g, w, a, m, true)
+}
+
+pub fn game_render_background(mut fb: Vec<u32>, mut zbuf: Vec<u32>, g: Game, w: Wad, a: Assets, m: Map) {
+    game_render_inner(mut fb, mut zbuf, g, w, a, m, false)
 }
 
 pub fn endscreen_text() -> str {

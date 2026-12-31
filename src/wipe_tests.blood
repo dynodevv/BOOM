@@ -64,3 +64,69 @@ test "main menu background autoplay starts behind the buttons" {
     assert g.level == "E1M1"
     }
 }
+
+test "menu UI stays static while only the background melts" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.menu_active && g.menu_page == MENU_MAIN
+    // Background-only render plus overlay matches the normal menu frame.
+    let bg = Vec.filled(64000u64, 0xFF000000u32)
+    let zbuf = Vec.filled(64000u64, 4000000000u32)
+    game_render_background(mut bg, mut zbuf, g, wad, assets, map)
+    let comp = Vec.filled(64000u64, 0u32)
+    wipe_copy_frame(mut comp, bg)
+    draw_menu_overlay(mut comp, g, assets)
+    let full = Vec.filled(64000u64, 0xFF000000u32)
+    game_render(mut full, mut zbuf, g, wad, assets, map)
+    let fi: u64 = 0u64
+    while fi < 64000u64 {
+        assert comp[fi] == full[fi]
+        fi += 1u64
+    }
+    // Render the opaque pixels of the menu overlay on a sentinel background.
+    let sentinel = 0xFF123456u32
+    let ui = Vec.filled(64000u64, sentinel)
+    draw_menu_overlay(mut ui, g, assets)
+    let ui_count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 64000u64 {
+        if ui[i] != sentinel { ui_count += 1u64 }
+        i += 1u64
+    }
+    assert ui_count > 0u64
+    // Melt between two solid backgrounds and overlay the menu every frame.
+    let start = Vec.filled(64000u64, 0xFF102030u32)
+    let end = Vec.filled(64000u64, 0xFFA0B0C0u32)
+    let w = wipe_new()
+    let gr = game_new(wad)
+    wipe_begin(mut w, mut gr, start, end)
+    let guard: u32 = 0u32
+    while w.active && guard < 200u32 {
+        let _ = wipe_advance(mut w, 1i32)
+        draw_menu_overlay(mut w.work, g, assets)
+        let p: u64 = 0u64
+        while p < 64000u64 {
+            if ui[p] != sentinel {
+                assert w.work[p] == ui[p]
+            }
+            p += 1u64
+        }
+        guard += 1u32
+    }
+    assert !w.active
+    // The background behind the menu still reaches the target frame.
+    let p2: u64 = 0u64
+    while p2 < 64000u64 {
+        if ui[p2] == sentinel {
+            assert w.work[p2] == 0xFFA0B0C0u32
+        }
+        p2 += 1u64
+    }
+    }
+}

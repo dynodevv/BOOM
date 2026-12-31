@@ -134,13 +134,14 @@ Still approximate or missing (not 1:1 yet):
   mapping, sprite rotations/mirroring/fuzz, weapon psprite projection, colormaps and palette shifts.
 - **HUD and screens** — vanilla-style menus, sound options, automap, save/load slots, status bar,
   messages, help, pause, death/respawn, intermission, finale, and vanilla falling-sand melt wipes
-  between gamestates. The title attract demos keep playing behind the main menu.
+  between gamestates. The title attract demos keep playing behind the main menu, and menu UI
+  stays static over the melt while only the background transitions.
 - **Persistent options and saves** — sound/music volume, screen size, sensitivity, messages,
   detail, gamma, quicksave slot and the six save slots live beside the executable (`boom.cfg` and
   `doomsav*.dsg`).
 - **Audio** — vanilla two-layer DMX stereo 8-channel SFX mixer with spatial attenuation/panning and
   an OPL2/GENMIDI MUS player for `D_E1M*`, `D_INTRO(A)`, `D_INTER` and `D_VICTOR`.
-- **Automation hooks** — headless simulation, screenshots, fixed camera, demo playback, and 74
+- **Automation hooks** — headless simulation, screenshots, fixed camera, demo playback, and 75
   tests.
 
 | | |
@@ -235,7 +236,7 @@ library is organized.
 ## Tests and checks
 
 ```sh
-blood test        # 74 tests; WAD-backed tests skip automatically when no IWAD is present
+blood test        # 75 tests; WAD-backed tests skip automatically when no IWAD is present
 blood check
 blood lint        # 0 findings
 ```

@@ -305,6 +305,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         while !g.quit_app {
             if wipe.active {
                 let _ = wipe_advance(mut wipe, 1i32)
+                draw_menu_overlay(mut wipe.work, g, assets)
                 Sdl.present(wipe.work)
                 audio_pump(mut g.snd, audio_ok)
             } else {
@@ -313,16 +314,18 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                 game_update(mut g, inp, wad, assets, mut map)
                 if g.quit_app { break }
                 audio_pump(mut g.snd, audio_ok)
-                game_render(mut fb, mut zbuf, g, wad, assets, map)
+                game_render_background(mut fb, mut zbuf, g, wad, assets, map)
                 let ws = wipe_state_for(g)
                 if ws >= 0i32 && ws != wipe_state {
                     wipe_state = ws
                     wipe_begin(mut wipe, mut g, prev_frame, fb)
                     wipe_copy_frame(mut prev_frame, fb)
                     let _ = wipe_advance(mut wipe, 1i32)
+                    draw_menu_overlay(mut wipe.work, g, assets)
                     Sdl.present(wipe.work)
                 } else {
                     wipe_copy_frame(mut prev_frame, fb)
+                    draw_menu_overlay(mut fb, g, assets)
                     Sdl.present(fb)
                 }
                 let want_mouse = g.mode == MODE_PLAY && !g.paused && !g.menu_active && !g.msg_active && !g.player.dead
