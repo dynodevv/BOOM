@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// BOOM - persistent options (default.cfg equivalent), stored beside the executable.
+namespace boom
+
+@derive(std.Json)
+pub struct BoomConfig {
+    pub magic: str
+    pub screen_size: i32
+    pub sensitivity: i32
+    pub show_messages: bool
+    pub detail_level: u8
+    pub gamma: i32
+    pub sfx_volume: i32
+    pub music_volume: i32
+    pub quick_save_slot: i32
+}
+
+pub fn game_file_path(dir: str, name: str) -> str {
+    if dir.len() == 0u64 { return name.clone() }
+    let last = dir.byte(dir.len() - 1u64)
+    if last == 47u8 || last == 92u8 { return "${dir}${name}" }
+    "${dir}/${name}"
+}
+
+pub fn config_path(g: Game) -> str {
+    game_file_path(g.data_dir, "boom.cfg")
+}
+
+pub fn config_save(g: Game) needs { std.sys.Fs } {
+    let cfg = BoomConfig {
+        magic: "BOOM-CFG-1",
+        screen_size: clamp_i32(g.screen_size, 0i32, 8i32),
+        sensitivity: clamp_i32(g.sensitivity, 0i32, 9i32),
+        show_messages: g.show_messages,
+        detail_level: if g.detail_level != 0u8 { 1u8 } else { 0u8 },
+        gamma: clamp_i32(g.gamma, 0i32, 4i32),
+        sfx_volume: clamp_i32(g.sfx_volume, 0i32, 15i32),
+        music_volume: clamp_i32(g.music_volume, 0i32, 15i32),
+        quick_save_slot: if g.quick_save_slot >= 0i32 && g.quick_save_slot < 6i32 { g.quick_save_slot } else { -1i32 },
+    }
+    let js = std.json.encode(cfg)
+    let b = std.text.into_bytes(js)
+    let bytes = std.bytes.Bytes.into_vec(move b)
+    try {
+        std.sys.Fs.write_atomic(config_path(g), bytes)?
+    } catch { std.sys.IoError { .. } => { let _ = 0i32 } }
+}
+
+pub fn config_load(mut g: Game) needs { std.sys.Fs } {
+    let path = config_path(g)
+    if !(std.sys.Fs.exists(path) ?? false) { return }
+    let data = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => { return } }
+    let js = try { std.text.from_utf8(data)? } catch { std.Malformed { .. } => { return } }
+    let cfg = try { std.json.decode<BoomConfig>(js)? } catch { std.json.Bad { .. } => { return } }
+    if cfg.magic != "BOOM-CFG-1" { return }
+    g.screen_size = clamp_i32(cfg.screen_size, 0i32, 8i32)
+    g.sensitivity = clamp_i32(cfg.sensitivity, 0i32, 9i32)
+    g.show_messages = cfg.show_messages
+    g.detail_level = if cfg.detail_level != 0u8 { 1u8 } else { 0u8 }
+    g.gamma = clamp_i32(cfg.gamma, 0i32, 4i32)
+    g.sfx_volume = clamp_i32(cfg.sfx_volume, 0i32, 15i32)
+    g.music_volume = clamp_i32(cfg.music_volume, 0i32, 15i32)
+    g.quick_save_slot = if cfg.quick_save_slot >= 0i32 && cfg.quick_save_slot < 6i32 { cfg.quick_save_slot } else { -1i32 }
+    sound_set_sfx_volume(mut g.snd, g.sfx_volume * 8i32)
+    sound_set_music_volume(mut g.snd, g.music_volume * 8i32)
+}

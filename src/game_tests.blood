@@ -16,6 +16,11 @@ fn test_key(k: i32) -> Input {
     inp
 }
 
+fn test_finish_attract_demo(mut g: Game, w: Wad, a: Assets, mut m: Map) needs { std.sys.Fs } {
+    g.demo_pos = g.demo_data.len()
+    game_update(mut g, input_empty(), w, a, mut m)
+}
+
 test "WAD, palette, textures, flats and sprites load" {
     provide { std.sys.SystemFs } {
     let path = ""
@@ -892,6 +897,11 @@ test "title screen attract loop starts DEMO1 after 170 tics" {
     assert g.level == "E1M5"
     let k = test_key(KEY_ESC)
     game_update(mut g, k, wad, assets, mut map)
+    assert g.mode == MODE_PLAY && g.attract_demo
+    assert g.menu_active && g.menu_page == MENU_MAIN
+    game_update(mut g, k, wad, assets, mut map)
+    assert g.mode == MODE_PLAY && g.attract_demo && !g.menu_active
+    test_finish_attract_demo(mut g, wad, assets, mut map)
     assert g.mode == MODE_TITLE
     assert g.attract_page == 1u8
     }
@@ -1049,7 +1059,7 @@ test "vanilla menu flow: episode before skill, nightmare confirm, shareware epis
     assert g.level_tics == lt && g.player.fx == lx
     // Quit prompt: n closes menu and stays in game, y on F10 quits.
     game_update(mut g, test_key(113i32), wad, assets, mut map) // q hotkey selects Quit
-    assert g.menu_sel == 6i32 && !g.msg_active
+    assert g.menu_sel == 5i32 && !g.msg_active
     game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
     assert g.msg_active && g.msg_text.contains("press y to quit")
     game_update(mut g, test_key(110i32), wad, assets, mut map)
@@ -1450,8 +1460,8 @@ test "attract loop page timers: CREDIT/HELP2 advance after 200 tics and finale t
         t += 1u32
     }
     assert g.mode == MODE_PLAY && g.attract_demo
-    // Abort demo with key -> CREDIT page.
-    game_update(mut g, test_key(KEY_ESC), wad, assets, mut map)
+    // Demo end -> CREDIT page, then advance 200 tics -> demo2.
+    test_finish_attract_demo(mut g, wad, assets, mut map)
     assert g.mode == MODE_TITLE && g.attract_page == 1u8
     t = 0u32
     while t < 199u32 {
@@ -1461,9 +1471,9 @@ test "attract loop page timers: CREDIT/HELP2 advance after 200 tics and finale t
     assert g.attract_page == 1u8
     game_update(mut g, empty, wad, assets, mut map)
     assert g.attract_demo && g.level == "E1M3"
-    // Abort demo2 -> HELP2 page, advance 200 tics -> demo3.
-    game_update(mut g, test_key(KEY_ESC), wad, assets, mut map)
-    assert g.attract_page == 2u8
+    // Demo2 end -> HELP2 page, advance 200 tics -> demo3.
+    test_finish_attract_demo(mut g, wad, assets, mut map)
+    assert g.mode == MODE_TITLE && g.attract_page == 2u8
     t = 0u32
     while t < 200u32 {
         game_update(mut g, empty, wad, assets, mut map)
@@ -1920,7 +1930,6 @@ test "title attract loop advances through credits, demos and title pages automat
     let map = empty_map("")
     let g = game_new(wad)
     let idle = input_empty()
-    let esc = test_key(KEY_ESC)
     let t: u32 = 0u32
     while t < 169u32 {
         game_update(mut g, idle, wad, assets, mut map)
@@ -1931,7 +1940,7 @@ test "title attract loop advances through credits, demos and title pages automat
     game_update(mut g, idle, wad, assets, mut map)
     assert g.mode == MODE_PLAY && g.attract_demo && g.level == "E1M5"
     test_render_frame(g, wad, assets, map)
-    game_update(mut g, esc, wad, assets, mut map)
+    test_finish_attract_demo(mut g, wad, assets, mut map)
     assert g.mode == MODE_TITLE && g.attract_page == 1u8
     test_render_frame(g, wad, assets, map)
     t = 0u32
@@ -1942,7 +1951,7 @@ test "title attract loop advances through credits, demos and title pages automat
     assert g.mode == MODE_TITLE && g.attract_page == 1u8
     game_update(mut g, idle, wad, assets, mut map)
     assert g.mode == MODE_PLAY && g.attract_demo && g.level == "E1M3"
-    game_update(mut g, esc, wad, assets, mut map)
+    test_finish_attract_demo(mut g, wad, assets, mut map)
     assert g.mode == MODE_TITLE && g.attract_page == 2u8
     test_render_frame(g, wad, assets, map)
     t = 0u32
@@ -1952,7 +1961,7 @@ test "title attract loop advances through credits, demos and title pages automat
     }
     assert g.mode == MODE_PLAY && g.attract_demo && g.level == "E1M7"
     test_render_frame(g, wad, assets, map)
-    game_update(mut g, esc, wad, assets, mut map)
+    test_finish_attract_demo(mut g, wad, assets, mut map)
     assert g.mode == MODE_TITLE && g.attract_page == 0u8
     t = 0u32
     while t < 170u32 {

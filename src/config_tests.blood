@@ -1,0 +1,49 @@
+namespace boom
+
+test "options and saves persist in the executable data directory" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let dir = "/tmp/opencode/boom_persist_test"
+    try { std.sys.Fs.create_dir(dir)? } catch { std.sys.IoError { .. } => { let _ = 0i32 } }
+    let g = game_new(wad)
+    g.data_dir = dir.clone()
+    g.screen_size = 4i32
+    g.sensitivity = 2i32
+    g.show_messages = false
+    g.detail_level = 1u8
+    g.gamma = 3i32
+    g.sfx_volume = 11i32
+    g.music_volume = 6i32
+    g.quick_save_slot = 2i32
+    config_save(g)
+    assert std.sys.Fs.exists("${dir}/boom.cfg") ?? false
+    let g2 = game_new(wad)
+    g2.data_dir = dir.clone()
+    config_load(mut g2)
+    assert g2.screen_size == 4i32
+    assert g2.sensitivity == 2i32
+    assert !g2.show_messages
+    assert g2.detail_level == 1u8
+    assert g2.gamma == 3i32
+    assert g2.sfx_volume == 11i32 && g2.music_volume == 6i32
+    assert g2.quick_save_slot == 2i32
+    assert g2.snd.sfx_volume == 88i32
+    assert g2.snd.music.cur_music_volume == 48i32
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    game_start_level(mut g2, wad, assets, mut map, "E1M1", 2i32, true)
+    g2.save_strings[3u64] = "PERSIST TEST"
+    assert save_slot_game(mut g2, map, wad, 3i32)
+    assert std.sys.Fs.exists("${dir}/doomsav3.dsg") ?? false
+    let g3 = game_new(wad)
+    g3.data_dir = dir.clone()
+    let map3 = empty_map("")
+    assert load_slot_game(mut g3, mut map3, wad, assets, 3i32)
+    assert g3.level == "E1M1"
+    assert g3.data_dir == dir
+    let _ = try { std.sys.Fs.remove("${dir}/boom.cfg")? } catch { std.sys.IoError { .. } => { let _ = 0i32 } }
+    let _ = try { std.sys.Fs.remove("${dir}/doomsav3.dsg")? } catch { std.sys.IoError { .. } => { let _ = 0i32 } }
+    }
+}

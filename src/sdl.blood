@@ -52,6 +52,7 @@ pub extern service Sdl {
     fn set_mouse(capture: i32) = "boom_sdl_set_mouse"
     fn ticks() -> u64 = "boom_sdl_ticks"
     fn delay(ms: u32) = "boom_sdl_delay"
+    fn base_path(mut out: [u8]) -> i32 = "boom_sdl_base_path"
     fn audio_open(freq: u32, samples: u32) -> i32 = "boom_sdl_audio_open"
     fn audio_queue(pcm: [i16]) -> i32 = "boom_sdl_audio_queue"
     fn audio_queued() -> u32 = "boom_sdl_audio_queued"

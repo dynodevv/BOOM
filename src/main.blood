@@ -109,6 +109,22 @@ fn poll_input(mouse_down: bool) -> (Input, bool) needs { Sdl } {
     (inp, md)
 }
 
+fn sdl_exe_dir() -> str needs { Sdl } {
+    let buf: [u8; 1024] = [0u8; 1024]
+    let n = Sdl.base_path(mut buf)
+    if n <= 0i32 { return "" }
+    let mut_len = if n.to_u64() >= 1024u64 { 1023u64 } else { n.to_u64() }
+    while mut_len > 0u64 {
+        let c = buf[mut_len - 1u64]
+        if c == 47u8 || c == 92u8 { mut_len -= 1u64 } else { break }
+    }
+    if mut_len == 0u64 { return "" }
+    let b = std.bytes.Bytes.with_capacity(mut_len)
+    let i: u64 = 0u64
+    while i < mut_len { b.push_byte(buf[i]); i += 1u64 }
+    b.to_str() ?? ""
+}
+
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     provide { Sdl } {
         let args = std.os.args()
@@ -270,6 +286,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             std.sys.Stdio.eprintln("BOOM: SDL init failed (is a display available?)")
             return 1u8
         }
+        g.data_dir = sdl_exe_dir()
+        config_load(mut g)
         let audio_ok = false
         if !has_flag(args, "--nosound") {
             audio_ok = Sdl.audio_open(AUDIO_RATE, 512u32) == 0
@@ -283,7 +301,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         let last = Sdl.ticks()
         let wipe = wipe_new()
         let prev_frame = Vec.filled(64000u64, 0u32)
-        let wipe_state = mode_wipe_state(g.mode)
+        let wipe_state = wipe_state_for(g)
         while !g.quit_app {
             if wipe.active {
                 let _ = wipe_advance(mut wipe, 1i32)
@@ -296,7 +314,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                 if g.quit_app { break }
                 audio_pump(mut g.snd, audio_ok)
                 game_render(mut fb, mut zbuf, g, wad, assets, map)
-                let ws = mode_wipe_state(g.mode)
+                let ws = wipe_state_for(g)
                 if ws >= 0i32 && ws != wipe_state {
                     wipe_state = ws
                     wipe_begin(mut wipe, mut g, prev_frame, fb)
@@ -323,6 +341,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             last = now
             let _ = last
         }
+        config_save(g)
         Sdl.audio_close()
         Sdl.shutdown()
     }

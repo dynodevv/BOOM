@@ -335,6 +335,7 @@ pub struct Game {
     pub save_char_index: i32
     pub save_old_string: str
     pub quick_save_slot: i32
+    pub data_dir: str
     pub gamma: i32
     pub sfx_volume: i32
     pub music_volume: i32
@@ -535,7 +536,7 @@ pub fn game_new(w: Wad) -> Game {
         menu_skull_count: 10i32, menu_which_skull: 0i32,
         save_strings: ["", "", "", "", "", ""], load_status: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
         save_string_enter: false, save_slot: 0i32, save_char_index: 0i32, save_old_string: "",
-        quick_save_slot: -1i32, gamma: 0i32, sfx_volume: 8i32, music_volume: 8i32,
+        quick_save_slot: -1i32, data_dir: "", gamma: 0i32, sfx_volume: 8i32, music_volume: 8i32,
         help_page: 0u8,
         show_messages: true, sensitivity: 5i32, detail_level: 0u8, screen_size: 7i32,
         pause_sel: 0i32, dead_sel: 0i32, dead_tics: 0i32, difficulty: 2i32,
@@ -723,6 +724,8 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
     g.paused = false
     g.menu_active = false
     g.msg_active = false
+    g.demo_active = false
+    g.attract_demo = false
     g.menu_page = MENU_MAIN
     g.menu_msg = ""
     g.help_page = 0u8
@@ -3144,7 +3147,7 @@ pub fn message_force(mut g: Game, text: str) {
 }
 
 fn menu_numitems(page: u8) -> i32 {
-    if page == MENU_MAIN { return 7i32 }
+    if page == MENU_MAIN { return 6i32 }
     if page == MENU_EPISODE { return 3i32 }
     if page == MENU_SKILL { return 5i32 }
     if page == MENU_READ1 || page == MENU_READ2 { return 1i32 }
@@ -3173,8 +3176,7 @@ fn menu_alpha(page: u8, idx: i32) -> u8 {
         if idx == 2i32 { return 108u8 } // l
         if idx == 3i32 { return 115u8 } // s
         if idx == 4i32 { return 114u8 } // r
-        if idx == 5i32 { return 97u8 } // a (autoplay)
-        if idx == 6i32 { return 113u8 } // q
+        if idx == 5i32 { return 113u8 } // q
     } else if page == MENU_EPISODE {
         if idx == 0i32 { return 107u8 } // k
         if idx == 1i32 || idx == 2i32 { return 116u8 } // t
@@ -3237,9 +3239,8 @@ fn menu_apply_volumes(mut g: Game) {
     let mv = clamp_i32(g.music_volume, 0i32, 15i32)
     g.sfx_volume = sv
     g.music_volume = mv
-    g.snd.sfx_volume = sv * 8i32
-    g.snd.music_volume = mv * 8i32
-    g.snd.music.cur_music_volume = mv * 8i32
+    sound_set_sfx_volume(mut g.snd, sv * 8i32)
+    sound_set_music_volume(mut g.snd, mv * 8i32)
 }
 
 fn quit_message_text(g: Game) -> str {
@@ -3298,10 +3299,6 @@ fn menu_action(mut g: Game, page: u8, idx: i32, w: Wad, a: Assets, mut m: Map) n
         } else if idx == 4i32 {
             menu_setup(mut g, MENU_READ1)
         } else if idx == 5i32 {
-            menu_clear(mut g)
-            g.attract_seq = 0i32
-            advance_attract(mut g, w, a, mut m)
-        } else if idx == 6i32 {
             let txt = quit_message_text(g)
             menu_start_message(mut g, txt, MSG_R_QUIT, true)
         }
@@ -3737,14 +3734,19 @@ pub fn debug_show_quit_message(mut g: Game) {
 }
 
 fn advance_attract(mut g: Game, w: Wad, a: Assets, mut m: Map) {
+    let keep_menu = g.menu_active
+    let keep_page = g.menu_page
+    let keep_sel = g.menu_sel
     g.attract_demo = false
     g.attract_seq = (g.attract_seq + 1i32) % 6i32
     g.mode = MODE_TITLE
     g.paused = false
-    g.menu_active = false
-    g.msg_active = false
-    g.menu_page = MENU_MAIN
-    g.menu_sel = 0i32
+    if !keep_menu {
+        g.menu_active = false
+        g.msg_active = false
+        g.menu_page = MENU_MAIN
+        g.menu_sel = 0i32
+    }
     g.demo_active = false
     if g.attract_seq == 0i32 {
         g.attract_page = 0u8; g.page_tic = 170i32
@@ -3760,6 +3762,11 @@ fn advance_attract(mut g: Game, w: Wad, a: Assets, mut m: Map) {
         } else {
             g.attract_page = 0u8; g.page_tic = 10i32
         }
+    }
+    if keep_menu {
+        g.menu_active = true
+        g.menu_page = keep_page
+        g.menu_sel = keep_sel
     }
 }
 
@@ -3785,8 +3792,27 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) needs
     m_ticker(mut g)
     // Attract-mode demo playback (vanilla D_DoAdvanceDemo loop).
     if g.mode == MODE_PLAY && g.demo_active && g.attract_demo {
+        if g.menu_active || g.msg_active {
+            let ki: u32 = 0u32
+            while ki < inp.nkeys {
+                let k = inp.keys[ki.to_u64()]
+                ki += 1u32
+                if g.menu_active || g.msg_active {
+                    menu_responder_key(mut g, k, w, a, mut m)
+                }
+            }
+            if g.quit_app || !(g.mode == MODE_PLAY && g.demo_active && g.attract_demo) { return }
+            let dinp = demo_next_input(mut g)
+            if !g.demo_active { advance_attract(mut g, w, a, mut m); return }
+            play_tic(mut g, dinp, w, a, mut m)
+            return
+        }
         let user = inp.nkeys > 0u32 || inp.fire || inp.use_edge || inp.mouse_left_down
-        if user { g.demo_active = false; advance_attract(mut g, w, a, mut m); return }
+        if user {
+            menu_start_control_panel(mut g)
+            sound_play(mut g.snd, "SWTCHN")
+            return
+        }
         let dinp = demo_next_input(mut g)
         if !g.demo_active { advance_attract(mut g, w, a, mut m); return }
         play_tic(mut g, dinp, w, a, mut m)
@@ -3801,6 +3827,14 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) needs
             if g.menu_active || g.msg_active {
                 menu_responder_key(mut g, k, w, a, mut m)
             }
+        }
+        if g.mode == MODE_TITLE {
+            g.tic += 1u32
+            if g.page_tic > 0i32 {
+                g.page_tic -= 1i32
+                if g.page_tic <= 0i32 { advance_attract(mut g, w, a, mut m) }
+            }
+            return
         }
         if g.mode == MODE_PLAY && (g.menu_active || g.msg_active) {
             hud_only_tick(mut g)

@@ -100,3 +100,8 @@ pub fn wipe_copy_frame(mut dst: Vec<u32>, src: [u32]) {
     let i: u64 = 0u64
     while i < 64000u64 { dst[i] = src[i]; i += 1u64 }
 }
+
+pub fn wipe_state_for(g: Game) -> i32 {
+    if g.mode == MODE_PLAY && g.attract_demo { return 4i32 }
+    mode_wipe_state(g.mode)
+}

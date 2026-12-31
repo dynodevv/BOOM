@@ -332,3 +332,16 @@ void boom_sdl_audio_close(void) {
     boom_audio_close_device();
     g_audio_freq = 0;
 }
+
+// Directory containing the running executable (SDL_GetBasePath), without
+// allocation leaks into the caller. Returns length, or <0 on failure.
+int boom_sdl_base_path(char *out, size_t n) {
+    if (!out || n == 0) return -1;
+    char *p = SDL_GetBasePath();
+    if (!p) { out[0] = 0; return -1; }
+    size_t l = strlen(p);
+    if (l + 1 > n) { SDL_free(p); out[0] = 0; return -2; }
+    memcpy(out, p, l + 1);
+    SDL_free(p);
+    return (int)l;
+}

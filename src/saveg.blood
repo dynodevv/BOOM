@@ -1180,8 +1180,8 @@ fn game_from_save(s: GameSave, mut g: Game) {
     g.st_oldweapons = s.st_oldweapons
 }
 
-fn save_slot_path(slot: i32) -> str {
-    "doomsav${slot}.dsg"
+fn save_slot_path(g: Game, slot: i32) -> str {
+    game_file_path(g.data_dir, "doomsav${slot}.dsg")
 }
 
 fn save_put_field(mut b: std.bytes.Bytes, s: str, width: u64) {
@@ -1196,7 +1196,7 @@ fn save_put_field(mut b: std.bytes.Bytes, s: str, width: u64) {
 pub fn save_read_strings(mut g: Game) needs { std.sys.Fs } {
     let i: i32 = 0i32
     while i < 6i32 {
-        let path = save_slot_path(i)
+        let path = save_slot_path(g, i)
         let exists = std.sys.Fs.exists(path) ?? false
         if exists {
             let data_err = false
@@ -1235,7 +1235,7 @@ pub fn save_slot_game(mut g: Game, m: Map, w: Wad, slot: i32) -> bool needs { st
     let bytes = std.bytes.Bytes.into_vec(move b)
     let ok = true
     try {
-        std.sys.Fs.write(save_slot_path(slot), bytes)?
+        std.sys.Fs.write_atomic(save_slot_path(g, slot), bytes)?
     } catch {
         std.sys.IoError { .. } => { ok = false }
     }
@@ -1249,7 +1249,7 @@ pub fn save_slot_game(mut g: Game, m: Map, w: Wad, slot: i32) -> bool needs { st
 pub fn load_slot_game(mut g: Game, mut m: Map, w: Wad, a: Assets, slot: i32) -> bool needs { std.sys.Fs } {
     let _ = a
     if slot < 0i32 || slot >= 6i32 { return false }
-    let data = try { std.sys.Fs.read(save_slot_path(slot))? } catch { std.sys.IoError { .. } => { return false } }
+    let data = try { std.sys.Fs.read(save_slot_path(g, slot))? } catch { std.sys.IoError { .. } => { return false } }
     if data.len() < 40u64 { return false }
     if ascii_name(data, 24u64, 16u64) != SAVE_VERSION { return false }
     let tail = Vec.with_capacity<u8>(data.len() - 40u64)
@@ -1285,9 +1285,8 @@ pub fn load_slot_game(mut g: Game, mut m: Map, w: Wad, a: Assets, slot: i32) -> 
     g.message_tics = 0i32
     g.message_fresh = false
     g.message_fresh = false
-    g.snd.sfx_volume = g.sfx_volume * 8i32
-    g.snd.music_volume = g.music_volume * 8i32
-    g.snd.music.cur_music_volume = g.music_volume * 8i32
+    sound_set_sfx_volume(mut g.snd, g.sfx_volume * 8i32)
+    sound_set_music_volume(mut g.snd, g.music_volume * 8i32)
     music_stop(mut g.snd)
     let song = "D_${g.level}"
     music_start(mut g.snd, w, song)

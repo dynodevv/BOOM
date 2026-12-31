@@ -412,14 +412,12 @@ fn draw_doom_menu(mut fb: Vec<u32>, g: Game, a: Assets) {
     if !g.menu_active { return }
     if g.menu_page == MENU_MAIN {
         let _ = draw_ui(mut fb, a, "M_DOOM", 94i32, 2i32)
-        let names = ["M_NGAME", "M_OPTION", "M_LOADG", "M_SAVEG", "M_RDTHIS"]
+        let names = ["M_NGAME", "M_OPTION", "M_LOADG", "M_SAVEG", "M_RDTHIS", "M_QUITG"]
         let i = 0i32
-        while i < 5i32 {
+        while i < 6i32 {
             let _ = draw_ui(mut fb, a, names[i.to_u64()], 97i32, 64i32 + i * 16i32)
             i += 1i32
         }
-        let _ = draw_text_shadow(mut fb, a, 97i32, 146i32, "AUTOPLAY")
-        let _ = draw_ui(mut fb, a, "M_QUITG", 97i32, 160i32)
         draw_cursor(mut fb, a, 65i32, 59i32 + g.menu_sel * 16i32, g.menu_which_skull)
     } else if g.menu_page == MENU_EPISODE {
         let _ = draw_ui(mut fb, a, "M_EPISOD", 54i32, 38i32)

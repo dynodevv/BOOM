@@ -27,7 +27,7 @@ test "melt wipe progresses from start frame to end frame and completes" {
     }
 }
 
-test "main menu autoplay starts the attract demo loop" {
+test "main menu background autoplay starts behind the buttons" {
     provide { std.sys.SystemFs } {
     let path = ""
     if test_wad_path() is .Some(p) { path = p } else { return }
@@ -37,11 +37,30 @@ test "main menu autoplay starts the attract demo loop" {
     let g = game_new(wad)
     game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
     assert g.menu_active && g.menu_page == MENU_MAIN
-    game_update(mut g, test_key(97i32), wad, assets, mut map)
-    assert g.menu_sel == 5i32
-    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    let idle = input_empty()
+    let t: u32 = 0u32
+    while t < 170u32 {
+        game_update(mut g, idle, wad, assets, mut map)
+        t += 1u32
+    }
     assert g.mode == MODE_PLAY
     assert g.attract_demo
+    assert g.menu_active && g.menu_page == MENU_MAIN
     assert g.level == "E1M5"
+    // Buttons remain usable while the demo runs behind them.
+    game_update(mut g, test_key(KEY_ESC), wad, assets, mut map)
+    assert !g.menu_active && g.attract_demo
+    // Reopen the menu over the demo and start a New Game from it.
+    game_update(mut g, test_key(KEY_ESC), wad, assets, mut map)
+    assert g.menu_active && g.attract_demo
+    game_update(mut g, test_key(110i32), wad, assets, mut map) // n -> New Game
+    assert g.menu_sel == 0i32
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.menu_page == MENU_EPISODE
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.menu_page == MENU_SKILL
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.mode == MODE_PLAY && !g.menu_active && !g.attract_demo && !g.demo_active
+    assert g.level == "E1M1"
     }
 }
