@@ -14,15 +14,15 @@ used only as a thin host shim for a window, input events, and an audio device.
 > bundle the freely redistributable shareware `DOOM1.WAD` under id Software's shareware terms and
 > the SDL2 runtime under its zlib license.
 
-## Download v0.1.0
+## Download v0.2.0
 
 GitHub Releases ships ready-to-run archives for:
 
 | Platform | Archive | Requirements |
 | --- | --- | --- |
-| Linux x86-64 | `boom-0.1.0-linux-x86_64.tar.gz` | glibc 2.28+ x86-64. Baseline x86-64 build (no AVX2/AVX-512 required). SDL2 is bundled. |
-| macOS arm64 | `boom-0.1.0-macos-arm64.tar.gz` | Apple Silicon, macOS 15+. SDL2.framework is bundled. |
-| Windows x86-64 | `boom-0.1.0-windows-x86_64.zip` | Windows 10/11 x86-64. Baseline x86-64 build (no AVX2/AVX-512 required). SDL2.dll is bundled. |
+| Linux x86-64 | `boom-0.2.0-linux-x86_64.tar.gz` | glibc 2.34+ x86-64. Baseline x86-64 build (no AVX2/AVX-512 required). SDL2 is bundled. |
+| macOS arm64 | `boom-0.2.0-macos-arm64.tar.gz` | Apple Silicon, macOS 15+. SDL2.framework is bundled. |
+| Windows x86-64 | `boom-0.2.0-windows-x86_64.zip` | Windows 10/11 x86-64. Baseline x86-64 build (no AVX2/AVX-512 required). SDL2.dll is bundled. |
 
 Each archive contains the game binary, `doom1.wad`, `README.md`, `LICENSE` (GPLv2), `NOTICE`,
 `SHAREWARE_NOTICE.txt`, `licenses/` (SDL2, Blood runtime and shareware-WAD notices), and the SDL2
@@ -32,6 +32,36 @@ Unpack it and run `./boom` (Linux/macOS) or `boom.exe` (Windows).
 The Linux and Windows binaries are built and smoke-tested in this environment (Windows under
 Wine). The macOS arm64 binary is cross-compiled and its Mach-O linkage/rpath checked, but it has not
 been run on Apple hardware here.
+
+## What changed in v0.2.0
+
+This release brings BOOM much closer to 1:1 vanilla DOOM 1.10 parity and finishes the front-end,
+rendering, audio and persistence passes:
+
+- **Exact vanilla simulation parity.** DEMO1, DEMO2 and DEMO3 match vanilla DOOM 1.10 to their
+  final tics: fixed-point player/mobj state, RNG index, movers, line specials, REJECT/BSP sight,
+  enemy and weapon actions, pickups, damage, E1M8 boss/finale, status-bar face, intermission and
+  inventory carryover are reference-verified.
+- **Vanilla BSP/visplane software renderer.** Replaced the earlier portal renderer with DOOM's
+  fixed-point BSP traversal, visplanes, drawsegs, texture mapping, sky, sprites, psprite projection
+  and palette shifts. The 320x168 DEMO1 tic-1 view checksum matches vanilla bit-for-bit.
+- **Vanilla audio.** Added OPL2/GENMIDI MUS playback (exact tables, envelopes, percussion, looping
+  and `D_INTRO`→`D_INTROA`) and the two-layer 8-channel DMX stereo SFX mixer with origin tracking,
+  attenuation, separation, `M_Random` pitch perturbation and priority stealing.
+- **Complete front-end flow.** Vanilla menus, sound-volume sliders, screen/sensitivity options,
+  prompts, F-key shortcuts, `am_map.c`-style automap, six save/load slots plus quicksave/quickload,
+  cheats, Nightmare fast monsters/corpse respawn, death/respawn/finale flows and vanilla
+  `f_wipe.c` melt transitions. Attract demos play behind the main-menu buttons, and the menu UI
+  stays static while only the background melts.
+- **Real persistence beside the executable.** Options (`boom.cfg`) and save slots
+  (`doomsav0.dsg`–`doomsav5.dsg`) are stored next to the binary via `SDL_GetBasePath` and saved
+  when quitting instead of going to `.config`/AppData.
+- **Crash and hardening fixes.** Fixed OPL voice-reset/overflow traps, blockmap traversal loops,
+  attract/finale stalls, malformed WAD/map/audio handling, and bounds/overflow edge cases.
+- **Quit messages** now use the original DOOM 1 shareware pool (8 messages) without the unused
+  development-only profanity strings found in the source release.
+- **76 automated tests** cover simulation, renderer, front-end, crash hardening, audio, wipes,
+  persistence and WAD-backed regression cases.
 
 ## What changed in v0.1.0
 
@@ -57,9 +87,8 @@ This release is a large gameplay/engine pass and a round of essential playabilit
 - **Linux, macOS and Windows builds** are configured in `package.blood`; release archives bundle
   the matching SDL2 runtime and shareware WAD.
 
-Verified against a headless vanilla DOOM 1.10 reference build: BOOM's DEMO1 player position, angle,
-health, armor, ammo, weapon and RNG call sequence match the reference through **tic 3982**. The
-next known divergence (tic 3983) is a one-tic lift/platform height timing difference.
+The v0.1.0 release matched the headless vanilla DOOM 1.10 reference build through **tic 3982**;
+v0.2.0 closes that gap and matches all three shareware demos to their final tics.
 
 ## Current parity status
 
@@ -85,7 +114,8 @@ Reference-verified exact in the simulation core:
 - Exact vanilla single-player intermission `WI_Ticker`/stats screen, finale text screen, status-bar
   face state machine and status-bar widget layout.
 - Exact title-screen attract loop: TITLEPIC 170 tics -> DEMO1 -> CREDIT 200 tics -> DEMO2 ->
-  HELP2 200 tics -> DEMO3, with key/mouse abort back into the loop.
+  HELP2 200 tics -> DEMO3, with key/mouse opening the main menu while the loop continues behind
+  the buttons.
 - Self-referencing two-sided midtexture walls (E1M1's exit-room murals) are now traversed and drawn.
 - **Vanilla BSP/visplane software renderer** ported from `r_bsp.c`/`r_segs.c`/`r_plane.c`/
   `r_things.c`/`r_draw.c`/`r_sky.c`/`r_main.c`: fixed-point BSP traversal, solidsegs/drawsegs,
@@ -190,8 +220,8 @@ Other flags: `--play E1M3` (skip the title), `--skill 0..4`, `--nosound`, `--hea
 runtime libraries under `.deps/sdl2/` (git-ignored):
 
 - **Linux:** uses system SDL2. Blood 0.0.28 refuses `$ORIGIN` rpaths in `package.blood`; release
-  archives should ship `libSDL2-2.0.so.0` beside the binary with a launcher setting
-  `LD_LIBRARY_PATH` or patch RUNPATH after linking.
+  builds patch RUNPATH to `$ORIGIN` after linking and ship baseline-built `libSDL2-2.0.so.0`
+  beside the binary.
 - **macOS arm64:** `BLOOD_MACOSX_SDK=<MacOSX15.5.sdk> BLOOD_CC=<clang wrapper with -fuse-ld=lld and
   -isysroot>`; `blood build boom.main --target aarch64-apple-darwin -o boom`. The binary links
   `@rpath/SDL2.framework/Versions/A/SDL2` with Blood 0.0.28's allowed
