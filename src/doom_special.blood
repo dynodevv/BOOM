@@ -182,8 +182,20 @@ pub fn thinker_kill(mut g: Game, id: i32) {
     }
 }
 
-fn spec_snd(mut g: Game, id: u16) {
+fn spec_snd(mut g: Game, id: u16, m: Map, sec: i32) {
+    doom_snd_sector(mut g, id, m, sec)
+}
+
+fn spec_snd_null(mut g: Game, id: u16) {
     sound_play(mut g.snd, SFX_NAMES[id.to_u64()])
+}
+
+fn spec_snd_line(mut g: Game, id: u16, m: Map, line_idx: i32) {
+    let l = m.lines[line_idx.to_u64()]
+    let sec = if l.s1 >= 0i32 && l.s1.to_u64() < m.sides.len() {
+        m.sides[l.s1.to_u64()].sector
+    } else { -1i32 }
+    spec_snd(mut g, id, m, sec)
 }
 
 fn sector_floor_fx(m: Map, sec: i32) -> i64 {
@@ -575,13 +587,13 @@ pub fn t_vertical_door(mut g: Game, mut m: Map, think_id: i32) {
             let dt = g.doors[tidx.to_u64()].dtype
             if dt == DOOR_BLAZERAISE {
                 g.doors[tidx.to_u64()].direction = -1i32
-                spec_snd(mut g, sfx_bdcls)
+                spec_snd(mut g, sfx_bdcls, m, sec)
             } else if dt == DOOR_NORMAL {
                 g.doors[tidx.to_u64()].direction = -1i32
-                spec_snd(mut g, sfx_dorcls)
+                spec_snd(mut g, sfx_dorcls, m, sec)
             } else if dt == DOOR_CLOSE30THENOPEN {
                 g.doors[tidx.to_u64()].direction = 1i32
-                spec_snd(mut g, sfx_doropn)
+                spec_snd(mut g, sfx_doropn, m, sec)
             }
         }
     } else if direction == 2i32 {
@@ -592,7 +604,7 @@ pub fn t_vertical_door(mut g: Game, mut m: Map, think_id: i32) {
             if dt == DOOR_RAISEIN5MINS {
                 g.doors[tidx.to_u64()].direction = 1i32
                 g.doors[tidx.to_u64()].dtype = DOOR_NORMAL
-                spec_snd(mut g, sfx_doropn)
+                spec_snd(mut g, sfx_doropn, m, sec)
             }
         }
     } else if direction == -1i32 {
@@ -603,7 +615,7 @@ pub fn t_vertical_door(mut g: Game, mut m: Map, think_id: i32) {
         if res == RES_PASTDEST {
             if d2.dtype == DOOR_BLAZERAISE || d2.dtype == DOOR_BLAZECLOSE {
                 remove_door_thinker(mut g, mut m, think_id)
-                spec_snd(mut g, sfx_bdcls)
+                spec_snd(mut g, sfx_bdcls, m, sec)
             } else if d2.dtype == DOOR_NORMAL || d2.dtype == DOOR_CLOSE {
                 remove_door_thinker(mut g, mut m, think_id)
             } else if d2.dtype == DOOR_CLOSE30THENOPEN {
@@ -613,7 +625,7 @@ pub fn t_vertical_door(mut g: Game, mut m: Map, think_id: i32) {
         } else if res == RES_CRUSHED {
             if d2.dtype != DOOR_BLAZECLOSE && d2.dtype != DOOR_CLOSE {
                 g.doors[tidx.to_u64()].direction = 1i32
-                spec_snd(mut g, sfx_doropn)
+                spec_snd(mut g, sfx_doropn, m, sec)
             }
         }
     } else if direction == 1i32 {
@@ -648,27 +660,27 @@ pub fn ev_do_door(mut g: Game, mut m: Map, line_idx: i32, dtype: i32) -> bool {
                 mut_topheight = find_lowest_ceiling_surrounding(m, sec) - 4i64 * 65536i64
                 mut_direction = -1i32
                 mut_speed = VDOORSPEED * 4i64
-                spec_snd(mut g, sfx_bdcls)
+                spec_snd(mut g, sfx_bdcls, m, sec)
             } else if dtype == DOOR_CLOSE {
                 mut_topheight = find_lowest_ceiling_surrounding(m, sec) - 4i64 * 65536i64
                 mut_direction = -1i32
-                spec_snd(mut g, sfx_dorcls)
+                spec_snd(mut g, sfx_dorcls, m, sec)
             } else if dtype == DOOR_CLOSE30THENOPEN {
                 mut_topheight = sector_ceil_fx(m, sec)
                 mut_direction = -1i32
-                spec_snd(mut g, sfx_dorcls)
+                spec_snd(mut g, sfx_dorcls, m, sec)
             } else if dtype == DOOR_BLAZERAISE || dtype == DOOR_BLAZEOPEN {
                 mut_direction = 1i32
                 mut_topheight = find_lowest_ceiling_surrounding(m, sec) - 4i64 * 65536i64
                 mut_speed = VDOORSPEED * 4i64
                 if mut_topheight != sector_ceil_fx(m, sec) {
-                    spec_snd(mut g, sfx_bdopn)
+                    spec_snd(mut g, sfx_bdopn, m, sec)
                 }
             } else if dtype == DOOR_NORMAL || dtype == DOOR_OPEN {
                 mut_direction = 1i32
                 mut_topheight = find_lowest_ceiling_surrounding(m, sec) - 4i64 * 65536i64
                 if mut_topheight != sector_ceil_fx(m, sec) {
-                    spec_snd(mut g, sfx_doropn)
+                    spec_snd(mut g, sfx_doropn, m, sec)
                 }
             }
             let _ = add_vl_door(mut g, mut m, sec, dtype, mut_topheight, mut_speed, mut_direction, mut_topwait, 0i32)
@@ -687,19 +699,19 @@ pub fn ev_do_locked_door(mut g: Game, mut m: Map, line_idx: i32, dtype: i32, thi
     if sp == 99i32 || sp == 133i32 {
         if !p.cards[0u64] && !p.cards[3u64] {
             message(mut g, "You need a blue key to activate this object")
-            spec_snd(mut g, sfx_oof)
+            spec_snd_null(mut g, sfx_oof)
             return false
         }
     } else if sp == 134i32 || sp == 135i32 {
         if !p.cards[2u64] && !p.cards[5u64] {
             message(mut g, "You need a red key to activate this object")
-            spec_snd(mut g, sfx_oof)
+            spec_snd_null(mut g, sfx_oof)
             return false
         }
     } else if sp == 136i32 || sp == 137i32 {
         if !p.cards[1u64] && !p.cards[4u64] {
             message(mut g, "You need a yellow key to activate this object")
-            spec_snd(mut g, sfx_oof)
+            spec_snd_null(mut g, sfx_oof)
             return false
         }
     }
@@ -715,7 +727,7 @@ pub fn ev_vertical_door(mut g: Game, mut m: Map, line_idx: i32, thing_idx: i32) 
         let p = g.player
         if !p.cards[0u64] && !p.cards[3u64] {
             message(mut g, "You need a blue key to open this door")
-            spec_snd(mut g, sfx_oof)
+            spec_snd_null(mut g, sfx_oof)
             return
         }
     } else if sp == 27i32 || sp == 34i32 {
@@ -723,7 +735,7 @@ pub fn ev_vertical_door(mut g: Game, mut m: Map, line_idx: i32, thing_idx: i32) 
         let p = g.player
         if !p.cards[1u64] && !p.cards[4u64] {
             message(mut g, "You need a yellow key to open this door")
-            spec_snd(mut g, sfx_oof)
+            spec_snd_null(mut g, sfx_oof)
             return
         }
     } else if sp == 28i32 || sp == 33i32 {
@@ -731,7 +743,7 @@ pub fn ev_vertical_door(mut g: Game, mut m: Map, line_idx: i32, thing_idx: i32) 
         let p = g.player
         if !p.cards[2u64] && !p.cards[5u64] {
             message(mut g, "You need a red key to open this door")
-            spec_snd(mut g, sfx_oof)
+            spec_snd_null(mut g, sfx_oof)
             return
         }
     }
@@ -758,11 +770,11 @@ pub fn ev_vertical_door(mut g: Game, mut m: Map, line_idx: i32, thing_idx: i32) 
         }
     }
     if sp == 117i32 || sp == 118i32 {
-        spec_snd(mut g, sfx_bdopn)
+        spec_snd(mut g, sfx_bdopn, m, sec)
     } else if sp == 1i32 || sp == 31i32 {
-        spec_snd(mut g, sfx_doropn)
+        spec_snd(mut g, sfx_doropn, m, sec)
     } else {
-        spec_snd(mut g, sfx_doropn)
+        spec_snd(mut g, sfx_doropn, m, sec)
     }
     let mut_dtype = DOOR_NORMAL
     let mut_speed = VDOORSPEED
@@ -817,16 +829,16 @@ pub fn t_plat_raise(mut g: Game, mut m: Map, think_id: i32) {
         let res = t_move_plane(mut g, mut m, sec, p0.speed, p0.high, p0.crush, 0i32, 1i32)
         let p1 = g.plats[pidx.to_u64()]
         if p1.ptype == PLAT_RAISEANDCHANGE || p1.ptype == PLAT_RAISETONEARESTANDCHANGE {
-            if (level_time(g) & 7u32) == 0u32 { spec_snd(mut g, sfx_stnmov) }
+            if (level_time(g) & 7u32) == 0u32 { spec_snd(mut g, sfx_stnmov, m, sec) }
         }
         if res == RES_CRUSHED && !p1.crush {
             g.plats[pidx.to_u64()].count = p1.wait
             g.plats[pidx.to_u64()].status = PLAT_DOWN
-            spec_snd(mut g, sfx_pstart)
+            spec_snd(mut g, sfx_pstart, m, sec)
         } else if res == RES_PASTDEST {
             g.plats[pidx.to_u64()].count = p1.wait
             g.plats[pidx.to_u64()].status = PLAT_WAITING
-            spec_snd(mut g, sfx_pstop)
+            spec_snd(mut g, sfx_pstop, m, sec)
             if p1.ptype == PLAT_BLAZEDWUS || p1.ptype == PLAT_DOWNWAITUPSTAY || p1.ptype == PLAT_RAISEANDCHANGE || p1.ptype == PLAT_RAISETONEARESTANDCHANGE {
                 remove_plat_thinker(mut g, mut m, think_id)
             }
@@ -837,7 +849,7 @@ pub fn t_plat_raise(mut g: Game, mut m: Map, think_id: i32) {
             let p1 = g.plats[pidx.to_u64()]
             g.plats[pidx.to_u64()].count = p1.wait
             g.plats[pidx.to_u64()].status = PLAT_WAITING
-            spec_snd(mut g, sfx_pstop)
+            spec_snd(mut g, sfx_pstop, m, sec)
         }
     } else if p0.status == PLAT_WAITING {
         let c = p0.count - 1i32
@@ -848,7 +860,7 @@ pub fn t_plat_raise(mut g: Game, mut m: Map, think_id: i32) {
             } else {
                 g.plats[pidx.to_u64()].status = PLAT_DOWN
             }
-            spec_snd(mut g, sfx_pstart)
+            spec_snd(mut g, sfx_pstart, m, sec)
         }
     }
 }
@@ -911,14 +923,14 @@ pub fn ev_do_plat(mut g: Game, mut m: Map, line_idx: i32, ptype: i32, amount: i3
                 pst.wait = 0i32
                 pst.status = PLAT_UP
                 m.sectors[sec.to_u64()].special = 0i32
-                spec_snd(mut g, sfx_stnmov)
+                spec_snd(mut g, sfx_stnmov, m, sec)
             } else if ptype == PLAT_RAISEANDCHANGE {
                 pst.speed = PLATSPEED / 2i64
                 m.sectors[sec.to_u64()].floor_tex = src_floor
                 pst.high = fh + amount.to_i64() * 65536i64
                 pst.wait = 0i32
                 pst.status = PLAT_UP
-                spec_snd(mut g, sfx_stnmov)
+                spec_snd(mut g, sfx_stnmov, m, sec)
             } else if ptype == PLAT_DOWNWAITUPSTAY {
                 pst.speed = PLATSPEED * 4i64
                 pst.low = find_lowest_floor_surrounding(m, sec)
@@ -926,7 +938,7 @@ pub fn ev_do_plat(mut g: Game, mut m: Map, line_idx: i32, ptype: i32, amount: i3
                 pst.high = fh
                 pst.wait = 35i32 * PLATWAIT
                 pst.status = PLAT_DOWN
-                spec_snd(mut g, sfx_pstart)
+                spec_snd(mut g, sfx_pstart, m, sec)
             } else if ptype == PLAT_BLAZEDWUS {
                 pst.speed = PLATSPEED * 8i64
                 pst.low = find_lowest_floor_surrounding(m, sec)
@@ -934,7 +946,7 @@ pub fn ev_do_plat(mut g: Game, mut m: Map, line_idx: i32, ptype: i32, amount: i3
                 pst.high = fh
                 pst.wait = 35i32 * PLATWAIT
                 pst.status = PLAT_DOWN
-                spec_snd(mut g, sfx_pstart)
+                spec_snd(mut g, sfx_pstart, m, sec)
             } else if ptype == PLAT_PERPETUALRAISE {
                 pst.speed = PLATSPEED
                 pst.low = find_lowest_floor_surrounding(m, sec)
@@ -943,7 +955,7 @@ pub fn ev_do_plat(mut g: Game, mut m: Map, line_idx: i32, ptype: i32, amount: i3
                 if pst.high < fh { pst.high = fh }
                 pst.wait = 35i32 * PLATWAIT
                 pst.status = (p_random(mut g) & 1u32).to_i32()
-                spec_snd(mut g, sfx_pstart)
+                spec_snd(mut g, sfx_pstart, m, sec)
             }
             let pidx = g.plats.len().to_u32()
             g.plats.push(pst)
@@ -983,7 +995,7 @@ pub fn t_move_floor(mut g: Game, mut m: Map, think_id: i32) {
     let f0 = g.floors[fidx.to_u64()]
     let sec = f0.sector
     let res = t_move_plane(mut g, mut m, sec, f0.speed, f0.floordestheight, f0.crush, 0i32, f0.direction)
-    if (level_time(g) & 7u32) == 0u32 { spec_snd(mut g, sfx_stnmov) }
+    if (level_time(g) & 7u32) == 0u32 { spec_snd(mut g, sfx_stnmov, m, sec) }
     if res == RES_PASTDEST {
         let f1 = g.floors[fidx.to_u64()]
         if m.sectors[sec.to_u64()].special_id == think_id { m.sectors[sec.to_u64()].special_id = -1i32 }
@@ -999,7 +1011,7 @@ pub fn t_move_floor(mut g: Game, mut m: Map, think_id: i32) {
             }
         }
         g.thinkers[think_id.to_u64()].alive = false
-        spec_snd(mut g, sfx_pstop)
+        spec_snd(mut g, sfx_pstop, m, sec)
     }
 }
 
@@ -1208,14 +1220,14 @@ pub fn t_move_ceiling(mut g: Game, mut m: Map, think_id: i32) {
     if c0.direction == 1i32 {
         let res = t_move_plane(mut g, mut m, sec, c0.speed, c0.topheight, false, 1i32, 1i32)
         if (level_time(g) & 7u32) == 0u32 {
-            if c0.ctype != CEIL_SILENTCRUSHANDRAISE { spec_snd(mut g, sfx_stnmov) }
+            if c0.ctype != CEIL_SILENTCRUSHANDRAISE { spec_snd(mut g, sfx_stnmov, m, sec) }
         }
         if res == RES_PASTDEST {
             let c1 = g.ceilings[cidx.to_u64()]
             if c1.ctype == CEIL_RAISETOHIGHEST {
                 remove_ceiling_thinker(mut g, mut m, think_id)
             } else if c1.ctype == CEIL_SILENTCRUSHANDRAISE {
-                spec_snd(mut g, sfx_pstop)
+                spec_snd(mut g, sfx_pstop, m, sec)
                 g.ceilings[cidx.to_u64()].direction = -1i32
             } else if c1.ctype == CEIL_FASTCRUSHANDRAISE || c1.ctype == CEIL_CRUSHANDRAISE {
                 g.ceilings[cidx.to_u64()].direction = -1i32
@@ -1224,12 +1236,12 @@ pub fn t_move_ceiling(mut g: Game, mut m: Map, think_id: i32) {
     } else if c0.direction == -1i32 {
         let res = t_move_plane(mut g, mut m, sec, c0.speed, c0.bottomheight, c0.crush, 1i32, -1i32)
         if (level_time(g) & 7u32) == 0u32 {
-            if c0.ctype != CEIL_SILENTCRUSHANDRAISE { spec_snd(mut g, sfx_stnmov) }
+            if c0.ctype != CEIL_SILENTCRUSHANDRAISE { spec_snd(mut g, sfx_stnmov, m, sec) }
         }
         if res == RES_PASTDEST {
             let c1 = g.ceilings[cidx.to_u64()]
             if c1.ctype == CEIL_SILENTCRUSHANDRAISE {
-                spec_snd(mut g, sfx_pstop)
+                spec_snd(mut g, sfx_pstop, m, sec)
                 g.ceilings[cidx.to_u64()].speed = CEILSPEED
                 g.ceilings[cidx.to_u64()].direction = 1i32
             } else if c1.ctype == CEIL_CRUSHANDRAISE {
@@ -1487,17 +1499,17 @@ pub fn p_change_switch_texture(mut g: Game, mut m: Map, line_idx: i32, use_again
     let i: u64 = 0u64
     while i < n {
         if m.switch_pairs[i] == texTop {
-            spec_snd(mut g, mut_sound)
+            spec_snd_line(mut g, mut_sound, m, line_idx)
             m.sides[l.s1.to_u64()].top = m.switch_pairs[i ^ 1u64]
             if use_again { p_start_button(mut g, line_idx, 0u8, m.switch_pairs[i], 35i32) }
             return
         } else if m.switch_pairs[i] == texMid {
-            spec_snd(mut g, mut_sound)
+            spec_snd_line(mut g, mut_sound, m, line_idx)
             m.sides[l.s1.to_u64()].mid = m.switch_pairs[i ^ 1u64]
             if use_again { p_start_button(mut g, line_idx, 1u8, m.switch_pairs[i], 35i32) }
             return
         } else if m.switch_pairs[i] == texBot {
-            spec_snd(mut g, mut_sound)
+            spec_snd_line(mut g, mut_sound, m, line_idx)
             m.sides[l.s1.to_u64()].bot = m.switch_pairs[i ^ 1u64]
             if use_again { p_start_button(mut g, line_idx, 2u8, m.switch_pairs[i], 35i32) }
             return
@@ -1534,8 +1546,10 @@ pub fn p_update_specials(mut g: Game, mut m: Map) {
                         else if w == 1u8 { m.sides[l.s1.to_u64()].mid = g.buttons[i].btexture }
                         else { m.sides[l.s1.to_u64()].bot = g.buttons[i].btexture }
                     }
+                    spec_snd_line(mut g, sfx_swtchn, m, li)
+                } else {
+                    spec_snd_null(mut g, sfx_swtchn)
                 }
-                spec_snd(mut g, sfx_swtchn)
                 g.buttons[i] = button_blank()
             }
         }
@@ -1642,13 +1656,12 @@ pub fn ev_teleport(mut g: Game, mut m: Map, line_idx: i32, side: i32, thing_idx:
                             g.player.fmx = 0i64; g.player.fmy = 0i64; g.player.fmz = 0i64
                         }
                         let fog1 = p_spawn_mobj(mut g, m, oldx, oldy, oldz, MT_TFOG)
-                        let _ = fog1
-                        spec_snd(mut g, sfx_telept)
+                        doom_snd_mobj(mut g, sfx_telept, fog1)
                         let an = man.angle >> 19u32
                         let fx2 = man.x + 20i64 * doom_finecosine(an).to_i64()
                         let fy2 = man.y + 20i64 * doom_finesine(an).to_i64()
-                        let _ = p_spawn_mobj(mut g, m, fx2, fy2, nz, MT_TFOG)
-                        spec_snd(mut g, sfx_telept)
+                        let fog2 = p_spawn_mobj(mut g, m, fx2, fy2, nz, MT_TFOG)
+                        doom_snd_mobj(mut g, sfx_telept, fog2)
                         if t1.is_player { g.mobjs[thing_idx.to_u64()].reactiontime = 18i32 }
                         g.mobjs[thing_idx.to_u64()].angle = man.angle
                         g.mobjs[thing_idx.to_u64()].momx = 0i64
@@ -1994,7 +2007,7 @@ fn ptr_use_traverse(mut g: Game, mut m: Map, tr_x: i64, tr_y: i64, usething: i32
         if l.special == 0i32 {
             let (opentop, openbottom, _low, bad) = line_opening_fx(m, l)
             if bad || openbottom >= opentop {
-                spec_snd(mut g, sfx_noway)
+                doom_snd_mobj_name(mut g, SFX_NAMES[sfx_noway.to_u64()], usething)
                 return false
             }
             return true

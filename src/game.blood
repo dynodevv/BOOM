@@ -557,6 +557,9 @@ pub fn make_pickup(kind: u8, sub: u8, amount: i32, spr_name: str, count_item: bo
 /// Loads a map and populates all things. Keeps the player's inventory unless reset_inventory.
 pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, difficulty: i32, reset_inventory: bool) {
     m = map_load(w, a, name)
+    // Vanilla S_Start kills all playing sounds at level start.
+    sound_stop_all(mut g.snd)
+    sound_clear_random(mut g.snd)
     g.enemies.clear(); g.pickups.clear(); g.props.clear(); g.projectiles.clear(); g.effects.clear(); g.movers.clear()
     g.level = name.clone()
     g.level_index = if name.len() >= 4u64 { (name.byte(3u64) - 48u8) } else { 1u8 }
@@ -712,6 +715,7 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
     // Legacy approximate arrays above are kept only for legacy unit tests/fallbacks;
     // their RNG draws are discarded by the P_ClearRandom inside doom_spawn_level.
     doom_spawn_level(mut g, mut m, difficulty, reset_inventory)
+    sound_game_update(mut g)
     let song = "D_${name}"
     music_start(mut g.snd, w, song)
 }
@@ -2378,9 +2382,39 @@ fn apply_cheat_keys(mut g: Game, inp: Input) {
     }
 }
 
+fn sound_game_update(mut g: Game) {
+    // Vanilla D_DoomLoop calls S_UpdateSounds(players[consoleplayer].mo) every frame.
+    let lx = to_fixed(g.player.x)
+    let ly = to_fixed(g.player.y)
+    let lang = g.player.bang
+    let lkey = if g.player.mo_idx >= 0i32 { g.player.mo_idx.to_i64() + 1i64 } else { 0i64 }
+    if g.player.mo_idx >= 0i32 && g.player.mo_idx.to_u64() < g.mobjs.len() {
+        let mo = g.mobjs[g.player.mo_idx.to_u64()]
+        if mo.exists {
+            lx = mo.x; ly = mo.y; lang = mo.angle
+            lkey = g.player.mo_idx.to_i64() + 1i64
+        }
+    }
+    sound_set_listener(mut g.snd, lx, ly, lang, g.mapnum, lkey)
+    let ci: u64 = 0u64
+    while ci < NUM_SFX_CHANNELS {
+        let ch = g.snd.channels[ci]
+        if ch.sfx >= 0i32 && ch.origin > 0i64 {
+            let mi = ch.origin - 1i64
+            if mi >= 0i64 && mi.to_u64() < g.mobjs.len() {
+                let mo = g.mobjs[mi.to_u64()]
+                if mo.exists { sound_update_origin(mut g.snd, ch.origin, mo.x, mo.y) }
+            }
+        }
+        ci += 1u64
+    }
+    sound_update_params(mut g.snd)
+}
+
 fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
     g.tic += 1u32
     g.level_tics += 1u32
+    g.snd.gametic = g.snd.gametic + 1u32
     if g.message_tics > 0i32 { g.message_tics -= 1i32 }
     let pp = g.player
     if pp.pickup_flash > 0i32 { pp.pickup_flash -= 1i32 }
@@ -2446,6 +2480,7 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
     if g.mode == MODE_PLAY && g.exit_requested {
         finish_level(mut g, w, a, mut m)
     }
+    sound_game_update(mut g)
 }
 
 fn doom_calc_height(mut g: Game, onground: bool) {

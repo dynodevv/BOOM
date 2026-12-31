@@ -1,0 +1,654 @@
+// Audio regression tests: OPL2 chip model, MUS playback, vanilla SFX
+// spatialization/channel allocation, and long no-trap playback.
+namespace boom
+
+fn audio_mix_nonzero(mut sb: SoundBank, chunks: u64) -> bool {
+    let out = Vec.filled(1024u64, 0i16)
+    let c: u64 = 0u64
+    let mut_nz = false
+    while c < chunks {
+        music_mix(mut sb.music, mut out, 512u64)
+        let i: u64 = 0u64
+        while i < 1024u64 {
+            if out[i] != 0i16 { mut_nz = true }
+            i += 1u64
+        }
+        c += 1u64
+    }
+    mut_nz
+}
+
+fn audio_patch_sb_for_spatial(mut sb: SoundBank) {
+    // Listener at origin facing east, map 1 (not E1M8).
+    sound_set_listener(mut sb, 0i64, 0i64, 0u32, 1i32, 0i64)
+}
+
+test "OPL2 ROM tables, waveform modes, envelope and register behavior" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    assert OPL_LOGSIN[0u64] == 2137u16
+    assert OPL_LOGSIN[128u64] == 127u16
+    assert OPL_EXPROM[0u64] == 4084u16
+    assert OPL_EXPROM[255u64] == 2048u16
+    // Waveform 0 is full sine, 1 is half-sine, 2 rectified, 3 quarter.
+    assert opl_wave(0u8, 0i32) == 2137u16
+    assert opl_wave(1u8, 512i32) == 0x1000u16
+    assert opl_wave(2u8, 512i32) == opl_wave(2u8, 0i32)
+    assert opl_wave(3u8, 256i32) == 0x1000u16
+    assert opl_wave(3u8, 0i32) == 2137u16
+
+    let mp = music_new(wad)
+    assert mp.genmidi.len() == 11908u64
+    assert mp.free_voices.len() == 9u64
+    // Configure channel 0: 2-op additive, mult 1, loud, instant attack.
+    opl_write(mut mp, 0x20i32, 0x21u8)
+    opl_write(mut mp, 0x23i32, 0x21u8)
+    opl_write(mut mp, 0x40i32, 0x00u8)
+    opl_write(mut mp, 0x43i32, 0x00u8)
+    opl_write(mut mp, 0x60i32, 0xf0u8)
+    opl_write(mut mp, 0x63i32, 0xf0u8)
+    opl_write(mut mp, 0x80i32, 0x0fu8)
+    opl_write(mut mp, 0x83i32, 0x0fu8)
+    opl_write(mut mp, 0xc0i32, 0x01u8) // feedback 0, additive
+    opl_write(mut mp, 0xa0i32, 0x00u8)
+    opl_write(mut mp, 0xb0i32, 0x32u8) // block 4, fnum 0x200, key on
+    assert mp.chips[0u64].fnum == 0x200u16
+    assert mp.chips[0u64].block == 4u8
+    assert mp.slots[0u64].key
+    assert mp.slots[3u64].key
+
+    let lo = 0i32
+    let hi = 0i32
+    let first = opl_tick(mut mp)
+    let _ = first
+    // fnum=0x200, block=4, mult=1 -> phase increment 4096 per OPL tick;
+    // key-on resets phase to 0 then advances once.
+    assert mp.slots[0u64].phase == 4096u32
+    assert mp.slots[3u64].phase == 4096u32
+    let t: u32 = 0u32
+    while t < 399u32 {
+        let s = opl_tick(mut mp)
+        if s < lo { lo = s }
+        if s > hi { hi = s }
+        t += 1u32
+    }
+    assert hi > 100i32
+    assert lo < -100i32
+    assert mp.slots[0u64].phase == 4096u32 * 400u32
+    // Key off: release envelope must decay to fully attenuated.
+    opl_write(mut mp, 0xb0i32, 0x12u8)
+    assert !mp.slots[0u64].key
+    let t2: u32 = 0u32
+    while t2 < 2000u32 {
+        let _ = opl_tick(mut mp)
+        t2 += 1u32
+    }
+    assert mp.slots[0u64].eg_gen == 3u8
+    assert mp.slots[0u64].eg_rout == 0x1ffi32
+    assert mp.slots[3u64].eg_rout == 0x1ffi32
+
+    // Tremolo / vibrato depth registers (0xBD) match OPL2 encoding.
+    opl_write(mut mp, 0xbdi32, 0x80u8)
+    assert mp.tremolo_shift == 2u8
+    opl_write(mut mp, 0xbdi32, 0x40u8)
+    assert mp.vibshift == 0u8
+    opl_write(mut mp, 0xbdi32, 0x00u8)
+    assert mp.tremolo_shift == 4u8
+    assert mp.vibshift == 1u8
+    // AM/VIB slot flags.
+    opl_write(mut mp, 0x20i32, 0xe1u8)
+    assert mp.slots[0u64].am == 1u8
+    assert mp.slots[0u64].vib == 1u8
+    let vib0 = mp.vibpos
+    let tp0 = mp.tremolo_pos
+    let vib_moved = false
+    let tre_moved = false
+    let t3: u32 = 0u32
+    while t3 < 14000u32 {
+        let _ = opl_tick(mut mp)
+        if mp.vibpos != vib0 { vib_moved = true }
+        if mp.tremolo_pos != tp0 { tre_moved = true }
+        t3 += 1u32
+    }
+    // Vibrato advances every 1024 chip ticks; tremolo every 64 ticks.
+    assert vib_moved
+    assert tre_moved
+    assert mp.tremolo_pos >= 0i32
+    assert mp.tremolo_pos < 210i32
+    assert mp.tremolo >= 0i32
+
+    // Feedback / connection: non-modulated feedback and FM mode do not trap.
+    let mp2 = music_new(wad)
+    opl_write(mut mp2, 0x20i32, 0x21u8)
+    opl_write(mut mp2, 0x23i32, 0x21u8)
+    opl_write(mut mp2, 0x40i32, 0x00u8)
+    opl_write(mut mp2, 0x43i32, 0x00u8)
+    opl_write(mut mp2, 0x60i32, 0xf0u8)
+    opl_write(mut mp2, 0x63i32, 0xf0u8)
+    opl_write(mut mp2, 0x80i32, 0x0fu8)
+    opl_write(mut mp2, 0x83i32, 0x0fu8)
+    opl_write(mut mp2, 0xc3i32, 0x0eu8) // fb 7, FM
+    opl_write(mut mp2, 0xa0i32, 0x00u8)
+    opl_write(mut mp2, 0xb0i32, 0x32u8)
+    let saw = false
+    let t4: u32 = 0u32
+    while t4 < 300u32 {
+        let s = opl_tick(mut mp2)
+        if s != 0i32 { saw = true }
+        t4 += 1u32
+    }
+    assert saw
+    }
+}
+
+test "SFX S_AdjustSoundParams distance and stereo separation" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let sb = sound_load(wad)
+    audio_patch_sb_for_spatial(mut sb)
+    // East at 680 map units: half volume (64 * 520 / 1040 = 32), sep 129.
+    let east = sound_adjust_params(sb, 680i64 * 65536i64, 0i64)
+    assert east.audible
+    assert east.vol == 32i32
+    assert east.sep == 129i32
+    // North: +96*sin -> sep 33.
+    let north = sound_adjust_params(sb, 0i64, 680i64 * 65536i64)
+    assert north.audible && north.vol == 32i32 && north.sep == 33i32
+    // South: sep 224.
+    let south = sound_adjust_params(sb, 0i64, -(680i64 * 65536i64))
+    assert south.audible && south.vol == 32i32 && south.sep == 224i32
+    // West: R_PointToAngle returns ANG180-1 (0x7fffffff), giving NORM_SEP.
+    let west = sound_adjust_params(sb, -(680i64 * 65536i64), 0i64)
+    assert west.sep == 128i32
+    // Inside close radius full volume.
+    let near = sound_adjust_params(sb, 159i64 * 65536i64, 0i64)
+    assert near.audible && near.vol == 64i32
+    // Clipping distance returns 0 outside E1M8.
+    let far = sound_adjust_params(sb, 1300i64 * 65536i64, 0i64)
+    assert !far.audible
+    // E1M8 map8: no hard cutoff; clamped distance yields vol 15.
+    sound_set_listener(mut sb, 0i64, 0i64, 0u32, 8i32, 0i64)
+    let far8 = sound_adjust_params(sb, 1300i64 * 65536i64, 0i64)
+    assert far8.audible
+    assert far8.vol == 15i32
+    // Mid-map8 attenuation.
+    let mid8 = sound_adjust_params(sb, 680i64 * 65536i64, 0i64)
+    assert mid8.vol == 15i32 + ((64i32 - 15i32) * 520i32) / 1040i32
+    }
+}
+
+test "SFX spatial playback panning, pitch perturbation, links and channels" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let sb = sound_load(wad)
+    audio_patch_sb_for_spatial(mut sb)
+    // Same-position origin: sep forced to NORM_SEP (128) -> equal 48/48.
+    sound_play_origin(mut sb, "SHOTGN", 1i64, 0i64, 0i64)
+    let p0 = sb.channels[0u64].pitch
+    assert sb.m_rng == 1i32
+    // 128 + 16 - (RNDTABLE[1] & 31); RNDTABLE[1] = 8 -> 136.
+    assert p0 == 136i32
+    let v0 = sb.voices[0u64]
+    assert v0.active
+    assert v0.left == 48i32 && v0.right == 48i32
+    assert sb.channels[0u64].mixer == 0i32
+
+    // North origin pans left (sep 33 -> left > right).
+    let out = Vec.filled(1024u64, 0i16)
+    sound_update_params(mut sb)
+    sound_play_origin(mut sb, "SHOTGN", 2i64, 0i64, 300i64 * 65536i64)
+    // origin 2 spatial at north distance 300 (vol > 0)
+    let nch = sb.channels[1u64]
+    assert nch.sfx == sfx_shotgn.to_i32()
+    let nv = sb.voices[nch.mixer.to_u64()]
+    assert nv.left > nv.right
+    // North at distance 300: volume attenuated but pan left-heavy.
+    assert nv.left > 0i32 && nv.right >= 0i32
+
+    // East at 680: volume 32, sep 129 -> exact quadratic volumes 24 / 25.
+    let sb_e = sound_load(wad)
+    audio_patch_sb_for_spatial(mut sb_e)
+    sound_play_origin(mut sb_e, "SHOTGN", 1i64, 680i64 * 65536i64, 0i64)
+    let ev = sb_e.voices[0u64]
+    assert ev.left == 24i32
+    assert ev.right == 25i32
+
+    // itemup / tink are exempt from M_Random perturbation.
+    let rng_before = sb.m_rng
+    sound_play(mut sb, "ITEMUP")
+    assert sb.m_rng == rng_before
+    let itch = -1i32
+    let ci: u64 = 0u64
+    while ci < 8u64 {
+        if sb.channels[ci].sfx == sfx_itemup.to_i32() { itch = sb.channels[ci].pitch }
+        ci += 1u64
+    }
+    assert itch == 128i32
+    sound_play(mut sb, "TINK")
+    assert sb.m_rng == rng_before
+
+    // chgun links to pistol with pitch 150 and volume delta.
+    assert SFX_LINK[sfx_chgun.to_u64()] == sfx_pistol.to_i32()
+    sound_play(mut sb, "CHGUN")
+    assert sb.m_rng == rng_before + 1i32
+    let exp_pitch = 150i32 + 16i32 - (RNDTABLE[sb.m_rng.to_u64()].to_i32() & 31i32)
+    let cl: u64 = 0u64
+    let mut_cp = -1i32
+    let mut_cm = -1i32
+    while cl < 8u64 {
+        if sb.channels[cl].sfx == sfx_chgun.to_i32() {
+            mut_cp = sb.channels[cl].pitch
+            mut_cm = sb.channels[cl].mixer
+        }
+        cl += 1u64
+    }
+    assert mut_cp == exp_pitch
+    assert mut_cm >= 0i32
+    // Linked sound uses DSPISTOL sample.
+    assert sb.voices[mut_cm.to_u64()].sample == sb.sid_sample[sfx_pistol.to_u64()].to_u32()
+
+    // Mix stereo output for the left-panned sound and check energy asymmetry.
+    let sb_lr = sound_load(wad)
+    audio_patch_sb_for_spatial(mut sb_lr)
+    sound_play_origin(mut sb_lr, "SHOTGN", 1i64, 0i64, 300i64 * 65536i64)
+    let chunk = Vec.filled(1024u64, 0i16)
+    mix_chunk(mut sb_lr, mut chunk, 512u64)
+    let el = 0i64
+    let er = 0i64
+    let k: u64 = 0u64
+    while k < 512u64 {
+        el += chunk[k * 2u64].to_i64().abs()
+        er += chunk[k * 2u64 + 1u64].to_i64().abs()
+        k += 1u64
+    }
+    assert el > er
+    let _ = out
+    }
+}
+
+test "SFX same-origin replacement, priority stealing and singularity" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let sb = sound_load(wad)
+    audio_patch_sb_for_spatial(mut sb)
+    // Same origin replaces its channel rather than filling another.
+    sound_play_origin(mut sb, "SHOTGN", 5i64, 10i64 << 16, 0i64)
+    sound_play_origin(mut sb, "CLAW", 5i64, 10i64 << 16, 0i64)
+    let cnt = 0i32
+    let i: u64 = 0u64
+    while i < 8u64 {
+        if sb.channels[i].sfx >= 0i32 && sb.channels[i].origin == 5i64 { cnt += 1i32 }
+        i += 1u64
+    }
+    assert cnt == 1i32
+
+    // Duplicate pistol clamps mixer channel; sound_update_params frees stale S channel.
+    let sb2 = sound_load(wad)
+    audio_patch_sb_for_spatial(mut sb2)
+    sound_play_origin(mut sb2, "PISTOL", 1i64, 10i64 << 16, 0i64)
+    sound_play_origin(mut sb2, "PISTOL", 2i64, 20i64 << 16, 0i64)
+    let mixers = 0i32
+    i = 0u64
+    while i < 8u64 {
+        if sb2.voices[i].active && sb2.voices[i].sfx_id == sfx_pistol.to_i32() { mixers += 1i32 }
+        i += 1u64
+    }
+    assert mixers == 1i32
+    sound_update_params(mut sb2)
+    let schans = 0i32
+    i = 0u64
+    while i < 8u64 {
+        if sb2.channels[i].sfx == sfx_pistol.to_i32() { schans += 1i32 }
+        i += 1u64
+    }
+    assert schans == 1i32
+
+    // Fill all 8 s_sound channels with low-importance (high number) priority;
+    // a higher-importance sound (lower number) steals one channel.
+    let sb3 = sound_load(wad)
+    audio_patch_sb_for_spatial(mut sb3)
+    let o: i64 = 10i64
+    while o < 18i64 {
+        sound_play_origin(mut sb3, "POSACT", o, 10i64 << 16, 0i64)
+        o += 1i64
+    }
+    let full = 0i32
+    i = 0u64
+    while i < 8u64 {
+        if sb3.channels[i].sfx >= 0i32 { full += 1i32 }
+        i += 1u64
+    }
+    assert full == 8i32
+    sound_play_origin(mut sb3, "PISTOL", 50i64, 10i64 << 16, 0i64)
+    let found_pistol = false
+    i = 0u64
+    while i < 8u64 {
+        if sb3.channels[i].sfx == sfx_pistol.to_i32() { found_pistol = true }
+        i += 1u64
+    }
+    assert found_pistol
+
+    // With all channels occupied by higher-importance teleport (priority 32),
+    // a lower-importance pistol (64) cannot steal and is dropped.
+    let sb4 = sound_load(wad)
+    audio_patch_sb_for_spatial(mut sb4)
+    o = 10i64
+    while o < 18i64 {
+        sound_play_origin(mut sb4, "TELEPT", o, 10i64 << 16, 0i64)
+        o += 1i64
+    }
+    sound_play_origin(mut sb4, "PISTOL", 50i64, 10i64 << 16, 0i64)
+    found_pistol = false
+    i = 0u64
+    while i < 8u64 {
+        if sb4.channels[i].sfx == sfx_pistol.to_i32() { found_pistol = true }
+        i += 1u64
+    }
+    assert !found_pistol
+
+    // Inaudible sound does not consume M_Random (spatial check precedes pitch).
+    let sb5 = sound_load(wad)
+    audio_patch_sb_for_spatial(mut sb5)
+    sound_play_origin(mut sb5, "PISTOL", 9i64, 5000i64 * 65536i64, 0i64)
+    assert sb5.m_rng == 0i32
+    i = 0u64
+    while i < 8u64 {
+        assert sb5.channels[i].sfx < 0i32
+        i += 1u64
+    }
+    }
+}
+
+test "SFX 22050 Hz rate, mono/stereo mixing and clipping" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let sb = sound_load(wad)
+    audio_patch_sb_for_spatial(mut sb)
+    let itmbk_s = sb.sid_sample[sfx_itmbk.to_u64()]
+    assert itmbk_s >= 0i32
+    let samp = sb.samples[itmbk_s.to_u64()]
+    assert samp.base_step == 131072u32
+    assert samp.pcm.len() >= 11175u64
+    assert samp.pcm.len() % 512u64 == 0u64
+    // Seed M_Random so the next pitch perturbation is exactly neutral (16).
+    sb.m_rng = 11i32
+    sound_play(mut sb, "ITMBK")
+    let v0 = sb.voices[0u64]
+    assert v0.active
+    assert v0.step == 131072u32
+    let out = Vec.filled(1024u64, 0i16)
+    mix_chunk(mut sb, mut out, 512u64)
+    assert sb.voices[0u64].pos == 1024u64
+    // While playing, a 11025 Hz sound advances half as fast.
+    let sb2 = sound_load(wad)
+    audio_patch_sb_for_spatial(mut sb2)
+    sb2.m_rng = 11i32
+    sound_play(mut sb2, "PISTOL")
+    let out2 = Vec.filled(1024u64, 0i16)
+    mix_chunk(mut sb2, mut out2, 512u64)
+    assert sb2.voices[0u64].pos == 512u64
+
+    // All 108 sfx ids resolve to a sample (shareware fallback to pistol).
+    let si: u64 = 1u64
+    while si < SFX_NAMES.len() {
+        let idx = sb.sid_sample[si]
+        assert idx >= 0i32
+        assert idx.to_u64() < sb.samples.len()
+        si += 1u64
+    }
+
+    // Overlapping loud voices saturate once at the final output clamp.
+    let sb3 = sound_load(wad)
+    audio_patch_sb_for_spatial(mut sb3)
+    let oi: i64 = 1i64
+    while oi <= 8i64 {
+        sound_play_origin(mut sb3, "SHOTGN", oi, 0i64, 0i64)
+        oi += 1i64
+    }
+    let outp = Vec.filled(1024u64, 0i16)
+    mix_chunk(mut sb3, mut outp, 512u64)
+    let peak = 0i32
+    let k: u64 = 0u64
+    while k < 1024u64 {
+        let a = outp[k].to_i32()
+        if a > peak { peak = a }
+        if -a > peak { peak = -a }
+        k += 1u64
+    }
+    assert peak > 30000i32
+    assert peak <= 32768i32
+    }
+}
+
+test "MUS parsing, controllers, pitch bend, loop and all shareware songs" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let sb = sound_load(wad)
+    // D_INTRO maps to D_INTROA for OPL playback when present.
+    music_start(mut sb, wad, "D_INTRO")
+    assert sb.music.active
+    assert sb.music.last_played == "D_INTROA"
+    assert sb.music.events.len() == 213u64
+    assert sb.music.total == 75655u64
+    // Loop: after total samples, song restarts at event 0 and still sounds.
+    let out = Vec.filled(1024u64, 0i16)
+    let chunks: u64 = 75655u64 / 512u64 + 2u64
+    let c: u64 = 0u64
+    while c < chunks {
+        music_mix(mut sb.music, mut out, 512u64)
+        c += 1u64
+    }
+    assert sb.music.active
+    assert sb.music.elapsed < sb.music.total
+    assert audio_mix_nonzero(mut sb, 4u64)
+
+    // Parser handles every shareware MUS lump with exact event counts.
+    let sb2 = sound_load(wad)
+    music_start(mut sb2, wad, "D_E1M1")
+    assert sb2.music.events.len() == 5825u64
+    assert sb2.music.total == 1058455u64
+    music_start(mut sb2, wad, "D_E1M8")
+    assert sb2.music.events.len() == 18112u64
+    assert sb2.music.total == 1675855u64
+    music_start(mut sb2, wad, "D_INTER")
+    assert sb2.music.events.len() == 9883u64
+    assert sb2.music.total == 2220096u64
+    let songs = ["D_E1M1", "D_E1M2", "D_E1M3", "D_E1M4", "D_E1M5", "D_E1M6",
+        "D_E1M7", "D_E1M8", "D_E1M9", "D_INTER", "D_INTRO", "D_INTROA", "D_VICTOR"]
+    for nm in songs {
+        music_start(mut sb2, wad, nm)
+        assert sb2.music.active
+        assert sb2.music.events.len() > 100u64
+        let cs: u64 = 0u64
+        while cs < 32u64 {
+            music_mix(mut sb2.music, mut out, 512u64)
+            cs += 1u64
+        }
+    }
+
+    // Synthetic MUS event stream exercising program/volume/pan/bend/all-notes-off.
+    let mp = music_new(wad)
+    mp.active = true
+    mp.total = 1000000u64
+    mp.start_music_volume = 64i32
+    mp.events.push(MusEvent { at: 0u64, kind: 4u8, chan: 0u8, a: 0u8, b: 0u8 })
+    mp.events.push(MusEvent { at: 0u64, kind: 4u8, chan: 0u8, a: 3u8, b: 100u8 })
+    mp.events.push(MusEvent { at: 0u64, kind: 4u8, chan: 0u8, a: 4u8, b: 100u8 })
+    mp.events.push(MusEvent { at: 0u64, kind: 1u8, chan: 0u8, a: 60u8, b: 100u8 })
+    mp.events.push(MusEvent { at: 20u64, kind: 2u8, chan: 0u8, a: 192u8, b: 0u8 })
+    mp.events.push(MusEvent { at: 40u64, kind: 4u8, chan: 0u8, a: 4u8, b: 20u8 })
+    mp.events.push(MusEvent { at: 60u64, kind: 4u8, chan: 0u8, a: 3u8, b: 20u8 })
+    mp.events.push(MusEvent { at: 80u64, kind: 3u8, chan: 0u8, a: 11u8, b: 0u8 })
+    let sout = Vec.filled(128u64, 0i16)
+    music_mix(mut mp, mut sout, 16u64)
+    assert mp.channels[0u64].instr == 0u8
+    assert mp.channels[0u64].volume_base == 100u8
+    assert mp.channels[0u64].volume == 64u8
+    assert mp.channels[0u64].pan == 0x10u8
+    assert mp.channels[0u64].bend == 0i32
+    let vhw = 99u64
+    let vi: u64 = 0u64
+    while vi < 9u64 {
+        if mp.voices[vi].channel == 0i32 { vhw = vi }
+        vi += 1u64
+    }
+    assert vhw < 9u64
+    let f0 = mp.voices[vhw].freq
+    assert f0 != 0u16
+    assert mp.voices[vhw].pan == 0x10u8
+    music_mix(mut mp, mut sout, 12u64) // elapsed 28: bend applied
+    assert mp.channels[0u64].bend == 32i32
+    assert mp.voices[vhw].freq != f0
+    music_mix(mut mp, mut sout, 20u64) // elapsed 48: pan 20 -> 0x20
+    assert mp.channels[0u64].pan == 0x20u8
+    assert mp.voices[vhw].pan == 0x20u8
+    music_mix(mut mp, mut sout, 16u64) // elapsed 64: volume 20
+    assert mp.channels[0u64].volume_base == 20u8
+    assert mp.channels[0u64].volume == 20u8
+    music_mix(mut mp, mut sout, 24u64) // elapsed 88: all notes off
+    assert mp.alloced.len() == 0u64
+    assert mp.free_voices.len() == 9u64
+
+    // Music volume scaling clamps melodic channels and follows percussion ch15.
+    let sb3 = sound_load(wad)
+    music_start(mut sb3, wad, "D_E1M1")
+    music_set_volume(mut sb3.music, 50i32)
+    assert sb3.music.cur_music_volume == 50i32
+    assert sb3.music.channels[0u64].volume == 50u8
+    assert sb3.music.channels[15u64].volume == 50u8
+    music_set_volume(mut sb3.music, 120i32)
+    assert sb3.music.channels[0u64].volume == 100u8
+    assert sb3.music.channels[15u64].volume == 120u8
+    sound_set_music_volume(mut sb3, 32i32)
+    assert sb3.music_volume == 32i32
+    assert sb3.music.cur_music_volume == 32i32
+    sound_set_music_volume(mut sb3, 64i32)
+    }
+}
+
+test "MUS percussion voice and long playback without traps" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    // Synthetic percussion note on MUS channel 15, key 35 -> GENMIDI perc 0.
+    let mp = music_new(wad)
+    mp.active = true
+    mp.total = 1000000u64
+    mp.events.push(MusEvent { at: 0u64, kind: 1u8, chan: 15u8, a: 35u8, b: 120u8 })
+    let out = Vec.filled(256u64, 0i16)
+    music_mix(mut mp, mut out, 64u64)
+    let found_perc = false
+    let vi: u64 = 0u64
+    while vi < 9u64 {
+        if mp.voices[vi].channel == 15i32 && mp.voices[vi].instr == 128i32 { found_perc = true }
+        vi += 1u64
+    }
+    assert found_perc
+
+    // Long playback of the longest song, crossing its loop boundary, and
+    // mixed with all sound effects, must never trap.
+    let sb = sound_load(wad)
+    music_start(mut sb, wad, "D_E1M1")
+    let chunk = Vec.filled(1024u64, 0i16)
+    let total = sb.music.total
+    let mut_wrapped = false
+    let prev_elapsed = sb.music.elapsed
+    let c: u64 = 0u64
+    let chunks = total / 512u64 + 80u64
+    while c < chunks {
+        let z: u64 = 0u64
+        while z < 1024u64 { chunk[z] = 0i16; z += 1u64 }
+        let e0 = sb.music.elapsed
+        music_mix(mut sb.music, mut chunk, 512u64)
+        if sb.music.elapsed < e0 { mut_wrapped = true }
+        if c % 64u64 == 0u64 {
+            let sid = (c % 108u64) + 1u64
+            sound_play(mut sb, SFX_NAMES[sid])
+            mix_chunk(mut sb, mut chunk, 512u64)
+        }
+        c += 1u64
+    }
+    assert mut_wrapped
+    assert sb.music.active
+    let _ = prev_elapsed
+    }
+}
+
+test "origin-aware gameplay sounds track mobjs and sector soundorgs" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    assert g.player.mo_idx >= 0i32
+    let pmo = g.mobjs[g.player.mo_idx.to_u64()]
+    assert g.snd.listener_origin == g.player.mo_idx.to_i64() + 1i64
+    assert g.snd.listener_x == pmo.x && g.snd.listener_y == pmo.y
+    assert g.snd.listener_angle == pmo.angle
+
+    // Find a live monster mobj with shootable flag.
+    let mi = -1i32
+    let i: u64 = 0u64
+    while i < g.mobjs.len() {
+        let mo = g.mobjs[i]
+        if mo.exists && !mo.is_player && (mo.flags & MF_SHOOTABLE) != 0u32 {
+            mi = i.to_i32()
+            break
+        }
+        i += 1u64
+    }
+    assert mi >= 0i32
+    let mo0 = g.mobjs[mi.to_u64()]
+    // Place the listener close to the monster so it is audible.
+    g.mobjs[g.player.mo_idx.to_u64()].x = mo0.x - 100i64 * 65536i64
+    g.mobjs[g.player.mo_idx.to_u64()].y = mo0.y
+    sound_game_update(mut g)
+    doom_snd_mobj(mut g, sfx_pistol, mi)
+    assert g.snd.channels[0u64].sfx == sfx_pistol.to_i32()
+    assert g.snd.channels[0u64].origin == mi.to_i64() + 1i64
+    assert g.snd.channels[0u64].ox == mo0.x
+    assert g.snd.channels[0u64].oy == mo0.y
+    // Moving the mobj and updating listener/channel origins tracks it.
+    g.mobjs[mi.to_u64()].x += 64i64 * 65536i64
+    g.mobjs[g.player.mo_idx.to_u64()].x -= 32i64 * 65536i64
+    g.player.fx = g.mobjs[g.player.mo_idx.to_u64()].x
+    sound_game_update(mut g)
+    assert g.snd.channels[0u64].ox == g.mobjs[mi.to_u64()].x
+    assert g.snd.listener_x == g.mobjs[g.player.mo_idx.to_u64()].x
+
+    // Sector sound origin comes from the sector bounding-box centre.
+    let sec = 0i32
+    let sx = map.sectors[0u64].sound_x
+    let sy = map.sectors[0u64].sound_y
+    assert sx != 0i64 || sy != 0i64
+    g.mobjs[g.player.mo_idx.to_u64()].x = sx
+    g.mobjs[g.player.mo_idx.to_u64()].y = sy
+    sound_game_update(mut g)
+    doom_snd_sector(mut g, sfx_doropn, map, sec)
+    let scol: u64 = 0u64
+    let scol_i = 0u64
+    while scol < 8u64 {
+        if g.snd.channels[scol].sfx == sfx_doropn.to_i32() { scol_i = scol }
+        scol += 1u64
+    }
+    assert g.snd.channels[scol_i].origin == -(sec.to_i64() + 2i64)
+    assert g.snd.channels[scol_i].ox == sx
+    assert g.snd.channels[scol_i].oy == sy
+    }
+}

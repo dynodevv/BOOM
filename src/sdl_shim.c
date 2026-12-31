@@ -19,6 +19,73 @@ static SDL_AudioDeviceID g_audio;
 static SDL_AudioStream *g_stream;
 static int g_audio_ok = 0;
 static double g_queue_scale = 1.0;
+static int g_audio_freq = 0; // source rate for lazy device reopen after loss
+
+// Prevent unbounded queue growth if the audio device stalls or the process
+// outruns realtime (e.g. a suspended Windows audio session). This is in
+// source-format bytes (~3 seconds at 11025 Hz stereo S16).
+#define BOOM_MAX_QUEUED_SRC_BYTES 131072.0
+
+static void boom_audio_close_device(void) {
+    if (g_audio_ok && g_audio) {
+        SDL_PauseAudioDevice(g_audio, 1);
+    }
+    if (g_audio) {
+        SDL_CloseAudioDevice(g_audio);
+        g_audio = 0;
+    }
+    if (g_stream) {
+        SDL_FreeAudioStream(g_stream);
+        g_stream = NULL;
+    }
+    g_audio_ok = 0;
+    g_queue_scale = 1.0;
+}
+
+// Lazy reopen after a device loss (e.g. Windows default endpoint change).
+static int boom_audio_ensure_open(void) {
+    if (g_audio_ok && g_audio) return 0;
+    if (g_audio_freq == 0) return -1;
+    if (g_audio) boom_audio_close_device();
+    if (!(SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO)) {
+        if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) return -1;
+    }
+    SDL_AudioSpec want, have;
+    SDL_zero(want); SDL_zero(have);
+    want.freq = g_audio_freq;
+    want.format = AUDIO_S16SYS;
+    want.channels = 2;
+    want.samples = 512;
+    Uint32 allowed = SDL_AUDIO_ALLOW_FREQUENCY_CHANGE |
+                     SDL_AUDIO_ALLOW_CHANNELS_CHANGE |
+                     SDL_AUDIO_ALLOW_FORMAT_CHANGE;
+#ifdef SDL_AUDIO_ALLOW_SAMPLES_CHANGE
+    allowed |= SDL_AUDIO_ALLOW_SAMPLES_CHANGE;
+#endif
+    g_audio = SDL_OpenAudioDevice(NULL, 0, &want, &have, allowed);
+    if (!g_audio) return -1;
+    int direct = (have.format == AUDIO_S16SYS && have.channels == 2 &&
+                  have.freq == g_audio_freq);
+    if (direct) {
+        g_stream = NULL;
+    } else {
+        g_stream = SDL_NewAudioStream(AUDIO_S16SYS, 2, g_audio_freq,
+            have.format, have.channels, have.freq);
+        if (!g_stream) {
+            SDL_CloseAudioDevice(g_audio);
+            g_audio = 0;
+            return -1;
+        }
+    }
+    double src_bps = (double)g_audio_freq * 2.0 * 2.0;
+    double dst_bps = (double)have.freq * (double)have.channels *
+        (double)(SDL_AUDIO_BITSIZE(have.format) / 8);
+    g_queue_scale = dst_bps > 0.0 ? src_bps / dst_bps : 1.0;
+    SDL_ClearQueuedAudio(g_audio);
+    SDL_PauseAudioDevice(g_audio, 0);
+    g_audio_ok = 1;
+    return 0;
+}
 
 int boom_sdl_init(uint32_t w, uint32_t h) {
     g_w = (int)w;
@@ -49,6 +116,7 @@ int boom_sdl_init(uint32_t w, uint32_t h) {
 }
 
 void boom_sdl_shutdown(void) {
+    boom_audio_close_device();
     if (g_mouse_captured) { SDL_SetRelativeMouseMode(SDL_FALSE); g_mouse_captured = 0; }
     if (g_tex) { SDL_DestroyTexture(g_tex); g_tex = NULL; }
     if (g_ren) { SDL_DestroyRenderer(g_ren); g_ren = NULL; }
@@ -139,26 +207,59 @@ void boom_sdl_delay(uint32_t ms) { SDL_Delay(ms); }
 // (notably Windows WASAPI) gets clean, properly-buffered output.
 int boom_sdl_audio_open(uint32_t freq, uint32_t samples) {
     if (g_audio_ok) return 0;
+    if (freq == 0) return -1;
     if (!(SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO)) {
         if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) return -1;
     }
     SDL_AudioSpec want, have;
     SDL_zero(want);
+    SDL_zero(have);
     want.freq = (int)freq;
     want.format = AUDIO_S16SYS;
     want.channels = 2;
     want.samples = (Uint16)(samples ? samples : 512);
-    g_audio = SDL_OpenAudioDevice(NULL, 0, &want, &have,
-        SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | SDL_AUDIO_ALLOW_CHANNELS_CHANGE |
-        SDL_AUDIO_ALLOW_FORMAT_CHANGE);
+    Uint32 allowed = SDL_AUDIO_ALLOW_FREQUENCY_CHANGE |
+                     SDL_AUDIO_ALLOW_CHANNELS_CHANGE |
+                     SDL_AUDIO_ALLOW_FORMAT_CHANGE;
+#ifdef SDL_AUDIO_ALLOW_SAMPLES_CHANGE
+    allowed |= SDL_AUDIO_ALLOW_SAMPLES_CHANGE;
+#endif
+    g_audio = SDL_OpenAudioDevice(NULL, 0, &want, &have, allowed);
+    if (!g_audio) {
+        // Retry with a larger buffer and fully relaxed device parameters. Some
+        // Windows WASAPI endpoints reject very small periods.
+        SDL_zero(want);
+        want.freq = (int)freq;
+        want.format = AUDIO_S16SYS;
+        want.channels = 2;
+        want.samples = 1024;
+        SDL_zero(have);
+        Uint32 retry_allowed = allowed;
+#ifdef SDL_AUDIO_ALLOW_SAMPLES_CHANGE
+        retry_allowed |= SDL_AUDIO_ALLOW_SAMPLES_CHANGE;
+#endif
+        g_audio = SDL_OpenAudioDevice(NULL, 0, &want, &have, retry_allowed);
+    }
     if (!g_audio) return -2;
-    g_stream = SDL_NewAudioStream(AUDIO_S16SYS, 2, (int)freq,
-        have.format, have.channels, have.freq);
-    if (!g_stream) { SDL_CloseAudioDevice(g_audio); g_audio = 0; return -3; }
+    int direct = (have.format == AUDIO_S16SYS && have.channels == 2 &&
+                  have.freq == (int)freq);
+    if (direct) {
+        g_stream = NULL;
+    } else {
+        g_stream = SDL_NewAudioStream(AUDIO_S16SYS, 2, (int)freq,
+            have.format, have.channels, have.freq);
+        if (!g_stream) {
+            SDL_CloseAudioDevice(g_audio);
+            g_audio = 0;
+            return -3;
+        }
+    }
     double src_bps = (double)freq * 2.0 * 2.0;
     double dst_bps = (double)have.freq * (double)have.channels *
         (double)(SDL_AUDIO_BITSIZE(have.format) / 8);
     g_queue_scale = dst_bps > 0.0 ? src_bps / dst_bps : 1.0;
+    g_audio_freq = (int)freq;
+    SDL_ClearQueuedAudio(g_audio);
     SDL_PauseAudioDevice(g_audio, 0);
     g_audio_ok = 1;
     return 0;
@@ -166,36 +267,68 @@ int boom_sdl_audio_open(uint32_t freq, uint32_t samples) {
 
 // Blood passes slice lengths as element counts: len_elems is the number of int16 samples.
 int boom_sdl_audio_queue(const int16_t *pcm, size_t len_elems) {
-    if (!g_audio_ok || !g_stream || !pcm) return -1;
-    if (SDL_AudioStreamPut(g_stream, pcm, (int)(len_elems * sizeof(int16_t))) != 0) return -2;
+    if (!pcm) return -1;
+    if (!g_audio_ok || !g_audio) {
+        if (boom_audio_ensure_open() != 0) return -1;
+    }
+    if (len_elems == 0) return 0;
+    if (len_elems > 0x3fffffffu) return -2;
+    // Bound latency if the device stops draining (device loss/change, suspended
+    // session): drop fresh input rather than buffering forever.
+    double q = (double)SDL_GetQueuedAudioSize(g_audio) * g_queue_scale;
+    if (g_stream) {
+        int savail = SDL_AudioStreamAvailable(g_stream);
+        if (savail > 0) q += (double)savail * g_queue_scale;
+    }
+    if (q > BOOM_MAX_QUEUED_SRC_BYTES) return 0;
+
+    if (!g_stream) {
+        if (SDL_QueueAudio(g_audio, pcm, (Uint32)(len_elems * sizeof(int16_t))) != 0) {
+            boom_audio_close_device();
+            return -3;
+        }
+        return 0;
+    }
+    if (SDL_AudioStreamPut(g_stream, pcm, (int)(len_elems * sizeof(int16_t))) != 0) {
+        SDL_AudioStreamClear(g_stream);
+        return -2;
+    }
     uint8_t buf[4096];
-    for (;;) {
+    int guard = 0;
+    while (guard < 128) {
+        guard++;
         int avail = SDL_AudioStreamAvailable(g_stream);
         if (avail <= 0) break;
         int want = avail < (int)sizeof(buf) ? avail : (int)sizeof(buf);
         int got = SDL_AudioStreamGet(g_stream, buf, want);
         if (got <= 0) break;
-        if (SDL_QueueAudio(g_audio, buf, (Uint32)got) != 0) return -3;
+        if (SDL_QueueAudio(g_audio, buf, (Uint32)got) != 0) {
+            boom_audio_close_device();
+            return -3;
+        }
     }
     return 0;
 }
 
 uint32_t boom_sdl_audio_queued(void) {
     if (!g_audio_ok) return 0;
-    double q = (double)SDL_GetQueuedAudioSize(g_audio) * g_queue_scale;
+    double q = (double)SDL_GetQueuedAudioSize(g_audio);
+    if (g_stream) {
+        int savail = SDL_AudioStreamAvailable(g_stream);
+        if (savail > 0) q += (double)savail;
+    }
+    q *= g_queue_scale;
     if (q <= 0.0) return 0;
     if (q > 4000000000.0) return 4000000000u;
     return (uint32_t)q;
 }
 
 void boom_sdl_audio_clear(void) {
-    if (g_audio_ok) SDL_ClearQueuedAudio(g_audio);
+    if (g_audio_ok && g_audio) SDL_ClearQueuedAudio(g_audio);
     if (g_stream) SDL_AudioStreamClear(g_stream);
 }
 
 void boom_sdl_audio_close(void) {
-    if (g_audio_ok && g_audio) { SDL_PauseAudioDevice(g_audio, 1); SDL_CloseAudioDevice(g_audio); }
-    if (g_stream) { SDL_FreeAudioStream(g_stream); g_stream = NULL; }
-    g_audio = 0;
-    g_audio_ok = 0;
+    boom_audio_close_device();
+    g_audio_freq = 0;
 }

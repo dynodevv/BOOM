@@ -126,6 +126,41 @@ pub fn state_of(st: u16) -> DoomState {
     STATES[st.to_u64()]
 }
 
+// Origin-aware sound helpers matching vanilla S_StartSound call sites.
+fn doom_snd_mobj_name(mut g: Game, name: str, idx: i32) {
+    if idx >= 0i32 && idx.to_u64() < g.mobjs.len() {
+        let mo = g.mobjs[idx.to_u64()]
+        if mo.exists {
+            sound_play_origin(mut g.snd, name, idx.to_i64() + 1i64, mo.x, mo.y)
+            return
+        }
+    }
+    sound_play(mut g.snd, name)
+}
+
+fn doom_snd_mobj(mut g: Game, id: u16, idx: i32) {
+    doom_snd_mobj_name(mut g, SFX_NAMES[id.to_u64()], idx)
+}
+
+fn doom_snd_player(mut g: Game, id: u16) {
+    let mi = g.player.mo_idx
+    if mi >= 0i32 && mi.to_u64() < g.mobjs.len() {
+        doom_snd_mobj(mut g, id, mi)
+    } else {
+        sound_play(mut g.snd, SFX_NAMES[id.to_u64()])
+    }
+}
+
+fn doom_snd_sector(mut g: Game, id: u16, m: Map, sec: i32) {
+    let name = SFX_NAMES[id.to_u64()]
+    if sec >= 0i32 && sec.to_u64() < m.sectors.len() {
+        let s = m.sectors[sec.to_u64()]
+        sound_play_sector(mut g.snd, name, sec, s.sound_x, s.sound_y)
+    } else {
+        sound_play(mut g.snd, name)
+    }
+}
+
 pub fn fx(v: f64) -> i64 { (v * 65536.0 + (if v >= 0.0 { 0.5 } else { -0.5 })).to_i64() }
 pub fn ftox(v: i64) -> f64 { v.to_f64() / 65536.0 }
 
@@ -837,7 +872,7 @@ pub fn p_z_movement(mut g: Game, mut m: Map, idx: i32) {
         if mo3.momz < 0i64 {
             if mo3.is_player && mo3.momz < -524288i64 {
                 g.player.view_delta = mo3.momz >> 3
-                sound_play(mut g.snd, SFX_NAMES[sfx_oof.to_u64()])
+                doom_snd_mobj(mut g, sfx_oof, idx)
             }
             g.mobjs[idx.to_u64()].momz = 0i64
         }
@@ -1764,7 +1799,7 @@ pub fn p_set_psprite(mut g: Game, mut m: Map, pos: i32, st0: u16) {
 fn p_bring_up_weapon(mut g: Game, mut m: Map) {
     if g.player.pending_weapon < 0i32 { g.player.pending_weapon = g.player.weapon }
     let w = g.player.pending_weapon
-    if w == W_CHAINSAW { sound_play(mut g.snd, SFX_NAMES[sfx_sawup.to_u64()]) }
+    if w == W_CHAINSAW { doom_snd_player(mut g, sfx_sawup) }
     let newstate = WEAPONINFO[w.to_u64()].upstate
     g.player.pending_weapon = -1i32
     g.player.psp_sy[0u64] = 128i64 * 65536i64
@@ -1869,7 +1904,7 @@ pub fn p_spawn_player_missile(mut g: Game, mut m: Map, source_idx: i32, kind: i3
     let z = source.z + 32i64 * 65536i64
     let th = p_spawn_mobj(mut g, m, x, y, z, kind)
     let info = MOBJINFO[kind.to_u64()]
-    if info.seesound != 0u16 { sound_play(mut g.snd, SFX_NAMES[info.seesound.to_u64()]) }
+    if info.seesound != 0u16 { doom_snd_mobj(mut g, info.seesound, th) }
     {
         let mo = g.mobjs[th.to_u64()]
         mo.target = source_idx
@@ -1910,7 +1945,7 @@ pub fn p_spawn_missile(mut g: Game, mut m: Map, source_idx: i32, dest_idx: i32, 
     let dest = g.mobjs[dest_idx.to_u64()]
     let th = p_spawn_mobj(mut g, m, source.x, source.y, source.z + 32i64 * 65536i64, kind)
     let info = MOBJINFO[kind.to_u64()]
-    if info.seesound != 0u16 { sound_play(mut g.snd, SFX_NAMES[info.seesound.to_u64()]) }
+    if info.seesound != 0u16 { doom_snd_mobj(mut g, info.seesound, th) }
     let mutan = fixed_vec_angle_bam(dest.x - source.x, dest.y - source.y)
     if (dest.flags & MF_SHADOW) != 0u32 {
         let d = p_random(mut g).to_i64() - p_random(mut g).to_i64()
@@ -1951,7 +1986,7 @@ pub fn p_explode_missile(mut g: Game, mut m: Map, idx: i32) {
         g.mobjs[idx.to_u64()] = cur
     }
     if info.deathsound != 0u16 {
-        sound_play(mut g.snd, SFX_NAMES[info.deathsound.to_u64()])
+        doom_snd_mobj(mut g, info.deathsound, idx)
     }
     let _ = m
 }
@@ -2015,7 +2050,7 @@ pub fn p_exec_psprite_action(mut g: Game, mut m: Map, pos: i32, act: u16) {
             if ms == S_PLAY_ATK1 || ms == S_PLAY_ATK2 { let _ = p_set_mobj_state(mut g, mut m, mi, S_PLAY) }
         }
         if w == W_CHAINSAW && p.psp_state[0u64] == S_SAW {
-            sound_play(mut g.snd, SFX_NAMES[sfx_sawidl.to_u64()])
+            doom_snd_player(mut g, sfx_sawidl)
         }
         if p.pending_weapon >= 0i32 || p.health == 0i32 {
             p_set_psprite(mut g, mut m, 0i32, wi.downstate)
@@ -2076,7 +2111,7 @@ pub fn p_exec_psprite_action(mut g: Game, mut m: Map, pos: i32, act: u16) {
     } else if act == ACT_A_Light2 {
         g.player.extralight = 2i32
     } else if act == ACT_A_FirePistol {
-        sound_play(mut g.snd, SFX_NAMES[sfx_pistol.to_u64()])
+        doom_snd_player(mut g, sfx_pistol)
         let mi = p.mo_idx
         let _ = p_set_mobj_state(mut g, mut m, mi, S_PLAY_ATK2)
         g.player.ammo[wi.ammo.to_u64()] -= 1i32
@@ -2084,7 +2119,7 @@ pub fn p_exec_psprite_action(mut g: Game, mut m: Map, pos: i32, act: u16) {
         p_bullet_slope(mut g, mut m, mi)
         p_gun_shot(mut g, mut m, mi, g.player.refire == 0i32)
     } else if act == ACT_A_FireShotgun {
-        sound_play(mut g.snd, SFX_NAMES[sfx_shotgn.to_u64()])
+        doom_snd_player(mut g, sfx_shotgn)
         let mi = p.mo_idx
         let _ = p_set_mobj_state(mut g, mut m, mi, S_PLAY_ATK2)
         g.player.ammo[wi.ammo.to_u64()] -= 1i32
@@ -2093,7 +2128,7 @@ pub fn p_exec_psprite_action(mut g: Game, mut m: Map, pos: i32, act: u16) {
         let i: u32 = 0u32
         while i < 7u32 { p_gun_shot(mut g, mut m, mi, false); i += 1u32 }
     } else if act == ACT_A_FireCGun {
-        sound_play(mut g.snd, SFX_NAMES[sfx_pistol.to_u64()])
+        doom_snd_player(mut g, sfx_pistol)
         if g.player.ammo[wi.ammo.to_u64()] != 0i32 {
             let mi = g.player.mo_idx
             let _ = p_set_mobj_state(mut g, mut m, mi, S_PLAY_ATK2)
@@ -2118,7 +2153,7 @@ pub fn p_exec_psprite_action(mut g: Game, mut m: Map, pos: i32, act: u16) {
         let slope = p_aim_line_attack(mut g, mut m, mi, angle, MELEERANGE)
         p_line_attack(mut g, mut m, mi, angle, MELEERANGE, slope, damage)
         if g.linetarget >= 0i32 {
-            sound_play(mut g.snd, SFX_NAMES[sfx_punch.to_u64()])
+            doom_snd_player(mut g, sfx_punch)
             let tgt = g.mobjs[g.linetarget.to_u64()]
             let ang2 = fixed_vec_angle_bam(tgt.x - mo.x, tgt.y - mo.y)
             g.mobjs[mi.to_u64()].angle = ang2
@@ -2133,10 +2168,10 @@ pub fn p_exec_psprite_action(mut g: Game, mut m: Map, pos: i32, act: u16) {
         let slope = p_aim_line_attack(mut g, mut m, mi, angle, MELEERANGE + 65536i64)
         p_line_attack(mut g, mut m, mi, angle, MELEERANGE + 65536i64, slope, damage)
         if g.linetarget < 0i32 {
-            sound_play(mut g.snd, SFX_NAMES[sfx_sawful.to_u64()])
+            doom_snd_player(mut g, sfx_sawful)
             return
         }
-        sound_play(mut g.snd, SFX_NAMES[sfx_sawhit.to_u64()])
+        doom_snd_player(mut g, sfx_sawhit)
         let tgt = g.mobjs[g.linetarget.to_u64()]
         let angle2 = fixed_vec_angle_bam(tgt.x - mo.x, tgt.y - mo.y)
         let cur = mo.angle
@@ -2157,7 +2192,7 @@ pub fn p_exec_psprite_action(mut g: Game, mut m: Map, pos: i32, act: u16) {
         g.player.angle = bam_to_rad(na); g.player.bang = na
         g.mobjs[mi.to_u64()].flags |= MF_JUSTATTACKED
     } else if act == ACT_A_FireShotgun2 {
-        sound_play(mut g.snd, SFX_NAMES[sfx_dshtgn.to_u64()])
+        doom_snd_player(mut g, sfx_dshtgn)
         let mi = p.mo_idx
         let _ = p_set_mobj_state(mut g, mut m, mi, S_PLAY_ATK2)
         g.player.ammo[wi.ammo.to_u64()] -= 2i32
@@ -2175,11 +2210,11 @@ pub fn p_exec_psprite_action(mut g: Game, mut m: Map, pos: i32, act: u16) {
             i += 1u32
         }
     } else if act == ACT_A_OpenShotgun2 {
-        sound_play(mut g.snd, SFX_NAMES[sfx_dbopn.to_u64()])
+        doom_snd_player(mut g, sfx_dbopn)
     } else if act == ACT_A_LoadShotgun2 {
-        sound_play(mut g.snd, SFX_NAMES[sfx_dbload.to_u64()])
+        doom_snd_player(mut g, sfx_dbload)
     } else if act == ACT_A_CloseShotgun2 {
-        sound_play(mut g.snd, SFX_NAMES[sfx_dbcls.to_u64()])
+        doom_snd_player(mut g, sfx_dbcls)
         p_exec_psprite_action(mut g, mut m, pos, ACT_A_ReFire)
     } else if act == ACT_A_FirePlasma {
         g.player.ammo[wi.ammo.to_u64()] -= 1i32
@@ -2192,7 +2227,7 @@ pub fn p_exec_psprite_action(mut g: Game, mut m: Map, pos: i32, act: u16) {
         let mi = g.player.mo_idx
         p_spawn_player_missile(mut g, mut m, mi, MT_BFG)
     } else if act == ACT_A_BFGsound {
-        sound_play(mut g.snd, SFX_NAMES[sfx_bfg.to_u64()])
+        doom_snd_player(mut g, sfx_bfg)
     } else {
         let _ = pos
     }
@@ -2610,7 +2645,11 @@ fn p_look_seeyou(mut g: Game, mut m: Map, idx: i32) {
             let rr = p_random(mut g)
             mut_snd = sfx_bgsit1 + (rr % 2u32).to_u16()
         }
-        sound_play(mut g.snd, SFX_NAMES[mut_snd.to_u64()])
+        if actor.kind == MT_SPIDER || actor.kind == MT_CYBORG {
+            sound_play(mut g.snd, SFX_NAMES[mut_snd.to_u64()])
+        } else {
+            doom_snd_mobj(mut g, mut_snd, idx)
+        }
     }
     let _ = p_set_mobj_state(mut g, mut m, idx, info.seestate)
 }
@@ -2689,7 +2728,7 @@ fn a_chase(mut g: Game, mut m: Map, idx: i32) {
         return
     }
     if info.meleestate != S_NULL && p_check_melee_range(m, mut g, idx) {
-        if info.attacksound != 0u16 { sound_play(mut g.snd, SFX_NAMES[info.attacksound.to_u64()]) }
+        if info.attacksound != 0u16 { doom_snd_mobj(mut g, info.attacksound, idx) }
         let _ = p_set_mobj_state(mut g, mut m, idx, info.meleestate)
         return
     }
@@ -2716,7 +2755,7 @@ fn a_chase(mut g: Game, mut m: Map, idx: i32) {
     let a4 = g.mobjs[idx.to_u64()]
     if info.activesound != 0u16 {
         let rr = p_random(mut g)
-        if rr < 3u32 { sound_play(mut g.snd, SFX_NAMES[info.activesound.to_u64()]) }
+        if rr < 3u32 { doom_snd_mobj(mut g, info.activesound, idx) }
     }
     let _ = a4
 }
@@ -2728,7 +2767,7 @@ fn a_pos_attack(mut g: Game, mut m: Map, idx: i32) {
     a_face_target(mut g, idx)
     let mut_angle = g.mobjs[idx.to_u64()].angle
     let slope = p_aim_line_attack(mut g, mut m, idx, mut_angle, MISSILERANGE)
-    sound_play(mut g.snd, SFX_NAMES[sfx_pistol.to_u64()])
+    doom_snd_mobj(mut g, sfx_pistol, idx)
     let d = p_random(mut g).to_i64() - p_random(mut g).to_i64()
     mut_angle = wrap_u32_add(mut_angle, d << 20)
     let damage = ((p_random(mut g) % 5u32).to_i32() + 1i32) * 3i32
@@ -2739,7 +2778,7 @@ fn a_spos_attack(mut g: Game, mut m: Map, idx: i32) {
     let actor0 = g.mobjs[idx.to_u64()]
     if actor0.target < 0i32 || actor0.target.to_u64() >= g.mobjs.len() { return }
     if !g.mobjs[actor0.target.to_u64()].exists { return }
-    sound_play(mut g.snd, SFX_NAMES[sfx_shotgn.to_u64()])
+    doom_snd_mobj(mut g, sfx_shotgn, idx)
     a_face_target(mut g, idx)
     let bangle = g.mobjs[idx.to_u64()].angle
     let slope = p_aim_line_attack(mut g, mut m, idx, bangle, MISSILERANGE)
@@ -2759,7 +2798,7 @@ fn a_troop_attack(mut g: Game, mut m: Map, idx: i32) {
     if !g.mobjs[actor.target.to_u64()].exists { return }
     a_face_target(mut g, idx)
     if p_check_melee_range(m, mut g, idx) {
-        sound_play(mut g.snd, SFX_NAMES[sfx_claw.to_u64()])
+        doom_snd_mobj(mut g, sfx_claw, idx)
         let damage = ((p_random(mut g) % 8u32).to_i32() + 1i32) * 3i32
         let ti = g.mobjs[idx.to_u64()].target
         p_damage_mobj(mut g, mut m, ti, idx, idx, damage)
@@ -2786,7 +2825,7 @@ fn a_bruis_attack(mut g: Game, mut m: Map, idx: i32) {
     if actor.target < 0i32 || actor.target.to_u64() >= g.mobjs.len() { return }
     if !g.mobjs[actor.target.to_u64()].exists { return }
     if p_check_melee_range(m, mut g, idx) {
-        sound_play(mut g.snd, SFX_NAMES[sfx_claw.to_u64()])
+        doom_snd_mobj(mut g, sfx_claw, idx)
         let damage = ((p_random(mut g) % 8u32).to_i32() + 1i32) * 10i32
         let ti = g.mobjs[idx.to_u64()].target
         p_damage_mobj(mut g, mut m, ti, idx, idx, damage)
@@ -2798,7 +2837,7 @@ fn a_bruis_attack(mut g: Game, mut m: Map, idx: i32) {
 
 fn a_pain(mut g: Game, idx: i32) {
     let info = MOBJINFO[g.mobjs[idx.to_u64()].kind.to_u64()]
-    if info.painsound != 0u16 { sound_play(mut g.snd, SFX_NAMES[info.painsound.to_u64()]) }
+    if info.painsound != 0u16 { doom_snd_mobj(mut g, info.painsound, idx) }
 }
 
 fn a_scream(mut g: Game, idx: i32) {
@@ -2812,7 +2851,11 @@ fn a_scream(mut g: Game, idx: i32) {
         let rr = p_random(mut g)
         mut_snd = sfx_bgdth1 + (rr % 2u32).to_u16()
     }
-    sound_play(mut g.snd, SFX_NAMES[mut_snd.to_u64()])
+    if g.mobjs[idx.to_u64()].kind == MT_SPIDER || g.mobjs[idx.to_u64()].kind == MT_CYBORG {
+        sound_play(mut g.snd, SFX_NAMES[mut_snd.to_u64()])
+    } else {
+        doom_snd_mobj(mut g, mut_snd, idx)
+    }
 }
 
 fn a_fall(mut g: Game, idx: i32) {
@@ -2826,8 +2869,7 @@ fn a_explode(mut g: Game, mut m: Map, idx: i32) {
 }
 
 fn a_player_scream(mut g: Game, idx: i32) {
-    let _ = idx
-    sound_play(mut g.snd, SFX_NAMES[sfx_pldeth.to_u64()])
+    doom_snd_mobj(mut g, sfx_pldeth, idx)
 }
 
 fn a_boss_death(mut g: Game, mut m: Map, idx: i32) {
@@ -2939,7 +2981,7 @@ pub fn p_exec_action(mut g: Game, mut m: Map, idx: i32, act: u16) {
     else if act == ACT_A_SpawnFly { a_spawn_fly(mut g, mut m, idx) }
     else if act == ACT_A_Pain { a_pain(mut g, idx) }
     else if act == ACT_A_Scream { a_scream(mut g, idx) }
-    else if act == ACT_A_XScream { sound_play(mut g.snd, SFX_NAMES[sfx_slop.to_u64()]) }
+    else if act == ACT_A_XScream { doom_snd_mobj(mut g, sfx_slop, idx) }
     else if act == ACT_A_Fall { a_fall(mut g, idx) }
     else if act == ACT_A_Explode { a_explode(mut g, mut m, idx) }
     else if act == ACT_A_PlayerScream { a_player_scream(mut g, idx) }

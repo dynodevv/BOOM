@@ -42,6 +42,9 @@ pub struct Sector {
     pub tag: i32
     pub lines: Vec<u32>
     pub special_id: i32
+    // Vanilla sector->soundorg (bbox centre) in 16.16 fixed point.
+    pub sound_x: i64
+    pub sound_y: i64
 }
 
 @derive(Copy)
@@ -170,6 +173,7 @@ pub fn map_load(w: Wad, a: Assets, name: str) -> Map {
             floor_tex: ftex, ceil_tex: ctex,
             light: li, light_now: li, special: sp, tag: tg,
             lines: Vec.with_capacity<u32>(8u64), special_id: -1i32,
+            sound_x: 0i64, sound_y: 0i64,
         })
         si += 1
     }
@@ -329,6 +333,71 @@ pub fn map_load(w: Wad, a: Assets, name: str) -> Map {
             }
         }
         i += 1
+    }
+    // Sector sound origins: p_setup.c P_GroupLines bounding-box centres.
+    let sbox_seen = Vec.filled(ns, false)
+    let sbox_minx = Vec.filled(ns, 0i64)
+    let sbox_maxx = Vec.filled(ns, 0i64)
+    let sbox_miny = Vec.filled(ns, 0i64)
+    let sbox_maxy = Vec.filled(ns, 0i64)
+    let li3: u64 = 0u64
+    while li3 < nl {
+        let l = m.lines[li3]
+        if l.s1 >= 0 && l.s1.to_u64() < nsd {
+            let sec = m.sides[l.s1.to_u64()].sector
+            if sec >= 0 && sec.to_u64() < ns {
+                let su = sec.to_u64()
+                let xa = l.x1.to_i64() * 65536i64
+                let ya = l.y1.to_i64() * 65536i64
+                let xb = l.x2.to_i64() * 65536i64
+                let yb = l.y2.to_i64() * 65536i64
+                if !sbox_seen[su] {
+                    sbox_seen[su] = true
+                    sbox_minx[su] = xa; sbox_maxx[su] = xa
+                    sbox_miny[su] = ya; sbox_maxy[su] = ya
+                }
+                if xa < sbox_minx[su] { sbox_minx[su] = xa }
+                if xa > sbox_maxx[su] { sbox_maxx[su] = xa }
+                if xb < sbox_minx[su] { sbox_minx[su] = xb }
+                if xb > sbox_maxx[su] { sbox_maxx[su] = xb }
+                if ya < sbox_miny[su] { sbox_miny[su] = ya }
+                if ya > sbox_maxy[su] { sbox_maxy[su] = ya }
+                if yb < sbox_miny[su] { sbox_miny[su] = yb }
+                if yb > sbox_maxy[su] { sbox_maxy[su] = yb }
+            }
+        }
+        if l.s2 >= 0 && l.s2.to_u64() < nsd {
+            let sec = m.sides[l.s2.to_u64()].sector
+            if sec >= 0 && sec.to_u64() < ns {
+                let su = sec.to_u64()
+                let xa = l.x1.to_i64() * 65536i64
+                let ya = l.y1.to_i64() * 65536i64
+                let xb = l.x2.to_i64() * 65536i64
+                let yb = l.y2.to_i64() * 65536i64
+                if !sbox_seen[su] {
+                    sbox_seen[su] = true
+                    sbox_minx[su] = xa; sbox_maxx[su] = xa
+                    sbox_miny[su] = ya; sbox_maxy[su] = ya
+                }
+                if xa < sbox_minx[su] { sbox_minx[su] = xa }
+                if xa > sbox_maxx[su] { sbox_maxx[su] = xa }
+                if xb < sbox_minx[su] { sbox_minx[su] = xb }
+                if xb > sbox_maxx[su] { sbox_maxx[su] = xb }
+                if ya < sbox_miny[su] { sbox_miny[su] = ya }
+                if ya > sbox_maxy[su] { sbox_maxy[su] = ya }
+                if yb < sbox_miny[su] { sbox_miny[su] = yb }
+                if yb > sbox_maxy[su] { sbox_maxy[su] = yb }
+            }
+        }
+        li3 += 1u64
+    }
+    let ssi3: u64 = 0u64
+    while ssi3 < ns {
+        if sbox_seen[ssi3] {
+            m.sectors[ssi3].sound_x = (sbox_maxx[ssi3] + sbox_minx[ssi3]) / 2i64
+            m.sectors[ssi3].sound_y = (sbox_maxy[ssi3] + sbox_miny[ssi3]) / 2i64
+        }
+        ssi3 += 1u64
     }
     for tx in a.textures { m.tex_h.push(tx.h) }
     let snames = ["SW1BRCOM", "SW2BRCOM", "SW1BRN1", "SW2BRN1", "SW1BRN2", "SW2BRN2",

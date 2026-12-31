@@ -5,7 +5,11 @@
 // Copyright (C) 2026 dynodevv. Licensed under GNU GPL version 2 (see LICENSE and NOTICE).
 namespace boom
 
-fn en_snd(mut g: Game, id: u16) {
+fn en_snd(mut g: Game, id: u16, idx: i32) {
+    doom_snd_mobj(mut g, id, idx)
+}
+
+fn en_snd_null(mut g: Game, id: u16) {
     sound_play(mut g.snd, SFX_NAMES[id.to_u64()])
 }
 
@@ -13,7 +17,7 @@ fn a_cpos_attack(mut g: Game, mut m: Map, idx: i32) {
     let actor = g.mobjs[idx.to_u64()]
     if actor.target < 0i32 || actor.target.to_u64() >= g.mobjs.len() { return }
     if !g.mobjs[actor.target.to_u64()].exists { return }
-    en_snd(mut g, sfx_shotgn)
+    en_snd(mut g, sfx_shotgn, idx)
     a_face_target(mut g, idx)
     let bangle = g.mobjs[idx.to_u64()].angle
     let slope = p_aim_line_attack(mut g, mut m, idx, bangle, MISSILERANGE)
@@ -151,7 +155,7 @@ fn a_skel_whoosh(mut g: Game, idx: i32) {
     let actor = g.mobjs[idx.to_u64()]
     if actor.target < 0i32 || actor.target.to_u64() >= g.mobjs.len() { return }
     a_face_target(mut g, idx)
-    en_snd(mut g, sfx_skeswg)
+    en_snd(mut g, sfx_skeswg, idx)
 }
 
 fn a_skel_fist(mut g: Game, mut m: Map, idx: i32) {
@@ -160,15 +164,14 @@ fn a_skel_fist(mut g: Game, mut m: Map, idx: i32) {
     a_face_target(mut g, idx)
     if p_check_melee_range(m, mut g, idx) {
         let damage = ((p_random(mut g) % 10u32).to_i32() + 1i32) * 6i32
-        en_snd(mut g, sfx_skepch)
+        en_snd(mut g, sfx_skepch, idx)
         let ti = g.mobjs[idx.to_u64()].target
         p_damage_mobj(mut g, mut m, ti, idx, idx, damage)
     }
 }
 
 fn a_vile_start(mut g: Game, idx: i32) {
-    let _ = idx
-    en_snd(mut g, sfx_vilatk)
+    en_snd(mut g, sfx_vilatk, idx)
 }
 
 fn a_fire(mut g: Game, mut m: Map, idx: i32) {
@@ -189,12 +192,12 @@ fn a_fire(mut g: Game, mut m: Map, idx: i32) {
 }
 
 fn a_start_fire(mut g: Game, mut m: Map, idx: i32) {
-    en_snd(mut g, sfx_flamst)
+    en_snd(mut g, sfx_flamst, idx)
     a_fire(mut g, mut m, idx)
 }
 
 fn a_fire_crackle(mut g: Game, mut m: Map, idx: i32) {
-    en_snd(mut g, sfx_flame)
+    en_snd(mut g, sfx_flame, idx)
     a_fire(mut g, mut m, idx)
 }
 
@@ -216,7 +219,7 @@ fn a_vile_attack(mut g: Game, mut m: Map, idx: i32) {
     a_face_target(mut g, idx)
     let ti = g.mobjs[idx.to_u64()].target
     if !p_check_sight(m, mut g, idx, ti) { return }
-    en_snd(mut g, sfx_barexp)
+    en_snd(mut g, sfx_barexp, idx)
     p_damage_mobj(mut g, mut m, ti, idx, idx, 20i32)
     let mass = MOBJINFO[g.mobjs[ti.to_u64()].kind.to_u64()].mass
     if g.mobjs[ti.to_u64()].exists && mass > 0i32 {
@@ -235,7 +238,7 @@ fn a_fat_raise(mut g: Game, idx: i32) {
     let actor = g.mobjs[idx.to_u64()]
     if actor.target < 0i32 || actor.target.to_u64() >= g.mobjs.len() { return }
     a_face_target(mut g, idx)
-    en_snd(mut g, sfx_manatk)
+    en_snd(mut g, sfx_manatk, idx)
 }
 
 fn a_fat_attack1(mut g: Game, mut m: Map, idx: i32) {
@@ -296,7 +299,7 @@ fn a_skull_attack(mut g: Game, mut m: Map, idx: i32) {
     let dest = g.mobjs[actor.target.to_u64()]
     g.mobjs[idx.to_u64()].flags |= MF_SKULLFLY
     let info = MOBJINFO[actor.kind.to_u64()]
-    if info.attacksound != 0u16 { en_snd(mut g, info.attacksound) }
+    if info.attacksound != 0u16 { en_snd(mut g, info.attacksound, idx) }
     a_face_target(mut g, idx)
     let a2 = g.mobjs[idx.to_u64()]
     let an = a2.angle >> 19u32
@@ -357,17 +360,17 @@ fn a_pain_die(mut g: Game, mut m: Map, idx: i32) {
 }
 
 fn a_hoof(mut g: Game, mut m: Map, idx: i32) {
-    en_snd(mut g, sfx_hoof)
+    en_snd(mut g, sfx_hoof, idx)
     a_chase(mut g, mut m, idx)
 }
 
 fn a_metal(mut g: Game, mut m: Map, idx: i32) {
-    en_snd(mut g, sfx_metal)
+    en_snd(mut g, sfx_metal, idx)
     a_chase(mut g, mut m, idx)
 }
 
 fn a_baby_metal(mut g: Game, mut m: Map, idx: i32) {
-    en_snd(mut g, sfx_bspwlk)
+    en_snd(mut g, sfx_bspwlk, idx)
     a_chase(mut g, mut m, idx)
 }
 
@@ -410,12 +413,12 @@ fn a_brain_awake(mut g: Game, mut m: Map, idx: i32) {
         }
         ti += 1u64
     }
-    en_snd(mut g, sfx_bossit)
+    en_snd_null(mut g, sfx_bossit)
 }
 
 fn a_brain_pain(mut g: Game, idx: i32) {
     let _ = idx
-    en_snd(mut g, sfx_bospn)
+    en_snd_null(mut g, sfx_bospn)
 }
 
 fn a_brain_scream(mut g: Game, mut m: Map, idx: i32) {
@@ -435,7 +438,7 @@ fn a_brain_scream(mut g: Game, mut m: Map, idx: i32) {
         g.mobjs[th.to_u64()] = cur
         mutx += 8i64 * 65536i64
     }
-    en_snd(mut g, sfx_bosdth)
+    en_snd_null(mut g, sfx_bosdth)
 }
 
 fn a_brain_explode(mut g: Game, mut m: Map, idx: i32) {
@@ -476,11 +479,11 @@ fn a_brain_spit(mut g: Game, mut m: Map, idx: i32) {
         let dy = targ.y - mo.y
         g.mobjs[newmobj.to_u64()].reactiontime = ((dy / nm.momy) / tics.to_i64()).to_i32()
     }
-    en_snd(mut g, sfx_bospit)
+    en_snd_null(mut g, sfx_bospit)
 }
 
 fn a_spawn_sound(mut g: Game, mut m: Map, idx: i32) {
-    en_snd(mut g, sfx_boscub)
+    en_snd(mut g, sfx_boscub, idx)
     a_spawn_fly(mut g, mut m, idx)
 }
 
@@ -494,8 +497,7 @@ fn a_spawn_fly(mut g: Game, mut m: Map, idx: i32) {
     if ti < 0i32 || ti.to_u64() >= g.mobjs.len() { return }
     let targ = g.mobjs[ti.to_u64()]
     let fog = p_spawn_mobj(mut g, m, targ.x, targ.y, targ.z, MT_SPAWNFIRE)
-    let _ = fog
-    en_snd(mut g, sfx_telept)
+    en_snd(mut g, sfx_telept, fog)
     let r = p_random(mut g).to_i32()
     let mut_kind = MT_BRUISER
     if r < 50i32 { mut_kind = MT_TROOP }
@@ -519,8 +521,7 @@ fn a_spawn_fly(mut g: Game, mut m: Map, idx: i32) {
 }
 
 fn a_player_scream_ex(mut g: Game, idx: i32) {
-    let _ = idx
-    en_snd(mut g, sfx_pldeth)
+    en_snd(mut g, sfx_pldeth, idx)
 }
 
 fn a_vile_chase(mut g: Game, mut m: Map, idx: i32) {
@@ -568,7 +569,7 @@ fn a_vile_chase(mut g: Game, mut m: Map, idx: i32) {
                                             a_face_target(mut g, idx)
                                             g.mobjs[idx.to_u64()].target = temp_target
                                             let _ = p_set_mobj_state(mut g, mut m, idx, S_VILE_HEAL1)
-                                            en_snd(mut g, sfx_slop)
+                                            en_snd(mut g, sfx_slop, mut_ti)
                                             let _ = p_set_mobj_state(mut g, mut m, mut_ti, th_info.raisestate)
                                             let ch3 = g.mobjs[ti]
                                             ch3.height = ch3.height << 2
