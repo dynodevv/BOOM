@@ -1685,3 +1685,62 @@ test "full E1 map sequence advances E1M1..E1M8 and E1M9 to E1M4 via intermission
     assert g.next_map == "E1M4"
     }
 }
+
+@overflow(wrap)
+fn test_fnv_step(h: u64, v: u64) -> u64 {
+    (h ^ v) * 1099511628211u64
+}
+
+fn test_view_hash(fb: Vec<u32>) -> u64 {
+    let h = 14695981039346656037u64
+    let y: u64 = 0u64
+    while y < 168u64 {
+        let x: u64 = 0u64
+        while x < 320u64 {
+            h = test_fnv_step(h, fb[y * 320u64 + x].to_u64())
+            x += 1u64
+        }
+        y += 1u64
+    }
+    h
+}
+
+test "renderer matches vanilla DOOM 1.10 DEMO1 tic 1 view checksum deterministically" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    assert demo_start(mut g, wad, assets, mut map, "DEMO1")
+    let inp = demo_next_input(mut g)
+    game_update(mut g, inp, wad, assets, mut map)
+    let fb = Vec.filled(64000u64, 0xFF000000u32)
+    let zbuf = Vec.filled(64000u64, 4000000000u32)
+    game_render(mut fb, mut zbuf, g, wad, assets, map)
+    // Pixel checksum of the 320x168 3D view (rows 0..167), verified bit-exact
+    // against the vanilla linuxdoom-1.10 reference renderer.
+    let h1 = test_view_hash(fb)
+    assert h1 == 0x10381a3907379d1cu64
+    let fb2 = Vec.filled(64000u64, 0xFF000000u32)
+    game_render(mut fb2, mut zbuf, g, wad, assets, map)
+    assert test_view_hash(fb2) == h1
+    }
+}
+
+test "palette shifts use exact PLAYPAL rows and reverse-map duplicates" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let fb = Vec.filled(4u64, assets.pal[7u64])
+    apply_palette_shift(mut fb, assets, 4i32)
+    assert fb[0u64] == assets.pal_lut[4u64 * 256u64 + 7u64]
+    assert fb[3u64] == assets.pal_lut[4u64 * 256u64 + 7u64]
+    let fb2 = Vec.filled(2u64, 0xFFFFFFFFu32)
+    apply_palette_shift(mut fb2, assets, 1i32)
+    assert fb2[0u64] == assets.pal_lut[256u64 + assets.pal_rev.lookup(0xFFFFFFFFu32).unwrap_or(0u8).to_u64()]
+    }
+}

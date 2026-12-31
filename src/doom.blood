@@ -1094,6 +1094,7 @@ pub fn p_give_card(mut g: Game, card: i32) {
     if p.cards[card.to_u64()] { return }
     let np = g.player
     np.cards[card.to_u64()] = true
+    np.bonus_flash = 6i32
     g.player = np
     // mirror to the legacy keys bitmask (blue=1, yellow=2, red=4)
     let kp = g.player
@@ -1281,6 +1282,7 @@ pub fn p_touch_special_thing(mut g: Game, m: Map, special_idx: i32, toucher_idx:
     }
     if (sp.flags & MF_COUNTITEM) != 0u32 { g.items += 1i32 }
     p_remove_mobj(mut g, m, special_idx)
+    g.player.bonus_flash += 6i32
     g.player.pickup_flash = 6i32
     sound_play(mut g.snd, mut_sound)
 }

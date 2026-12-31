@@ -44,6 +44,7 @@ pub struct SpriteDraw {
     pub rot: u8
     pub light: i32
     pub fullbright: bool
+    pub shadow: bool
 }
 
 pub fn sprite_code(spr: str) -> u32 {
@@ -552,4 +553,2105 @@ pub fn draw_patch_masked(mut fb: Vec<u32>, a: Assets, p: PatchTex, x0: i32, y0: 
 
 pub fn find_sprite_code_pub(a: Assets, code: u32, frame: u8, rot: u8) -> i32 {
     find_sprite_code(a, code, frame, rot)
+}
+
+// ===========================================================================
+// Faithful DOOM 1.10 BSP / visplane / drawseg / vissprite renderer.
+// Fixed-point routines are translated from r_main.c, r_bsp.c, r_segs.c,
+// r_plane.c, r_things.c, r_draw.c, r_sky.c and p_spec.c (GPLv2).
+// ===========================================================================
+
+const VR_FRAC: i32 = 65536i32
+const VR_MAXINT: i32 = 2147483647i32
+const VR_MININT: i32 = -2147483647i32 - 1i32
+const VR_MAXDRAWSEGS: u64 = 256u64
+const VR_MAXVISSPRITES: u64 = 128u64
+const VR_SKYFLAT: i32 = -2i32
+const VR_SIL_NONE: i32 = 0i32
+const VR_SIL_BOTTOM: i32 = 1i32
+const VR_SIL_TOP: i32 = 2i32
+const VR_SIL_BOTH: i32 = 3i32
+const VR_CLIP_NEGONE: i32 = -1000000i32
+const VR_CLIP_SCREENH: i32 = -1000001i32
+const VR_MAXSHORT: i32 = 32767i32
+const VR_ANG45: u32 = 0x20000000u32
+const VR_ANG90: u32 = 0x40000000u32
+const VR_ANG180: u32 = 0x80000000u32
+const VR_ANG270: u32 = 0xc0000000u32
+const VR_ANGLETOFINESHIFT: u32 = 19u32
+const VR_ANGLETOSKYSHIFT: u32 = 22u32
+const VR_NF_SUBSECTOR: u32 = 0x8000u32
+const VR_LIGHTLEVELS: i32 = 16i32
+const VR_LIGHTSEGSHIFT: i32 = 4i32
+const VR_MAXLIGHTSCALE: i32 = 48i32
+const VR_LIGHTSCALESHIFT: i32 = 12i32
+const VR_MAXLIGHTZ: i32 = 128i32
+const VR_LIGHTZSHIFT: i32 = 20i32
+const VR_NUMCOLORMAPS: i32 = 32i32
+const VR_BASEYCENTER: i32 = 100i32
+const VR_MINZ: i32 = 262144i32 // 4*FRACUNIT
+const VR_HEIGHTUNIT: i32 = 4096i32
+const VR_HEIGHTBITS: i32 = 12i32
+const VR_FOV: i32 = 2048i32
+
+@derive(Copy)
+struct VrDrawSeg {
+    seg_i: u32
+    x1: i32
+    x2: i32
+    scale1: i32
+    scale2: i32
+    scalestep: i32
+    silhouette: i32
+    bsilheight: i32
+    tsilheight: i32
+    top_clip: i32
+    bot_clip: i32
+    masked_off: i32
+    has_masked: bool
+}
+
+struct VrVisPlane {
+    height: i32
+    picnum: i32
+    light: i32
+    minx: i32
+    maxx: i32
+    top: [i32; 322]
+    bottom: [i32; 322]
+}
+
+@derive(Copy)
+struct VrVisSprite {
+    x1: i32
+    x2: i32
+    gx: i32
+    gy: i32
+    gz: i32
+    gzt: i32
+    startfrac: i32
+    scale: i32
+    xiscale: i32
+    texturemid: i32
+    patch: i32
+    shadow: bool
+    fullbright: bool
+    light: i32
+}
+
+struct VrCtx {
+    view_w: i32
+    view_h: i32
+    win_x: i32
+    win_y: i32
+    centerx: i32
+    centery: i32
+    centerxfrac: i32
+    centeryfrac: i32
+    projection: i32
+    viewx: i32
+    viewy: i32
+    viewz: i32
+    viewangle: u32
+    viewsin: i32
+    viewcos: i32
+    clipangle: u32
+    xtoviewangle: [u32; 321]
+    viewangletox: [i32; 4096]
+    yslope: [i32; 200]
+    distscale: [i32; 321]
+    basexscale: i32
+    baseyscale: i32
+    pspritescale: i32
+    pspriteiscale: i32
+    scalelight: [i32; 768]
+    zlight: [i32; 2048]
+    fixed_row: i32
+    extralight: i32
+    tex_lut: Vec<i32>
+    flat_lut: Vec<i32>
+    solid_first: [i32; 34]
+    solid_last: [i32; 34]
+    nseg: i32
+    openings: Vec<i32>
+    drawsegs: Vec<VrDrawSeg>
+    visplanes: Vec<VrVisPlane>
+    floorplane: i32
+    ceilingplane: i32
+    floorclip: [i32; 320]
+    ceilingclip: [i32; 320]
+    spanstart: [i32; 200]
+    cachedheight: [i32; 200]
+    cacheddistance: [i32; 200]
+    cachedxstep: [i32; 200]
+    cachedystep: [i32; 200]
+    rw_x: i32
+    rw_stopx: i32
+    rw_centerangle: u32
+    rw_offset: i32
+    rw_distance: i32
+    rw_scale: i32
+    rw_scalestep: i32
+    rw_midtexturemid: i32
+    rw_toptexturemid: i32
+    rw_bottomtexturemid: i32
+    pixhigh: i32
+    pixlow: i32
+    pixhighstep: i32
+    pixlowstep: i32
+    topfrac: i32
+    topstep: i32
+    bottomfrac: i32
+    bottomstep: i32
+    markfloor: bool
+    markceiling: bool
+    segtextured: bool
+    midtexture: i32
+    toptexture: i32
+    bottomtexture: i32
+    maskedtexture: bool
+    masked_off: i32
+    wall_light: i32
+    front_sec: i32
+    back_sec: i32
+    cur_seg: i32
+    rw_angle1: u32
+    fuzzpos: i32
+    planeheight: i32
+    plane_flat: i32
+    plane_light: i32
+}
+
+fn vr_sin(idx: u32) -> i32 {
+    VR_FINESINE[(idx & 8191u32).to_u64()]
+}
+
+fn vr_cos(idx: u32) -> i32 {
+    VR_FINESINE[((idx & 8191u32) + 2048u32).to_u64()]
+}
+
+fn vr_fmul(a: i32, b: i32) -> i32 {
+    ((a.to_i64() * b.to_i64()) >> 16i64).to_i32()
+}
+
+fn vr_fdiv(a: i32, b: i32) -> i32 {
+    let aa = if a < 0i32 { -(a.to_i64()) } else { a.to_i64() }
+    let bb = if b < 0i32 { -(b.to_i64()) } else { b.to_i64() }
+    if (aa >> 14i64) >= bb {
+        if (a < 0i32) != (b < 0i32) { return VR_MININT }
+        return VR_MAXINT
+    }
+    let c = (a.to_f64() / b.to_f64()) * 65536.0
+    c.to_i32()
+}
+
+fn vr_abs32(v: i32) -> i32 {
+    if v < 0i32 { -v } else { v }
+}
+
+fn vr_fx(v: f64) -> i32 {
+    fx(v).to_i32()
+}
+
+@overflow(wrap)
+fn vr_wadd(a: u32, b: u32) -> u32 { a + b }
+
+@overflow(wrap)
+fn vr_wsub(a: u32, b: u32) -> u32 { a - b }
+
+@overflow(wrap)
+fn vr_wneg(a: u32) -> u32 { 0u32 - a }
+
+@overflow(wrap)
+fn vr_mul_low(a: i32, b: i32) -> i32 { a * b }
+
+fn vr_sec_floor(m: Map, sec: i32) -> i32 {
+    vr_fx(m.sectors[sec.to_u64()].floor_now)
+}
+
+fn vr_sec_ceil(m: Map, sec: i32) -> i32 {
+    vr_fx(m.sectors[sec.to_u64()].ceil_now)
+}
+
+fn vr_sec_light(m: Map, sec: i32) -> i32 {
+    m.sectors[sec.to_u64()].light_now
+}
+
+fn vr_seg_side_idx(m: Map, seg_i: u32) -> i32 {
+    let sg = m.segs[seg_i.to_u64()]
+    let l = m.lines[sg.line.to_u64()]
+    if sg.side == 0u32 { l.s1 } else { l.s2 }
+}
+
+fn vr_seg_other_side_idx(m: Map, seg_i: u32) -> i32 {
+    let sg = m.segs[seg_i.to_u64()]
+    let l = m.lines[sg.line.to_u64()]
+    if sg.side == 0u32 { l.s2 } else { l.s1 }
+}
+
+fn vr_seg_front_sector(m: Map, seg_i: u32) -> i32 {
+    let sd = vr_seg_side_idx(m, seg_i)
+    if sd >= 0i32 && sd.to_u64() < m.sides.len() { m.sides[sd.to_u64()].sector } else { -1i32 }
+}
+
+fn vr_seg_back_sector(m: Map, seg_i: u32) -> i32 {
+    let sg = m.segs[seg_i.to_u64()]
+    let l = m.lines[sg.line.to_u64()]
+    if (l.flags & 4u32) == 0u32 { return -1i32 }
+    let sd = vr_seg_other_side_idx(m, seg_i)
+    if sd >= 0i32 && sd.to_u64() < m.sides.len() { m.sides[sd.to_u64()].sector } else { -1i32 }
+}
+
+fn vr_tex_height(a: Assets, ti: i32) -> i32 {
+    if ti < 0i32 || ti.to_u64() >= a.textures.len() { return 0i32 }
+    (a.textures[ti.to_u64()].h.to_i64() << 16i64).to_i32()
+}
+
+fn vr_tex_width_mask(tw: i32) -> i32 {
+    if tw <= 0i32 { return 0i32 }
+    let j = 1i32
+    while j * 2i32 <= tw { j = j * 2i32 }
+    j - 1i32
+}
+
+fn vr_point_to_angle(c: VrCtx, x: i32, y: i32) -> u32 {
+    let dx = x - c.viewx
+    let dy = y - c.viewy
+    if dx == 0i32 && dy == 0i32 { return 0u32 }
+    if dx >= 0i32 {
+        if dy >= 0i32 {
+            if dx > dy {
+                return TANTOANGLE[vr_slope_div(dy, dx).to_u64()]
+            } else {
+                return (VR_ANG90 - 1u32) - TANTOANGLE[vr_slope_div(dx, dy).to_u64()]
+            }
+        } else {
+            let ay = -dy
+            if dx > ay {
+                return vr_wneg(TANTOANGLE[vr_slope_div(ay, dx).to_u64()])
+            } else {
+                return vr_wadd(VR_ANG270, TANTOANGLE[vr_slope_div(dx, ay).to_u64()])
+            }
+        }
+    } else {
+        let ax = -dx
+        if dy >= 0i32 {
+            if ax > dy {
+                return (VR_ANG180 - 1u32) - TANTOANGLE[vr_slope_div(dy, ax).to_u64()]
+            } else {
+                return vr_wadd(VR_ANG90, TANTOANGLE[vr_slope_div(ax, dy).to_u64()])
+            }
+        } else {
+            let ay = -dy
+            if ax > ay {
+                return vr_wadd(VR_ANG180, TANTOANGLE[vr_slope_div(ay, ax).to_u64()])
+            } else {
+                return (VR_ANG270 - 1u32) - TANTOANGLE[vr_slope_div(ax, ay).to_u64()]
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+fn vr_slope_div(num: i32, den: i32) -> u32 {
+    if den < 512i32 { return 2048u32 }
+    let ans = ((num.to_u32() << 3u32) / (den.to_u32() >> 8u32))
+    if ans > 2048u32 { return 2048u32 }
+    ans
+}
+
+fn vr_point_to_dist(c: VrCtx, x: i32, y: i32) -> i32 {
+    let dx = vr_abs32(x - c.viewx)
+    let dy = vr_abs32(y - c.viewy)
+    let ddx = if dy > dx { dy } else { dx }
+    let ddy = if dy > dx { dx } else { dy }
+    let fd = vr_fdiv(ddy, ddx) >> 5i32
+    let idx = if fd < 0i32 { 0i64 } else if fd > 2048i32 { 2048i64 } else { fd.to_i64() }
+    let ang = vr_wadd(TANTOANGLE[idx.to_u64()], VR_ANG90) >> VR_ANGLETOFINESHIFT
+    vr_fdiv(ddx, vr_sin(ang))
+}
+
+fn vr_init_light_tables(mut c: VrCtx) {
+    let i = 0i32
+    while i < VR_LIGHTLEVELS {
+        let startmap = (VR_LIGHTLEVELS - 1i32 - i) * 2i32 * VR_NUMCOLORMAPS / VR_LIGHTLEVELS
+        let j = 0i32
+        while j < VR_MAXLIGHTZ {
+            let scale = vr_fdiv(160i32 * 65536i32, (j + 1i32) << VR_LIGHTZSHIFT)
+            let sc = scale >> VR_LIGHTSCALESHIFT
+            let mut_level = startmap - sc / 2i32
+            if mut_level < 0i32 { mut_level = 0i32 }
+            if mut_level >= VR_NUMCOLORMAPS { mut_level = VR_NUMCOLORMAPS - 1i32 }
+            c.zlight[(i * VR_MAXLIGHTZ + j).to_u64()] = mut_level
+            j += 1i32
+        }
+        let k = 0i32
+        while k < VR_MAXLIGHTSCALE {
+            let sub = (k * 320i32 / c.view_w) / 2i32
+            let mut_level = startmap - sub
+            if mut_level < 0i32 { mut_level = 0i32 }
+            if mut_level >= VR_NUMCOLORMAPS { mut_level = VR_NUMCOLORMAPS - 1i32 }
+            c.scalelight[(i * VR_MAXLIGHTSCALE + k).to_u64()] = mut_level
+            k += 1i32
+        }
+        i += 1i32
+    }
+}
+
+@overflow(wrap)
+fn vr_init_view(cam: Camera, fixed_row: i32, extralight: i32, move tex_lut: Vec<i32>, move flat_lut: Vec<i32>) -> VrCtx {
+    let vw = cam.view_w.to_i32()
+    let vh = cam.view_h.to_i32()
+    if vw <= 0i32 { let _ = vw }
+    let cx = vw / 2i32
+    let cy = vh / 2i32
+    let cxf = cx << 16i32
+    let cyf = cy << 16i32
+    let focal = vr_fdiv(cxf, VR_FINETANGENT[(2048i32 + VR_FOV / 2i32).to_u64()])
+    let mut_vat: [i32; 4096] = [0i32; 4096]
+    let i = 0i32
+    while i < 4096i32 {
+        let ft = VR_FINETANGENT[i.to_u64()]
+        let mut_t = 0i32
+        if ft > 2i32 * 65536i32 {
+            mut_t = -1i32
+        } else if ft < -2i32 * 65536i32 {
+            mut_t = vw + 1i32
+        } else {
+            let tv = vr_fmul(ft, focal)
+            mut_t = (cxf - tv + 65536i32 - 1i32) >> 16i32
+            if mut_t < -1i32 { mut_t = -1i32 }
+            if mut_t > vw + 1i32 { mut_t = vw + 1i32 }
+        }
+        mut_vat[i.to_u64()] = mut_t
+        i += 1i32
+    }
+    let mut_xto: [u32; 321] = [0u32; 321]
+    let x = 0i32
+    while x <= vw {
+        let ii = 0i32
+        while ii < 4096i32 && mut_vat[ii.to_u64()] > x {
+            ii += 1i32
+        }
+        let limit = if ii >= 4096i32 { 4095i32 } else { ii }
+        mut_xto[x.to_u64()] = ((limit.to_u32() << 19u32) - 0x40000000u32)
+        x += 1i32
+    }
+    let j = 0i32
+    while j < 4096i32 {
+        if mut_vat[j.to_u64()] == -1i32 { mut_vat[j.to_u64()] = 0i32 }
+        else if mut_vat[j.to_u64()] == vw + 1i32 { mut_vat[j.to_u64()] = vw }
+        j += 1i32
+    }
+    let clipangle = mut_xto[0u64]
+    let mut_ys: [i32; 200] = [0i32; 200]
+    let yy = 0i32
+    while yy < vh {
+        let mut_dy = ((yy - vh / 2i32) << 16i32) + 32768i32
+        if mut_dy < 0i32 { mut_dy = -mut_dy }
+        mut_ys[yy.to_u64()] = vr_fdiv((vw / 2i32) * 65536i32, mut_dy)
+        yy += 1i32
+    }
+    let mut_ds: [i32; 321] = [0i32; 321]
+    let dx = 0i32
+    while dx < vw {
+        let cosadj = vr_abs32(vr_cos(mut_xto[dx.to_u64()] >> VR_ANGLETOFINESHIFT))
+        mut_ds[dx.to_u64()] = vr_fdiv(65536i32, cosadj)
+        dx += 1i32
+    }
+    let va = rad_to_bam(cam.angle)
+    let va90 = va - 0x40000000u32
+    let basex = vr_fdiv(vr_cos(va90 >> 19u32), cxf)
+    let basey = -vr_fdiv(vr_sin(va90 >> 19u32), cxf)
+    let psprscale = (65536i32 * vw) / 320i32
+    let pspriscale = (65536i32 * 320i32) / vw
+    let mut_sf: [i32; 34] = [0i32; 34]
+    let mut_sl: [i32; 34] = [0i32; 34]
+    mut_sf[0u64] = -2147483647i32
+    mut_sl[0u64] = -1i32
+    mut_sf[1u64] = vw
+    mut_sl[1u64] = 2147483647i32
+    let mut_fc: [i32; 320] = [0i32; 320]
+    let mut_cc: [i32; 320] = [0i32; 320]
+    let mut_span: [i32; 200] = [0i32; 200]
+    let mut_ch: [i32; 200] = [0i32; 200]
+    let cyy = 0i32
+    while cyy < 200i32 {
+        mut_ch[cyy.to_u64()] = -1i32
+        cyy += 1i32
+    }
+    let fcx = 0i32
+    while fcx < 320i32 {
+        mut_fc[fcx.to_u64()] = vh
+        mut_cc[fcx.to_u64()] = -1i32
+        fcx += 1i32
+    }
+    let c = VrCtx {
+        view_w: vw,
+        view_h: vh,
+        win_x: cam.win_x,
+        win_y: cam.win_y,
+        centerx: cx,
+        centery: cy,
+        centerxfrac: cxf,
+        centeryfrac: cyf,
+        projection: cxf,
+        viewx: vr_fx(cam.x),
+        viewy: vr_fx(cam.y),
+        viewz: vr_fx(cam.z),
+        viewangle: va,
+        viewsin: vr_sin(va >> 19u32),
+        viewcos: vr_cos(va >> 19u32),
+        clipangle,
+        xtoviewangle: mut_xto,
+        viewangletox: mut_vat,
+        yslope: mut_ys,
+        distscale: mut_ds,
+        basexscale: basex,
+        baseyscale: basey,
+        pspritescale: psprscale,
+        pspriteiscale: pspriscale,
+        scalelight: [0i32; 768],
+        zlight: [0i32; 2048],
+        fixed_row,
+        extralight,
+        tex_lut,
+        flat_lut,
+        solid_first: mut_sf,
+        solid_last: mut_sl,
+        nseg: 2i32,
+        openings: Vec.with_capacity<i32>(2048u64),
+        drawsegs: Vec.with_capacity<VrDrawSeg>(256u64),
+        visplanes: Vec.with_capacity<VrVisPlane>(128u64),
+        floorplane: -1i32,
+        ceilingplane: -1i32,
+        floorclip: mut_fc,
+        ceilingclip: mut_cc,
+        spanstart: mut_span,
+        cachedheight: mut_ch,
+        cacheddistance: [0i32; 200],
+        cachedxstep: [0i32; 200],
+        cachedystep: [0i32; 200],
+        rw_x: 0i32,
+        rw_stopx: 0i32,
+        rw_centerangle: 0u32,
+        rw_offset: 0i32,
+        rw_distance: 0i32,
+        rw_scale: 0i32,
+        rw_scalestep: 0i32,
+        rw_midtexturemid: 0i32,
+        rw_toptexturemid: 0i32,
+        rw_bottomtexturemid: 0i32,
+        pixhigh: 0i32,
+        pixlow: 0i32,
+        pixhighstep: 0i32,
+        pixlowstep: 0i32,
+        topfrac: 0i32,
+        topstep: 0i32,
+        bottomfrac: 0i32,
+        bottomstep: 0i32,
+        markfloor: false,
+        markceiling: false,
+        segtextured: false,
+        midtexture: 0i32,
+        toptexture: 0i32,
+        bottomtexture: 0i32,
+        maskedtexture: false,
+        masked_off: 0i32,
+        wall_light: 0i32,
+        front_sec: -1i32,
+        back_sec: -1i32,
+        cur_seg: -1i32,
+        rw_angle1: 0u32,
+        fuzzpos: 0i32,
+        planeheight: 0i32,
+        plane_flat: 0i32,
+        plane_light: 0i32,
+    }
+    vr_init_light_tables(mut c)
+    c
+}
+
+fn vr_anim_fill(mut lut: Vec<i32>, a: Assets, tic: u32, istex: bool, start: str, endn: str, speed: u32, flat_add: i32) {
+    let base = if istex { find_tex(a, start) } else { find_flat(a, start) }
+    let last = if istex { find_tex(a, endn) } else { find_flat(a, endn) }
+    if base < 0i32 || last < base { return }
+    let numpics = last - base + 1i32
+    if numpics < 2i32 { return }
+    let phase = (tic / speed).to_i64()
+    let i = base
+    while i <= last {
+        let idx = (phase + (i + flat_add).to_i64()) % numpics.to_i64()
+        let pic = base + idx.to_i32()
+        if i >= 0i32 && i.to_u64() < lut.len() { lut[i.to_u64()] = pic }
+        i += 1i32
+    }
+}
+
+fn vr_anim_lut(a: Assets, tic: u32, istex: bool) -> Vec<i32> {
+    let n = if istex { a.textures.len() } else { a.flats.len() }
+    let lut = Vec.with_capacity<i32>(n)
+    let i: u64 = 0u64
+    while i < n { lut.push(i.to_i32()); i += 1u64 }
+    let add = if istex { 0i32 } else { 1i32 }
+    if istex {
+        vr_anim_fill(mut lut, a, tic, true, "BLODGR1", "BLODGR4", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, true, "SLADRIP1", "SLADRIP3", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, true, "BLODRIP1", "BLODRIP4", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, true, "FIREWALA", "FIREWALL", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, true, "GSTFONT1", "GSTFONT3", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, true, "FIRELAV3", "FIRELAVA", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, true, "FIREMAG1", "FIREMAG3", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, true, "FIREBLU1", "FIREBLU2", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, true, "ROCKRED1", "ROCKRED3", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, true, "BFALL1", "BFALL4", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, true, "SFALL1", "SFALL4", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, true, "WFALL1", "WFALL4", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, true, "DBRAIN1", "DBRAIN4", 8u32, add)
+    } else {
+        vr_anim_fill(mut lut, a, tic, false, "NUKAGE1", "NUKAGE3", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, false, "FWATER1", "FWATER4", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, false, "SWATER1", "SWATER4", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, false, "LAVA1", "LAVA4", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, false, "BLOOD1", "BLOOD3", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, false, "RROCK05", "RROCK08", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, false, "SLIME01", "SLIME04", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, false, "SLIME05", "SLIME08", 8u32, add)
+        vr_anim_fill(mut lut, a, tic, false, "SLIME09", "SLIME12", 8u32, add)
+    }
+    lut
+}
+
+const VR_FUZZOFFSET: [i32; 50] = [
+    1, -1, 1, -1, 1, 1, -1,
+    1, 1, -1, 1, 1, 1, -1,
+    1, 1, 1, -1, -1, -1, -1,
+    1, -1, -1, 1, 1, 1, 1, -1,
+    1, -1, 1, 1, -1, -1, 1,
+    1, -1, -1, -1, -1, 1, 1,
+    1, 1, -1, 1, 1, -1, 1,
+]
+
+@overflow(wrap)
+fn vr_draw_column(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, x: i32, yl_in: i32, yh_in: i32, iscale: i32, texturemid: i32, tex_i: i32, texcol: i32, level: i32) {
+    if tex_i < 0i32 || tex_i.to_u64() >= a.textures.len() { return }
+    let mut_yl = yl_in
+    let mut_yh = yh_in
+    if mut_yl < 0i32 { mut_yl = 0i32 }
+    if mut_yh >= c.view_h { mut_yh = c.view_h - 1i32 }
+    if mut_yl > mut_yh { return }
+    if x < 0i32 || x >= c.view_w { return }
+    let tex = a.textures[tex_i.to_u64()]
+    let tw = tex.w.to_i32()
+    let th = tex.h.to_i32()
+    if tw <= 0i32 || th <= 0i32 { return }
+    let mask = vr_tex_width_mask(tw)
+    let mut_u = texcol & mask
+    if mut_u < 0i32 || mut_u >= tw { mut_u = mut_u % tw }
+    let lv = if level < 0i32 { 0i32 } else if level > 32i32 { 32i32 } else { level }
+    let frac = texturemid + (mut_yl - c.centery) * iscale
+    let xoff = c.win_x + x
+    let y = mut_yl
+    while y <= mut_yh {
+        let mut_v = (frac >> 16i32) & 127i32
+        let texel = tex.wall_px[(mut_u.to_i64() * 128i64 + mut_v.to_i64()).to_u64()].to_u32()
+        let dst = ((c.win_y + y).to_i64() * 320i64 + xoff.to_i64()).to_u64()
+        fb[dst] = a.cmap_lut[(lv * 256i32 + texel.to_i32()).to_u64()]
+        frac += iscale
+        y += 1i32
+    }
+}
+
+@overflow(wrap)
+fn vr_draw_span(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, flat_i: i32, y: i32, x1_in: i32, x2_in: i32, xfrac_in: i32, yfrac_in: i32, xstep: i32, ystep: i32, level: i32) {
+    if flat_i < 0i32 || flat_i.to_u64() >= a.flats.len() { return }
+    if y < 0i32 || y >= c.view_h { return }
+    let mut_x1 = x1_in
+    let mut_x2 = x2_in
+    let xfrac = xfrac_in
+    let yfrac = yfrac_in
+    if mut_x1 < 0i32 {
+        xfrac += (-mut_x1) * xstep
+        yfrac += (-mut_x1) * ystep
+        mut_x1 = 0i32
+    }
+    if mut_x2 >= c.view_w { mut_x2 = c.view_w - 1i32 }
+    if mut_x1 > mut_x2 { return }
+    let flat = a.flats[flat_i.to_u64()]
+    let lv = if level < 0i32 { 0i32 } else if level > 31i32 { 31i32 } else { level }
+    let x = mut_x1
+    let row = (c.win_y + y).to_i64() * 320i64 + c.win_x.to_i64()
+    while x <= mut_x2 {
+        let spot = ((yfrac >> 10i32) & 4032i32) + ((xfrac >> 16i32) & 63i32)
+        let mut_s = spot
+        if mut_s < 0i32 || mut_s >= 4096i32 { mut_s = mut_s & 4095i32 }
+        let texel = flat.px[mut_s.to_u64()].to_u32()
+        fb[(row + x.to_i64()).to_u64()] = a.cmap_lut[(lv * 256i32 + texel.to_i32()).to_u64()]
+        xfrac += xstep
+        yfrac += ystep
+        x += 1i32
+    }
+}
+
+@overflow(wrap)
+fn vr_fuzz_pixel(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, pix_idx: i32) -> u32 {
+    let pos = c.fuzzpos
+    let off = VR_FUZZOFFSET[pos.to_u64()]
+    c.fuzzpos += 1i32
+    if c.fuzzpos >= 50i32 { c.fuzzpos = 0i32 }
+    let nidx = pix_idx + off * 320i32
+    if nidx < 0i32 || nidx.to_u64() >= fb.len() { return 4278190080u32 }
+    let nc = fb[nidx.to_u64()]
+    let pidx = a.pal_rev.lookup(nc) ?? 0u8
+    a.cmap_lut[(6i32 * 256i32 + pidx.to_i32()).to_u64()]
+}
+
+@overflow(wrap)
+fn vr_draw_patch_col(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, x: i32, patch_i: i32, u: i32, texturemid: i32, spryscale: i32, iscale: i32, cliptop: i32, clipbot: i32, shadow: bool, level: i32) {
+    if patch_i < 0i32 || patch_i.to_u64() >= a.sprites.len() { return }
+    if x < 0i32 || x >= c.view_w { return }
+    let p = a.sprites[patch_i.to_u64()]
+    let pw = p.w.to_i32()
+    if pw <= 0i32 { return }
+    if u < 0i32 || u >= pw { return }
+    if u.to_u64() >= p.colofs.len() { return }
+    let lv = if level < 0i32 { 0i32 } else if level > 32i32 { 32i32 } else { level }
+    let sprtopscreen = c.centeryfrac - vr_fmul(texturemid, spryscale)
+    let rawlen = p.raw.len().to_i64()
+    let mut_ppos = p.colofs[u.to_u64()].to_i64()
+    while mut_ppos >= 0i64 && mut_ppos + 2i64 < rawlen {
+        let td = p.raw[mut_ppos.to_u64()].to_i32()
+        if td == 255i32 { break }
+        let len = p.raw[(mut_ppos + 1i64).to_u64()].to_i32()
+        let data_off = mut_ppos + 3i64
+        let topscreen = sprtopscreen + spryscale * td
+        let bottomscreen = topscreen + spryscale * len
+        let mut_yl = (topscreen + 65536i32 - 1i32) >> 16i32
+        let mut_yh = (bottomscreen - 1i32) >> 16i32
+        if mut_yh >= clipbot { mut_yh = clipbot - 1i32 }
+        if mut_yl <= cliptop { mut_yl = cliptop + 1i32 }
+        if mut_yl < 0i32 { mut_yl = 0i32 }
+        if mut_yh >= c.view_h { mut_yh = c.view_h - 1i32 }
+        if shadow {
+            if mut_yl == 0i32 { mut_yl = 1i32 }
+            if mut_yh == c.view_h - 1i32 { mut_yh = c.view_h - 2i32 }
+        }
+        if mut_yl <= mut_yh {
+            let dc_texturemid = texturemid - (td << 16i32)
+            let frac = dc_texturemid + (mut_yl - c.centery) * iscale
+            let y = mut_yl
+            while y <= mut_yh {
+                let pix_idx = (c.win_y + y) * 320i32 + (c.win_x + x)
+                if shadow {
+                    fb[pix_idx.to_u64()] = vr_fuzz_pixel(mut c, mut fb, a, pix_idx)
+                } else {
+                    let idx = (frac >> 16i32) & 127i32
+                    let ridx = data_off + idx.to_i64()
+                    if ridx >= 0i64 && ridx < rawlen {
+                        let texel = p.raw[ridx.to_u64()].to_i32()
+                        fb[pix_idx.to_u64()] = a.cmap_lut[(lv * 256i32 + texel).to_u64()]
+                    }
+                }
+                frac += iscale
+                y += 1i32
+            }
+        }
+        mut_ppos += len.to_i64() + 4i64
+    }
+}
+
+@overflow(wrap)
+fn vr_draw_masked_wall_col(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, x: i32, tex_i: i32, col: i32, texturemid: i32, spryscale: i32, iscale: i32, cliptop: i32, clipbot: i32, level: i32) {
+    if tex_i < 0i32 || tex_i.to_u64() >= a.textures.len() { return }
+    if x < 0i32 || x >= c.view_w { return }
+    let tex = a.textures[tex_i.to_u64()]
+    let tw = tex.w.to_i32()
+    let th = tex.h.to_i32()
+    if tw <= 0i32 || th <= 0i32 { return }
+    let mask = vr_tex_width_mask(tw)
+    let mut_u = col & mask
+    if mut_u < 0i32 || mut_u >= tw { mut_u = mut_u % tw }
+    let lv = if level < 0i32 { 0i32 } else if level > 32i32 { 32i32 } else { level }
+    let sprtopscreen = c.centeryfrac - vr_fmul(texturemid, spryscale)
+    let row = 0i32
+    while row < th {
+        if tex.mask[(row.to_i64() * tw.to_i64() + mut_u.to_i64()).to_u64()] == 0u8 {
+            row += 1i32
+            continue
+        }
+        let td = row
+        while row < th && tex.mask[(row.to_i64() * tw.to_i64() + mut_u.to_i64()).to_u64()] != 0u8 {
+            row += 1i32
+        }
+        let len = row - td
+        let topscreen = sprtopscreen + spryscale * td
+        let bottomscreen = topscreen + spryscale * len
+        let mut_yl = (topscreen + 65536i32 - 1i32) >> 16i32
+        let mut_yh = (bottomscreen - 1i32) >> 16i32
+        if mut_yh >= clipbot { mut_yh = clipbot - 1i32 }
+        if mut_yl <= cliptop { mut_yl = cliptop + 1i32 }
+        if mut_yl < 0i32 { mut_yl = 0i32 }
+        if mut_yh >= c.view_h { mut_yh = c.view_h - 1i32 }
+        if mut_yl <= mut_yh {
+            let dc_texturemid = texturemid - (td << 16i32)
+            let frac = dc_texturemid + (mut_yl - c.centery) * iscale
+            let y = mut_yl
+            while y <= mut_yh {
+                let idx = frac >> 16i32
+                if idx >= 0i32 && idx < len {
+                    let rowv = td + idx
+                    let idxv = (rowv.to_i64() * tw.to_i64() + mut_u.to_i64()).to_u64()
+                    let texel = tex.px[idxv].to_i32()
+                    let pix_idx = (c.win_y + y) * 320i32 + (c.win_x + x)
+                    fb[pix_idx.to_u64()] = a.cmap_lut[(lv * 256i32 + texel).to_u64()]
+                }
+                frac += iscale
+                y += 1i32
+            }
+        }
+    }
+}
+
+fn vr_make_plane(h: i32, p: i32, l: i32, minx: i32, maxx: i32) -> VrVisPlane {
+    VrVisPlane {
+        height: h,
+        picnum: p,
+        light: l,
+        minx,
+        maxx,
+        top: [255i32; 322],
+        bottom: [0i32; 322],
+    }
+}
+
+@overflow(wrap)
+fn vr_find_plane(mut c: VrCtx, height_in: i32, picnum: i32, light_in: i32) -> i32 {
+    let mut_h = height_in
+    let mut_l = light_in
+    if picnum == VR_SKYFLAT {
+        mut_h = 0i32
+        mut_l = 0i32
+    }
+    let i: u64 = 0u64
+    let n = c.visplanes.len()
+    while i < n {
+        if c.visplanes[i].height == mut_h && c.visplanes[i].picnum == picnum && c.visplanes[i].light == mut_l {
+            return i.to_i32()
+        }
+        i += 1u64
+    }
+    let idx = c.visplanes.len().to_i32()
+    c.visplanes.push(vr_make_plane(mut_h, picnum, mut_l, 320i32, -1i32))
+    idx
+}
+
+@overflow(wrap)
+fn vr_check_plane(mut c: VrCtx, pl_idx: i32, start: i32, stop: i32) -> i32 {
+    let pminx = c.visplanes[pl_idx.to_u64()].minx
+    let pmaxx = c.visplanes[pl_idx.to_u64()].maxx
+    let mut_intrl = 0i32
+    let mut_unionl = 0i32
+    if start < pminx {
+        mut_intrl = pminx
+        mut_unionl = start
+    } else {
+        mut_unionl = pminx
+        mut_intrl = start
+    }
+    let mut_intrh = 0i32
+    let mut_unionh = 0i32
+    if stop > pmaxx {
+        mut_intrh = pmaxx
+        mut_unionh = stop
+    } else {
+        mut_unionh = pmaxx
+        mut_intrh = stop
+    }
+    let x = mut_intrl
+    while x <= mut_intrh {
+        if c.visplanes[pl_idx.to_u64()].top[(x + 1i32).to_u64()] != 255i32 { break }
+        x += 1i32
+    }
+    if x > mut_intrh {
+        c.visplanes[pl_idx.to_u64()].minx = mut_unionl
+        c.visplanes[pl_idx.to_u64()].maxx = mut_unionh
+        return pl_idx
+    }
+    let h = c.visplanes[pl_idx.to_u64()].height
+    let p = c.visplanes[pl_idx.to_u64()].picnum
+    let l = c.visplanes[pl_idx.to_u64()].light
+    let idx = c.visplanes.len().to_i32()
+    c.visplanes.push(vr_make_plane(h, p, l, start, stop))
+    idx
+}
+
+@overflow(wrap)
+fn vr_map_plane(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, y: i32, x1: i32, x2: i32) {
+    if y < 0i32 || y >= c.view_h || x1 > x2 || x2 < 0i32 || x1 >= c.view_w { return }
+    let mut_x1 = x1
+    let mut_x2 = x2
+    if mut_x1 < 0i32 { mut_x1 = 0i32 }
+    if mut_x2 >= c.view_w { mut_x2 = c.view_w - 1i32 }
+    let pyi = y.to_u64()
+    if c.planeheight != c.cachedheight[pyi] {
+        c.cachedheight[pyi] = c.planeheight
+        let distance = vr_fmul(c.planeheight, c.yslope[pyi])
+        c.cacheddistance[pyi] = distance
+        c.cachedxstep[pyi] = vr_fmul(distance, c.basexscale)
+        c.cachedystep[pyi] = vr_fmul(distance, c.baseyscale)
+    }
+    let distance = c.cacheddistance[pyi]
+    let xstep = c.cachedxstep[pyi]
+    let ystep = c.cachedystep[pyi]
+    let length = vr_fmul(distance, c.distscale[mut_x1.to_u64()])
+    let angle = vr_wadd(c.viewangle, c.xtoviewangle[mut_x1.to_u64()]) >> 19u32
+    let xfrac = c.viewx + vr_fmul(vr_cos(angle), length)
+    let yfrac = -c.viewy - vr_fmul(vr_sin(angle), length)
+    let mut_level = 0i32
+    if c.fixed_row >= 0i32 {
+        mut_level = c.fixed_row
+    } else {
+        let mut_index = distance >> 20i32
+        if mut_index >= 128i32 { mut_index = 127i32 }
+        if mut_index < 0i32 { mut_index = 0i32 }
+        mut_level = c.zlight[(c.plane_light * 128i32 + mut_index).to_u64()]
+    }
+    vr_draw_span(mut c, mut fb, a, c.plane_flat, y, mut_x1, mut_x2, xfrac, yfrac, xstep, ystep, mut_level)
+}
+
+@overflow(wrap)
+fn vr_make_spans(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, x: i32, t1_in: i32, b1_in: i32, t2_in: i32, b2_in: i32) {
+    let mut_t1 = t1_in
+    let mut_b1 = b1_in
+    let mut_t2 = t2_in
+    let mut_b2 = b2_in
+    while mut_t1 < mut_t2 && mut_t1 <= mut_b1 {
+        if mut_t1 >= 0i32 && mut_t1 < c.view_h {
+            vr_map_plane(mut c, mut fb, a, mut_t1, c.spanstart[mut_t1.to_u64()], x - 1i32)
+        }
+        mut_t1 += 1i32
+    }
+    while mut_b1 > mut_b2 && mut_b1 >= mut_t1 {
+        if mut_b1 >= 0i32 && mut_b1 < c.view_h {
+            vr_map_plane(mut c, mut fb, a, mut_b1, c.spanstart[mut_b1.to_u64()], x - 1i32)
+        }
+        mut_b1 -= 1i32
+    }
+    while mut_t2 < mut_t1 && mut_t2 <= mut_b2 {
+        if mut_t2 >= 0i32 && mut_t2 < c.view_h { c.spanstart[mut_t2.to_u64()] = x }
+        mut_t2 += 1i32
+    }
+    while mut_b2 > mut_b1 && mut_b2 >= mut_t2 {
+        if mut_b2 >= 0i32 && mut_b2 < c.view_h { c.spanstart[mut_b2.to_u64()] = x }
+        mut_b2 -= 1i32
+    }
+}
+
+@overflow(wrap)
+fn vr_draw_planes(mut c: VrCtx, mut fb: Vec<u32>, a: Assets) {
+    let pi: u64 = 0u64
+    while pi < c.visplanes.len() {
+        let minx = c.visplanes[pi].minx
+        let maxx = c.visplanes[pi].maxx
+        if minx <= maxx {
+            let picnum = c.visplanes[pi].picnum
+            if picnum == VR_SKYFLAT {
+                let sky_i = a.sky_tex
+                if sky_i >= 0i32 {
+                    let x = minx
+                    while x <= maxx {
+                        let yl = c.visplanes[pi].top[(x + 1i32).to_u64()]
+                        let yh = c.visplanes[pi].bottom[(x + 1i32).to_u64()]
+                        if yl <= yh {
+                            let ang = vr_wadd(c.viewangle, c.xtoviewangle[x.to_u64()]) >> VR_ANGLETOSKYSHIFT
+                            vr_draw_column(mut c, mut fb, a, x, yl, yh, c.pspriteiscale, 100i32 * 65536i32, sky_i, ang.to_i32(), 0i32)
+                        }
+                        x += 1i32
+                    }
+                }
+            } else {
+                let raw_pic = picnum
+                let mut_flat_i = raw_pic
+                if raw_pic >= 0i32 && raw_pic.to_u64() < c.flat_lut.len() {
+                    mut_flat_i = c.flat_lut[raw_pic.to_u64()]
+                }
+                if mut_flat_i >= 0i32 && mut_flat_i.to_u64() < a.flats.len() {
+                    c.planeheight = vr_abs32(c.visplanes[pi].height - c.viewz)
+                    let mut_light = (c.visplanes[pi].light >> VR_LIGHTSEGSHIFT) + c.extralight
+                    if mut_light >= VR_LIGHTLEVELS { mut_light = VR_LIGHTLEVELS - 1i32 }
+                    if mut_light < 0i32 { mut_light = 0i32 }
+                    c.plane_light = mut_light
+                    c.plane_flat = mut_flat_i
+                    c.visplanes[pi].top[(maxx + 2i32).to_u64()] = 255i32
+                    if minx <= 0i32 {
+                        c.visplanes[pi].top[0u64] = 255i32
+                    } else {
+                        c.visplanes[pi].top[minx.to_u64()] = 255i32
+                    }
+                    let stop = maxx + 1i32
+                    let x = minx
+                    while x <= stop {
+                        let xi = x.to_u64()
+                        let t1 = c.visplanes[pi].top[xi]
+                        let b1 = c.visplanes[pi].bottom[xi]
+                        let t2 = c.visplanes[pi].top[(xi + 1u64)]
+                        let b2 = c.visplanes[pi].bottom[(xi + 1u64)]
+                        vr_make_spans(mut c, mut fb, a, x, t1, b1, t2, b2)
+                        x += 1i32
+                    }
+                }
+            }
+        }
+        pi += 1u64
+    }
+}
+
+const VR_CLIP_UNSET: i32 = -2000000i32
+
+fn vr_iscale(scale: i32) -> i32 {
+    let den = scale.to_u32().to_u64()
+    if den == 0u64 { return 0i32 }
+    (0xffffffffu64 / den).to_u32().to_i32()
+}
+
+@overflow(wrap)
+fn vr_scale_from_global_angle(c: VrCtx, normal: u32, rw_distance: i32, visangle: u32) -> i32 {
+    let anglea = VR_ANG90 + (visangle - c.viewangle)
+    let angleb = VR_ANG90 + (visangle - normal)
+    let sinea = vr_sin(anglea >> VR_ANGLETOFINESHIFT)
+    let sineb = vr_sin(angleb >> VR_ANGLETOFINESHIFT)
+    let num = vr_fmul(c.projection, sineb)
+    let den = vr_fmul(rw_distance, sinea)
+    if den > (num >> 16i32) {
+        let scale = vr_fdiv(num, den)
+        if scale > 64i32 * 65536i32 { return 64i32 * 65536i32 }
+        if scale < 256i32 { return 256i32 }
+        return scale
+    }
+    64i32 * 65536i32
+}
+
+fn vr_clip_val(c: VrCtx, spec: i32, x: i32) -> i32 {
+    if spec == VR_CLIP_NEGONE { return -1i32 }
+    if spec == VR_CLIP_SCREENH { return c.view_h }
+    let idx = spec + x
+    if idx < 0i32 || idx.to_u64() >= c.openings.len() { return -1i32 }
+    c.openings[idx.to_u64()]
+}
+
+@overflow(wrap)
+fn vr_render_seg_loop(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, m: Map, start: i32, stop: i32) {
+    c.rw_x = start
+    c.rw_stopx = stop + 1i32
+    let _ = m
+    while c.rw_x < c.rw_stopx {
+        let x = c.rw_x
+        let xi = x.to_u64()
+        let mut_yl = (c.topfrac + VR_HEIGHTUNIT - 1i32) >> VR_HEIGHTBITS
+        if mut_yl < c.ceilingclip[xi] + 1i32 { mut_yl = c.ceilingclip[xi] + 1i32 }
+        if c.markceiling && c.ceilingplane >= 0i32 {
+            let top = c.ceilingclip[xi] + 1i32
+            let mut_bottom = mut_yl - 1i32
+            if mut_bottom >= c.floorclip[xi] { mut_bottom = c.floorclip[xi] - 1i32 }
+            if top <= mut_bottom {
+                let pidx = c.ceilingplane.to_u64()
+                c.visplanes[pidx].top[(x + 1i32).to_u64()] = top
+                c.visplanes[pidx].bottom[(x + 1i32).to_u64()] = mut_bottom
+            }
+        }
+        let mut_yh = c.bottomfrac >> VR_HEIGHTBITS
+        if mut_yh >= c.floorclip[xi] { mut_yh = c.floorclip[xi] - 1i32 }
+        if c.markfloor && c.floorplane >= 0i32 {
+            let mut_top = mut_yh + 1i32
+            let bottom = c.floorclip[xi] - 1i32
+            if mut_top <= c.ceilingclip[xi] { mut_top = c.ceilingclip[xi] + 1i32 }
+            if mut_top <= bottom {
+                let pidx = c.floorplane.to_u64()
+                c.visplanes[pidx].top[(x + 1i32).to_u64()] = mut_top
+                c.visplanes[pidx].bottom[(x + 1i32).to_u64()] = bottom
+            }
+        }
+        let mut_texcol = 0i32
+        let mut_level = 0i32
+        let mut_isc = 0i32
+        if c.segtextured {
+            let angle = vr_wadd(c.rw_centerangle, c.xtoviewangle[xi]) >> VR_ANGLETOFINESHIFT
+            let mut_ai = angle & 4095u32
+            if mut_ai >= 4096u32 { mut_ai = 4095u32 }
+            mut_texcol = (c.rw_offset - vr_fmul(VR_FINETANGENT[mut_ai.to_u64()], c.rw_distance)) >> 16i32
+            let mut_index = c.rw_scale >> VR_LIGHTSCALESHIFT
+            if mut_index >= VR_MAXLIGHTSCALE { mut_index = VR_MAXLIGHTSCALE - 1i32 }
+            if mut_index < 0i32 { mut_index = 0i32 }
+            if c.fixed_row >= 0i32 {
+                mut_level = c.fixed_row
+            } else {
+                mut_level = c.scalelight[(c.wall_light * VR_MAXLIGHTSCALE + mut_index).to_u64()]
+            }
+            mut_isc = vr_iscale(c.rw_scale)
+        }
+        if c.midtexture != 0i32 {
+            vr_draw_column(mut c, mut fb, a, x, mut_yl, mut_yh, mut_isc, c.rw_midtexturemid, c.midtexture, mut_texcol, mut_level)
+            c.ceilingclip[xi] = c.view_h
+            c.floorclip[xi] = -1i32
+        } else {
+            if c.toptexture != 0i32 {
+                let mut_mid = c.pixhigh >> VR_HEIGHTBITS
+                c.pixhigh += c.pixhighstep
+                if mut_mid >= c.floorclip[xi] { mut_mid = c.floorclip[xi] - 1i32 }
+                if mut_mid >= mut_yl {
+                    vr_draw_column(mut c, mut fb, a, x, mut_yl, mut_mid, mut_isc, c.rw_toptexturemid, c.toptexture, mut_texcol, mut_level)
+                    c.ceilingclip[xi] = mut_mid
+                } else {
+                    c.ceilingclip[xi] = mut_yl - 1i32
+                }
+            } else if c.markceiling {
+                c.ceilingclip[xi] = mut_yl - 1i32
+            }
+            if c.bottomtexture != 0i32 {
+                let mut_mid = (c.pixlow + VR_HEIGHTUNIT - 1i32) >> VR_HEIGHTBITS
+                c.pixlow += c.pixlowstep
+                if mut_mid <= c.ceilingclip[xi] { mut_mid = c.ceilingclip[xi] + 1i32 }
+                if mut_mid <= mut_yh {
+                    vr_draw_column(mut c, mut fb, a, x, mut_mid, mut_yh, mut_isc, c.rw_bottomtexturemid, c.bottomtexture, mut_texcol, mut_level)
+                    c.floorclip[xi] = mut_mid
+                } else {
+                    c.floorclip[xi] = mut_yh + 1i32
+                }
+            } else if c.markfloor {
+                c.floorclip[xi] = mut_yh + 1i32
+            }
+            if c.maskedtexture {
+                let oi = c.masked_off + x
+                if oi >= 0i32 && oi.to_u64() < c.openings.len() {
+                    c.openings[oi.to_u64()] = mut_texcol
+                }
+            }
+        }
+        c.rw_scale += c.rw_scalestep
+        c.topfrac += c.topstep
+        c.bottomfrac += c.bottomstep
+        c.rw_x += 1i32
+    }
+}
+
+@overflow(wrap)
+fn vr_store_wall_range(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, m: Map, seg_i: u32, start_in: i32, stop_in: i32) {
+    if c.drawsegs.len() >= VR_MAXDRAWSEGS { return }
+    let mut_start = start_in
+    let mut_stop = stop_in
+    if mut_start < 0i32 { mut_start = 0i32 }
+    if mut_stop >= c.view_w { mut_stop = c.view_w - 1i32 }
+    if mut_start > mut_stop { return }
+    let sg = m.segs[seg_i.to_u64()]
+    let l = m.lines[sg.line.to_u64()]
+    let sd_idx = if sg.side == 0u32 { l.s1 } else { l.s2 }
+    if sd_idx < 0i32 || sd_idx.to_u64() >= m.sides.len() { return }
+    let sd = m.sides[sd_idx.to_u64()]
+    let front_sec = sd.sector
+    let back_sec = vr_seg_back_sector(m, seg_i)
+    if front_sec < 0i32 || front_sec.to_u64() >= m.sectors.len() { return }
+    c.cur_seg = seg_i.to_i32()
+    let f_floor = vr_sec_floor(m, front_sec)
+    let f_ceil = vr_sec_ceil(m, front_sec)
+    let f_floor_tex = m.sectors[front_sec.to_u64()].floor_tex
+    let f_ceil_tex = m.sectors[front_sec.to_u64()].ceil_tex
+    let f_light = vr_sec_light(m, front_sec)
+    let v1x = vr_fx(sg.x1)
+    let v1y = vr_fx(sg.y1)
+    let v2x = vr_fx(sg.x2)
+    let v2y = vr_fx(sg.y2)
+    let normal = vr_wadd(sg.angle, VR_ANG90)
+    let mut_offang = normal - c.rw_angle1
+    if (mut_offang & VR_ANG180) != 0u32 { mut_offang = vr_wneg(mut_offang) }
+    if mut_offang > VR_ANG90 { mut_offang = VR_ANG90 }
+    let distangle = VR_ANG90 - mut_offang
+    let hyp = vr_point_to_dist(c, v1x, v1y)
+    let sineval = vr_sin(distangle >> VR_ANGLETOFINESHIFT)
+    let rw_distance = vr_fmul(hyp, sineval)
+    c.rw_distance = rw_distance
+
+    let scale1 = vr_scale_from_global_angle(c, normal, rw_distance, vr_wadd(c.viewangle, c.xtoviewangle[mut_start.to_u64()]))
+    let mut_scale2 = scale1
+    let mut_scalestep = 0i32
+    if mut_stop > mut_start {
+        mut_scale2 = vr_scale_from_global_angle(c, normal, rw_distance, vr_wadd(c.viewangle, c.xtoviewangle[mut_stop.to_u64()]))
+        mut_scalestep = (mut_scale2 - scale1) / (mut_stop - mut_start)
+    }
+    c.rw_scale = scale1
+    c.rw_scalestep = mut_scalestep
+
+    let worldtop0 = f_ceil - c.viewz
+    let worldbottom0 = f_floor - c.viewz
+    let mut_worldtop = worldtop0
+    let mut_worldbottom = worldbottom0
+    let mut_worldhigh = 0i32
+    let mut_worldlow = 0i32
+
+    let raw_top = sd.top
+    let raw_mid = sd.mid
+    let raw_bot = sd.bot
+    let tr_top = if raw_top > 0i32 && raw_top.to_u64() < c.tex_lut.len() { c.tex_lut[raw_top.to_u64()] } else { 0i32 }
+    let tr_mid = if raw_mid > 0i32 && raw_mid.to_u64() < c.tex_lut.len() { c.tex_lut[raw_mid.to_u64()] } else { 0i32 }
+    let tr_bot = if raw_bot > 0i32 && raw_bot.to_u64() < c.tex_lut.len() { c.tex_lut[raw_bot.to_u64()] } else { 0i32 }
+
+    let mut_markfloor = false
+    let mut_markceiling = false
+    let mut_midtexture = 0i32
+    let mut_toptexture = 0i32
+    let mut_bottomtexture = 0i32
+    let mut_masked = false
+    let mut_masked_off = -1i32
+    let mut_silhouette = VR_SIL_NONE
+    let mut_bsil = 0i32
+    let mut_tsil = 0i32
+    let mut_top_clip = VR_CLIP_UNSET
+    let mut_bot_clip = VR_CLIP_UNSET
+    let mut_midmid = 0i32
+    let mut_topmid = 0i32
+    let mut_botmid = 0i32
+
+    if back_sec < 0i32 || (l.flags & 4u32) == 0u32 {
+        mut_midtexture = tr_mid
+        mut_markfloor = true
+        mut_markceiling = true
+        if (l.flags & 16u32) != 0u32 {
+            let vtop = f_floor + vr_tex_height(a, if raw_mid > 0i32 { raw_mid } else { 0i32 })
+            mut_midmid = vtop - c.viewz
+        } else {
+            mut_midmid = mut_worldtop
+        }
+        mut_midmid += vr_fx(sd.rowoff)
+        mut_silhouette = VR_SIL_BOTH
+        mut_top_clip = VR_CLIP_SCREENH
+        mut_bot_clip = VR_CLIP_NEGONE
+        mut_bsil = VR_MAXINT
+        mut_tsil = VR_MININT
+    } else {
+        if back_sec.to_u64() >= m.sectors.len() { return }
+        let b_floor = vr_sec_floor(m, back_sec)
+        let b_ceil = vr_sec_ceil(m, back_sec)
+        let b_floor_tex = m.sectors[back_sec.to_u64()].floor_tex
+        let b_ceil_tex = m.sectors[back_sec.to_u64()].ceil_tex
+        let b_light = vr_sec_light(m, back_sec)
+        if f_floor > b_floor {
+            mut_silhouette |= VR_SIL_BOTTOM
+            mut_bsil = f_floor
+        } else if b_floor > c.viewz {
+            mut_silhouette |= VR_SIL_BOTTOM
+            mut_bsil = VR_MAXINT
+        }
+        if f_ceil < b_ceil {
+            mut_silhouette |= VR_SIL_TOP
+            mut_tsil = f_ceil
+        } else if b_ceil < c.viewz {
+            mut_silhouette |= VR_SIL_TOP
+            mut_tsil = VR_MININT
+        }
+        if b_ceil <= f_floor {
+            mut_bot_clip = VR_CLIP_NEGONE
+            mut_bsil = VR_MAXINT
+            mut_silhouette |= VR_SIL_BOTTOM
+        }
+        if b_floor >= f_ceil {
+            mut_top_clip = VR_CLIP_SCREENH
+            mut_tsil = VR_MININT
+            mut_silhouette |= VR_SIL_TOP
+        }
+        mut_worldhigh = b_ceil - c.viewz
+        mut_worldlow = b_floor - c.viewz
+        if f_ceil_tex == VR_SKYFLAT && b_ceil_tex == VR_SKYFLAT {
+            mut_worldtop = mut_worldhigh
+        }
+        if mut_worldlow != mut_worldbottom || b_floor_tex != f_floor_tex || b_light != f_light {
+            mut_markfloor = true
+        }
+        if mut_worldhigh != mut_worldtop || b_ceil_tex != f_ceil_tex || b_light != f_light {
+            mut_markceiling = true
+        }
+        if b_ceil <= f_floor || b_floor >= f_ceil {
+            mut_markfloor = true
+            mut_markceiling = true
+        }
+        if mut_worldhigh < mut_worldtop {
+            mut_toptexture = tr_top
+            if (l.flags & 8u32) != 0u32 {
+                mut_topmid = mut_worldtop
+            } else {
+                let vtop = b_ceil + vr_tex_height(a, if raw_top > 0i32 { raw_top } else { 0i32 })
+                mut_topmid = vtop - c.viewz
+            }
+        }
+        if mut_worldlow > mut_worldbottom {
+            mut_bottomtexture = tr_bot
+            if (l.flags & 16u32) != 0u32 {
+                mut_botmid = mut_worldtop
+            } else {
+                mut_botmid = mut_worldlow
+            }
+        }
+        mut_topmid += vr_fx(sd.rowoff)
+        mut_botmid += vr_fx(sd.rowoff)
+        if raw_mid > 0i32 {
+            mut_masked = true
+            let oldlen = c.openings.len().to_i32()
+            mut_masked_off = oldlen - mut_start
+            let cnt = mut_stop + 1i32 - mut_start
+            let k = 0i32
+            while k < cnt {
+                c.openings.push(VR_MAXSHORT)
+                k += 1i32
+            }
+        }
+    }
+
+    c.markfloor = mut_markfloor
+    c.markceiling = mut_markceiling
+    c.midtexture = mut_midtexture
+    c.toptexture = mut_toptexture
+    c.bottomtexture = mut_bottomtexture
+    c.maskedtexture = mut_masked
+    c.masked_off = mut_masked_off
+    c.rw_midtexturemid = mut_midmid
+    c.rw_toptexturemid = mut_topmid
+    c.rw_bottomtexturemid = mut_botmid
+
+    let segtextured = mut_midtexture != 0i32 || mut_toptexture != 0i32 || mut_bottomtexture != 0i32 || mut_masked
+    c.segtextured = segtextured
+    if segtextured {
+        let mut_off2 = normal - c.rw_angle1
+        if mut_off2 > VR_ANG180 { mut_off2 = vr_wneg(mut_off2) }
+        if mut_off2 > VR_ANG90 { mut_off2 = VR_ANG90 }
+        let sv = vr_sin(mut_off2 >> VR_ANGLETOFINESHIFT)
+        let mut_off = vr_fmul(hyp, sv)
+        if (normal - c.rw_angle1) < VR_ANG180 { mut_off = -mut_off }
+        mut_off += vr_fx(sd.texoff) + vr_fx(sg.offset)
+        c.rw_offset = mut_off
+        c.rw_centerangle = VR_ANG90 + c.viewangle - normal
+        let mut_ln = (f_light >> VR_LIGHTSEGSHIFT) + c.extralight
+        if v1y == v2y { mut_ln -= 1i32 }
+        else if v1x == v2x { mut_ln += 1i32 }
+        if mut_ln < 0i32 { mut_ln = 0i32 }
+        if mut_ln >= VR_LIGHTLEVELS { mut_ln = VR_LIGHTLEVELS - 1i32 }
+        c.wall_light = mut_ln
+    }
+    if f_floor >= c.viewz { c.markfloor = false }
+    if f_ceil <= c.viewz && f_ceil_tex != VR_SKYFLAT { c.markceiling = false }
+
+    let wt4 = mut_worldtop >> 4i32
+    let wb4 = mut_worldbottom >> 4i32
+    c.topstep = -vr_fmul(c.rw_scalestep, wt4)
+    c.topfrac = (c.centeryfrac >> 4i32) - vr_fmul(wt4, c.rw_scale)
+    c.bottomstep = -vr_fmul(c.rw_scalestep, wb4)
+    c.bottomfrac = (c.centeryfrac >> 4i32) - vr_fmul(wb4, c.rw_scale)
+    c.pixhigh = 0i32
+    c.pixhighstep = 0i32
+    c.pixlow = 0i32
+    c.pixlowstep = 0i32
+    if back_sec >= 0i32 && (l.flags & 4u32) != 0u32 {
+        let wh4 = mut_worldhigh >> 4i32
+        let wl4 = mut_worldlow >> 4i32
+        if wh4 < wt4 {
+            c.pixhigh = (c.centeryfrac >> 4i32) - vr_fmul(wh4, c.rw_scale)
+            c.pixhighstep = -vr_fmul(c.rw_scalestep, wh4)
+        }
+        if wl4 > wb4 {
+            c.pixlow = (c.centeryfrac >> 4i32) - vr_fmul(wl4, c.rw_scale)
+            c.pixlowstep = -vr_fmul(c.rw_scalestep, wl4)
+        }
+    }
+
+    if c.markceiling && c.ceilingplane >= 0i32 {
+        c.ceilingplane = vr_check_plane(mut c, c.ceilingplane, mut_start, mut_stop)
+    }
+    if c.markfloor && c.floorplane >= 0i32 {
+        c.floorplane = vr_check_plane(mut c, c.floorplane, mut_start, mut_stop)
+    }
+    vr_render_seg_loop(mut c, mut fb, a, m, mut_start, mut_stop)
+
+    if ((mut_silhouette & VR_SIL_TOP) != 0 || mut_masked) && mut_top_clip == VR_CLIP_UNSET {
+        let oldlen = c.openings.len().to_i32()
+        mut_top_clip = oldlen - mut_start
+        let x = mut_start
+        while x <= mut_stop {
+            c.openings.push(c.ceilingclip[x.to_u64()])
+            x += 1i32
+        }
+    }
+    if ((mut_silhouette & VR_SIL_BOTTOM) != 0 || mut_masked) && mut_bot_clip == VR_CLIP_UNSET {
+        let oldlen = c.openings.len().to_i32()
+        mut_bot_clip = oldlen - mut_start
+        let x = mut_start
+        while x <= mut_stop {
+            c.openings.push(c.floorclip[x.to_u64()])
+            x += 1i32
+        }
+    }
+    if mut_masked && (mut_silhouette & VR_SIL_TOP) == 0 {
+        mut_silhouette |= VR_SIL_TOP
+        mut_tsil = VR_MININT
+    }
+    if mut_masked && (mut_silhouette & VR_SIL_BOTTOM) == 0 {
+        mut_silhouette |= VR_SIL_BOTTOM
+        mut_bsil = VR_MAXINT
+    }
+    c.drawsegs.push(VrDrawSeg {
+        seg_i,
+        x1: mut_start,
+        x2: mut_stop,
+        scale1,
+        scale2: mut_scale2,
+        scalestep: mut_scalestep,
+        silhouette: mut_silhouette,
+        bsilheight: mut_bsil,
+        tsilheight: mut_tsil,
+        top_clip: mut_top_clip,
+        bot_clip: mut_bot_clip,
+        masked_off: mut_masked_off,
+        has_masked: mut_masked,
+    })
+}
+
+@overflow(wrap)
+fn vr_clip_solid_wall_segment(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, m: Map, seg_i: u32, first: i32, last: i32) {
+    if first > last { return }
+    let mut_start = 0i32
+    while c.solid_last[mut_start.to_u64()] < first - 1i32 { mut_start += 1i32 }
+    if first < c.solid_first[mut_start.to_u64()] {
+        if last < c.solid_first[mut_start.to_u64()] - 1i32 {
+            vr_store_wall_range(mut c, mut fb, a, m, seg_i, first, last)
+            if c.nseg < 33i32 {
+                let i = c.nseg
+                let j = i
+                while j > mut_start {
+                    c.solid_first[j.to_u64()] = c.solid_first[(j - 1i32).to_u64()]
+                    c.solid_last[j.to_u64()] = c.solid_last[(j - 1i32).to_u64()]
+                    j -= 1i32
+                }
+                c.solid_first[mut_start.to_u64()] = first
+                c.solid_last[mut_start.to_u64()] = last
+                c.nseg += 1i32
+            }
+            return
+        }
+        vr_store_wall_range(mut c, mut fb, a, m, seg_i, first, c.solid_first[mut_start.to_u64()] - 1i32)
+        c.solid_first[mut_start.to_u64()] = first
+    }
+    if last <= c.solid_last[mut_start.to_u64()] { return }
+    let mut_next = mut_start
+    while last >= c.solid_first[(mut_next + 1i32).to_u64()] - 1i32 {
+        vr_store_wall_range(mut c, mut fb, a, m, seg_i, c.solid_last[mut_next.to_u64()] + 1i32, c.solid_first[(mut_next + 1i32).to_u64()] - 1i32)
+        mut_next += 1i32
+        if last <= c.solid_last[mut_next.to_u64()] {
+            c.solid_last[mut_start.to_u64()] = c.solid_last[mut_next.to_u64()]
+            if mut_next == mut_start { return }
+            let shift = mut_next - mut_start
+            let i = mut_start + 1i32
+            while i + shift < c.nseg {
+                c.solid_first[i.to_u64()] = c.solid_first[(i + shift).to_u64()]
+                c.solid_last[i.to_u64()] = c.solid_last[(i + shift).to_u64()]
+                i += 1i32
+            }
+            c.nseg -= shift
+            return
+        }
+    }
+    vr_store_wall_range(mut c, mut fb, a, m, seg_i, c.solid_last[mut_next.to_u64()] + 1i32, last)
+    c.solid_last[mut_start.to_u64()] = last
+    if mut_next == mut_start { return }
+    let shift = mut_next - mut_start
+    let i = mut_start + 1i32
+    while i + shift < c.nseg {
+        c.solid_first[i.to_u64()] = c.solid_first[(i + shift).to_u64()]
+        c.solid_last[i.to_u64()] = c.solid_last[(i + shift).to_u64()]
+        i += 1i32
+    }
+    c.nseg -= shift
+}
+
+@overflow(wrap)
+fn vr_clip_pass_wall_segment(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, m: Map, seg_i: u32, first: i32, last: i32) {
+    if first > last { return }
+    let mut_start = 0i32
+    while c.solid_last[mut_start.to_u64()] < first - 1i32 { mut_start += 1i32 }
+    if first < c.solid_first[mut_start.to_u64()] {
+        if last < c.solid_first[mut_start.to_u64()] - 1i32 {
+            vr_store_wall_range(mut c, mut fb, a, m, seg_i, first, last)
+            return
+        }
+        vr_store_wall_range(mut c, mut fb, a, m, seg_i, first, c.solid_first[mut_start.to_u64()] - 1i32)
+    }
+    if last <= c.solid_last[mut_start.to_u64()] { return }
+    while last >= c.solid_first[(mut_start + 1i32).to_u64()] - 1i32 {
+        vr_store_wall_range(mut c, mut fb, a, m, seg_i, c.solid_last[mut_start.to_u64()] + 1i32, c.solid_first[(mut_start + 1i32).to_u64()] - 1i32)
+        mut_start += 1i32
+        if last <= c.solid_last[mut_start.to_u64()] { return }
+    }
+    vr_store_wall_range(mut c, mut fb, a, m, seg_i, c.solid_last[mut_start.to_u64()] + 1i32, last)
+}
+
+@overflow(wrap)
+fn vr_add_line(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, m: Map, seg_i: u32) {
+    let sg = m.segs[seg_i.to_u64()]
+    let v1x = vr_fx(sg.x1)
+    let v1y = vr_fx(sg.y1)
+    let v2x = vr_fx(sg.x2)
+    let v2y = vr_fx(sg.y2)
+    let angle1_0 = vr_point_to_angle(c, v1x, v1y)
+    let angle2_0 = vr_point_to_angle(c, v2x, v2y)
+    let span = angle1_0 - angle2_0
+    if span >= VR_ANG180 { return }
+    c.rw_angle1 = angle1_0
+    let mut_ang1 = angle1_0 - c.viewangle
+    let mut_ang2 = angle2_0 - c.viewangle
+    let two_clip = c.clipangle + c.clipangle
+    let mut_tspan = mut_ang1 + c.clipangle
+    if mut_tspan > two_clip {
+        mut_tspan -= two_clip
+        if mut_tspan >= span { return }
+        mut_ang1 = c.clipangle
+    }
+    mut_tspan = c.clipangle - mut_ang2
+    if mut_tspan > two_clip {
+        mut_tspan -= two_clip
+        if mut_tspan >= span { return }
+        mut_ang2 = vr_wneg(c.clipangle)
+    }
+    let ai1 = ((mut_ang1 + VR_ANG90) >> VR_ANGLETOFINESHIFT) & 4095u32
+    let ai2 = ((mut_ang2 + VR_ANG90) >> VR_ANGLETOFINESHIFT) & 4095u32
+    let x1 = c.viewangletox[ai1.to_u64()]
+    let x2 = c.viewangletox[ai2.to_u64()]
+    if x1 == x2 { return }
+    let front_sec = vr_seg_front_sector(m, seg_i)
+    if front_sec < 0i32 || front_sec.to_u64() >= m.sectors.len() { return }
+    let back_sec = vr_seg_back_sector(m, seg_i)
+    if back_sec < 0i32 || back_sec.to_u64() >= m.sectors.len() {
+        vr_clip_solid_wall_segment(mut c, mut fb, a, m, seg_i, x1, x2 - 1i32)
+        return
+    }
+    let f_floor = vr_sec_floor(m, front_sec)
+    let f_ceil = vr_sec_ceil(m, front_sec)
+    let b_floor = vr_sec_floor(m, back_sec)
+    let b_ceil = vr_sec_ceil(m, back_sec)
+    if b_ceil <= f_floor || b_floor >= f_ceil {
+        vr_clip_solid_wall_segment(mut c, mut fb, a, m, seg_i, x1, x2 - 1i32)
+        return
+    }
+    if b_ceil != f_ceil || b_floor != f_floor {
+        vr_clip_pass_wall_segment(mut c, mut fb, a, m, seg_i, x1, x2 - 1i32)
+        return
+    }
+    let fs = m.sectors[front_sec.to_u64()]
+    let bs = m.sectors[back_sec.to_u64()]
+    let sd_idx = if sg.side == 0u32 { m.lines[sg.line.to_u64()].s1 } else { m.lines[sg.line.to_u64()].s2 }
+    let mut_raw_mid = 0i32
+    if sd_idx >= 0i32 && sd_idx.to_u64() < m.sides.len() { mut_raw_mid = m.sides[sd_idx.to_u64()].mid }
+    if bs.ceil_tex == fs.ceil_tex && bs.floor_tex == fs.floor_tex && bs.light_now == fs.light_now && mut_raw_mid <= 0i32 {
+        return
+    }
+    vr_clip_pass_wall_segment(mut c, mut fb, a, m, seg_i, x1, x2 - 1i32)
+}
+
+@overflow(wrap)
+fn vr_subsector(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, m: Map, num: i32) {
+    if num < 0i32 || num.to_u64() >= m.subsectors.len() { return }
+    let sub = m.subsectors[num.to_u64()]
+    let sec = sub.sector
+    if sec < 0i32 || sec.to_u64() >= m.sectors.len() { return }
+    let fh = vr_sec_floor(m, sec)
+    let ch = vr_sec_ceil(m, sec)
+    let ft = m.sectors[sec.to_u64()].floor_tex
+    let ct = m.sectors[sec.to_u64()].ceil_tex
+    let lt = vr_sec_light(m, sec)
+    if fh < c.viewz {
+        c.floorplane = vr_find_plane(mut c, fh, ft, lt)
+    } else {
+        c.floorplane = -1i32
+    }
+    if ch > c.viewz || ct == VR_SKYFLAT {
+        c.ceilingplane = vr_find_plane(mut c, ch, ct, lt)
+    } else {
+        c.ceilingplane = -1i32
+    }
+    let first = sub.first
+    let count = sub.count
+    let k = 0u32
+    while k < count {
+        let si = first + k
+        if si.to_u64() < m.segs.len() {
+            vr_add_line(mut c, mut fb, a, m, si)
+        }
+        k += 1u32
+    }
+}
+
+fn vr_point_on_side(x: i32, y: i32, nx: i32, ny: i32, ndx: i32, ndy: i32) -> i32 {
+    if ndx == 0i32 {
+        if x <= nx { return if ndy > 0i32 { 1i32 } else { 0i32 } }
+        return if ndy < 0i32 { 1i32 } else { 0i32 }
+    }
+    if ndy == 0i32 {
+        if y <= ny { return if ndx < 0i32 { 1i32 } else { 0i32 } }
+        return if ndx > 0i32 { 1i32 } else { 0i32 }
+    }
+    let dx = x - nx
+    let dy = y - ny
+    let left = vr_fmul(ndy >> 16i32, dx)
+    let right = vr_fmul(dy, ndx >> 16i32)
+    if right < left { 0i32 } else { 1i32 }
+}
+
+fn vr_point_on_seg_side(x: i32, y: i32, m: Map, seg_i: u32) -> i32 {
+    let sg = m.segs[seg_i.to_u64()]
+    let lx = vr_fx(sg.x1)
+    let ly = vr_fx(sg.y1)
+    let ldx = vr_fx(sg.x2) - lx
+    let ldy = vr_fx(sg.y2) - ly
+    if ldx == 0i32 {
+        if x <= lx { return if ldy > 0i32 { 1i32 } else { 0i32 } }
+        return if ldy < 0i32 { 1i32 } else { 0i32 }
+    }
+    if ldy == 0i32 {
+        if y <= ly { return if ldx < 0i32 { 1i32 } else { 0i32 } }
+        return if ldx > 0i32 { 1i32 } else { 0i32 }
+    }
+    let dx = x - lx
+    let dy = y - ly
+    let left = vr_fmul(ldy >> 16i32, dx)
+    let right = vr_fmul(dy, ldx >> 16i32)
+    if right < left { 0i32 } else { 1i32 }
+}
+
+const VR_CHECKCOORD: [i32; 48] = [
+    3, 0, 2, 1,
+    3, 0, 2, 0,
+    3, 1, 2, 0,
+    0, 0, 0, 0,
+    2, 0, 2, 1,
+    0, 0, 0, 0,
+    3, 1, 3, 0,
+    0, 0, 0, 0,
+    2, 0, 3, 1,
+    2, 1, 3, 1,
+    2, 1, 3, 0,
+    0, 0, 0, 0,
+]
+
+@overflow(wrap)
+fn vr_check_bbox(c: VrCtx, m: Map, node_i: u32, bbi: i32) -> bool {
+    let nd = m.nodes[node_i.to_u64()]
+    let base = (bbi * 4i32).to_u64()
+    let bt = (nd.bbox[(base + 0u64)].to_i64() << 16i64).to_i32()
+    let bb = (nd.bbox[(base + 1u64)].to_i64() << 16i64).to_i32()
+    let bl = (nd.bbox[(base + 2u64)].to_i64() << 16i64).to_i32()
+    let br = (nd.bbox[(base + 3u64)].to_i64() << 16i64).to_i32()
+    let mut_boxx = 0i32
+    if c.viewx <= bl { mut_boxx = 0i32 }
+    else if c.viewx < br { mut_boxx = 1i32 }
+    else { mut_boxx = 2i32 }
+    let mut_boxy = 0i32
+    if c.viewy >= bt { mut_boxy = 0i32 }
+    else if c.viewy > bb { mut_boxy = 1i32 }
+    else { mut_boxy = 2i32 }
+    let boxpos = (mut_boxy << 2i32) + mut_boxx
+    if boxpos == 5i32 { return true }
+    let cc = (boxpos * 4i32).to_u64()
+    let idx0 = VR_CHECKCOORD[cc]
+    let idx1 = VR_CHECKCOORD[(cc + 1u64)]
+    let idx2 = VR_CHECKCOORD[(cc + 2u64)]
+    let idx3 = VR_CHECKCOORD[(cc + 3u64)]
+    let bvals: [i32; 4] = [bt, bb, bl, br]
+    let x1 = bvals[idx0.to_u64()]
+    let y1 = bvals[idx1.to_u64()]
+    let x2 = bvals[idx2.to_u64()]
+    let y2 = bvals[idx3.to_u64()]
+    let mut_ang1 = vr_point_to_angle(c, x1, y1) - c.viewangle
+    let mut_ang2 = vr_point_to_angle(c, x2, y2) - c.viewangle
+    let span = mut_ang1 - mut_ang2
+    if span >= VR_ANG180 { return true }
+    let two_clip = c.clipangle + c.clipangle
+    let mut_tspan = mut_ang1 + c.clipangle
+    if mut_tspan > two_clip {
+        mut_tspan -= two_clip
+        if mut_tspan >= span { return false }
+        mut_ang1 = c.clipangle
+    }
+    mut_tspan = c.clipangle - mut_ang2
+    if mut_tspan > two_clip {
+        mut_tspan -= two_clip
+        if mut_tspan >= span { return false }
+        mut_ang2 = vr_wneg(c.clipangle)
+    }
+    let ai1 = ((mut_ang1 + VR_ANG90) >> VR_ANGLETOFINESHIFT) & 4095u32
+    let ai2 = ((mut_ang2 + VR_ANG90) >> VR_ANGLETOFINESHIFT) & 4095u32
+    let sx1 = c.viewangletox[ai1.to_u64()]
+    let mut_sx2 = c.viewangletox[ai2.to_u64()]
+    if sx1 == mut_sx2 { return false }
+    mut_sx2 -= 1i32
+    let mut_s = 0i32
+    while c.solid_last[mut_s.to_u64()] < mut_sx2 { mut_s += 1i32 }
+    if sx1 >= c.solid_first[mut_s.to_u64()] && mut_sx2 <= c.solid_last[mut_s.to_u64()] {
+        return false
+    }
+    true
+}
+
+fn vr_render_bsp_node(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, m: Map, bspnum: u32) {
+    if (bspnum & VR_NF_SUBSECTOR) != 0u32 {
+        if bspnum == 0xffffffffu32 {
+            vr_subsector(mut c, mut fb, a, m, 0i32)
+        } else {
+            vr_subsector(mut c, mut fb, a, m, (bspnum & 0x7fffu32).to_i32())
+        }
+        return
+    }
+    if bspnum.to_u64() >= m.nodes.len() { return }
+    let nd = m.nodes[bspnum.to_u64()]
+    let nx = vr_fx(nd.x)
+    let ny = vr_fx(nd.y)
+    let ndx = vr_fx(nd.dx)
+    let ndy = vr_fx(nd.dy)
+    let side = vr_point_on_side(c.viewx, c.viewy, nx, ny, ndx, ndy)
+    let child0 = if side == 0i32 { nd.c0 } else { nd.c1 }
+    vr_render_bsp_node(mut c, mut fb, a, m, child0)
+    let other = if side == 0i32 { 1i32 } else { 0i32 }
+    if vr_check_bbox(c, m, bspnum, other) {
+        let child1 = if side == 0i32 { nd.c1 } else { nd.c0 }
+        vr_render_bsp_node(mut c, mut fb, a, m, child1)
+    }
+}
+
+@overflow(wrap)
+fn vr_render_masked_seg_range(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, m: Map, ds_i: u64, x1_in: i32, x2_in: i32) {
+    let ds = c.drawsegs[ds_i]
+    if !ds.has_masked { return }
+    let sg = m.segs[ds.seg_i.to_u64()]
+    let l = m.lines[sg.line.to_u64()]
+    let sd_idx = if sg.side == 0u32 { l.s1 } else { l.s2 }
+    if sd_idx < 0i32 || sd_idx.to_u64() >= m.sides.len() { return }
+    let sd = m.sides[sd_idx.to_u64()]
+    let front_sec = sd.sector
+    let back_sec = vr_seg_back_sector(m, ds.seg_i)
+    if front_sec < 0i32 || front_sec.to_u64() >= m.sectors.len() { return }
+    if back_sec < 0i32 || back_sec.to_u64() >= m.sectors.len() { return }
+    let raw_mid = sd.mid
+    if raw_mid <= 0i32 || raw_mid.to_u64() >= c.tex_lut.len() { return }
+    let texnum = c.tex_lut[raw_mid.to_u64()]
+    let f_light = vr_sec_light(m, front_sec)
+    let mut_ln = (f_light >> VR_LIGHTSEGSHIFT) + c.extralight
+    let v1x = vr_fx(sg.x1)
+    let v1y = vr_fx(sg.y1)
+    let v2x = vr_fx(sg.x2)
+    let v2y = vr_fx(sg.y2)
+    if v1y == v2y { mut_ln -= 1i32 }
+    else if v1x == v2x { mut_ln += 1i32 }
+    if mut_ln < 0i32 { mut_ln = 0i32 }
+    if mut_ln >= VR_LIGHTLEVELS { mut_ln = VR_LIGHTLEVELS - 1i32 }
+    let f_floor = vr_sec_floor(m, front_sec)
+    let f_ceil = vr_sec_ceil(m, front_sec)
+    let b_floor = vr_sec_floor(m, back_sec)
+    let b_ceil = vr_sec_ceil(m, back_sec)
+    let mut_texmid = 0i32
+    if (l.flags & 16u32) != 0u32 {
+        let maxf = if f_floor > b_floor { f_floor } else { b_floor }
+        mut_texmid = maxf + vr_tex_height(a, texnum) - c.viewz
+    } else {
+        let minc = if f_ceil < b_ceil { f_ceil } else { b_ceil }
+        mut_texmid = minc - c.viewz
+    }
+    mut_texmid += vr_fx(sd.rowoff)
+    let mut_scale = ds.scale1 + (x1_in - ds.x1) * ds.scalestep
+    let mut_x = x1_in
+    while mut_x <= x2_in {
+        let oi = ds.masked_off + mut_x
+        if oi >= 0i32 && oi.to_u64() < c.openings.len() {
+            let texcol = c.openings[oi.to_u64()]
+            if texcol != VR_MAXSHORT {
+                let mut_level = c.fixed_row
+                if mut_level < 0i32 {
+                    let mut_index = mut_scale >> VR_LIGHTSCALESHIFT
+                    if mut_index >= VR_MAXLIGHTSCALE { mut_index = VR_MAXLIGHTSCALE - 1i32 }
+                    if mut_index < 0i32 { mut_index = 0i32 }
+                    mut_level = c.scalelight[(mut_ln * VR_MAXLIGHTSCALE + mut_index).to_u64()]
+                }
+                let ctop = vr_clip_val(c, ds.top_clip, mut_x)
+                let cbot = vr_clip_val(c, ds.bot_clip, mut_x)
+                let isc = vr_iscale(mut_scale)
+                vr_draw_masked_wall_col(mut c, mut fb, a, mut_x, texnum, texcol, mut_texmid, mut_scale, isc, ctop, cbot, mut_level)
+                c.openings[oi.to_u64()] = VR_MAXSHORT
+            }
+        }
+        mut_scale += ds.scalestep
+        mut_x += 1i32
+    }
+}
+
+fn vr_rot_matches(rc: u8, target_index: i32) -> bool {
+    if rc == 48u8 { return true }
+    let ri = rc.to_i32() - 49i32
+    ri == target_index
+}
+
+/// Vanilla R_InitSpriteDefs/SpriteFrame lookup: returns (sprite index, flipped).
+fn vr_find_sprite(a: Assets, code: u32, frame: u8, target_index: i32) -> (i32, bool) {
+    let b0 = ((code >> 24) & 255u32).to_u8()
+    let b1 = ((code >> 16) & 255u32).to_u8()
+    let b2 = ((code >> 8) & 255u32).to_u8()
+    let b3 = (code & 255u32).to_u8()
+    let want_f = (65u32 + frame.to_u32()).to_u8()
+    let i: u64 = 0u64
+    let n = a.sprite_names.len()
+    while i < n {
+        let nm = a.sprite_names[i]
+        let l = nm.len()
+        if l >= 6u64 && nm.byte(0u64) == b0 && nm.byte(1u64) == b1 && nm.byte(2u64) == b2 && nm.byte(3u64) == b3 {
+            if nm.byte(4u64) == want_f && vr_rot_matches(nm.byte(5u64), target_index) {
+                return (i.to_i32(), false)
+            }
+            if l >= 8u64 && nm.byte(6u64) != 0u8 && nm.byte(6u64) == want_f && vr_rot_matches(nm.byte(7u64), target_index) {
+                return (i.to_i32(), true)
+            }
+        }
+        i += 1u64
+    }
+    (-1i32, false)
+}
+
+@overflow(wrap)
+fn vr_shl16(v: i32) -> i32 { v << 16i32 }
+
+@overflow(wrap)
+fn vr_project_sprites(c: VrCtx, a: Assets, sprites: Vec<SpriteDraw>) -> Vec<VrVisSprite> {
+    let out = Vec.with_capacity<VrVisSprite>(sprites.len())
+    let n = sprites.len()
+    // Vanilla adds things to sector thinglists at the head and then projects
+    // them in that order; BOOM's mobj list is spawn order, so walk it backwards
+    // to keep equal-scale overlapping sprites in the same stable sort order.
+    let mut_i = n
+    while mut_i > 0u64 {
+        mut_i -= 1u64
+        let sp = sprites[mut_i]
+        let target_rot = if sp.rot >= 1u8 { sp.rot.to_i32() - 1i32 } else { 0i32 }
+        let (pi, flip) = vr_find_sprite(a, sp.code, sp.frame, target_rot)
+        if pi < 0i32 { continue }
+        let p = a.sprites[pi.to_u64()]
+        let sx = vr_fx(sp.x)
+        let sy = vr_fx(sp.y)
+        let sz = vr_fx(sp.z)
+        let tr_x = sx - c.viewx
+        let tr_y = sy - c.viewy
+        let gxt = vr_fmul(tr_x, c.viewcos)
+        let gyt = -vr_fmul(tr_y, c.viewsin)
+        let tz = gxt - gyt
+        if tz < VR_MINZ { continue }
+        let xscale = vr_fdiv(c.projection, tz)
+        let gxt2 = -vr_fmul(tr_x, c.viewsin)
+        let gyt2 = vr_fmul(tr_y, c.viewcos)
+        let mut_tx = -(gyt2 + gxt2)
+        if vr_abs32(mut_tx) > (tz * 4i32) { continue }
+        mut_tx -= vr_shl16(p.left)
+        let x1 = (c.centerxfrac + vr_fmul(mut_tx, xscale)) >> 16i32
+        if x1 > c.view_w { continue }
+        mut_tx += vr_shl16(p.w.to_i32())
+        let x2 = ((c.centerxfrac + vr_fmul(mut_tx, xscale)) >> 16i32) - 1i32
+        if x2 < 0i32 { continue }
+        let gz = sz
+        let gzt = gz + vr_shl16(p.top)
+        let mut_x1 = x1
+        let mut_x2 = x2
+        if mut_x1 < 0i32 { mut_x1 = 0i32 }
+        if mut_x2 >= c.view_w { mut_x2 = c.view_w - 1i32 }
+        if mut_x1 > mut_x2 { continue }
+        let iscale = vr_fdiv(65536i32, xscale)
+        let mut_startfrac = 0i32
+        let mut_xiscale = iscale
+        if flip {
+            mut_xiscale = -iscale
+            mut_startfrac = vr_shl16(p.w.to_i32()) - 1i32
+        }
+        let tx1 = x1
+        if mut_x1 > tx1 {
+            mut_startfrac += mut_xiscale * (mut_x1 - tx1)
+        }
+        out.push(VrVisSprite {
+            x1: mut_x1,
+            x2: mut_x2,
+            gx: sx,
+            gy: sy,
+            gz,
+            gzt,
+            startfrac: mut_startfrac,
+            scale: xscale,
+            xiscale: mut_xiscale,
+            texturemid: gzt - c.viewz,
+            patch: pi,
+            shadow: sp.shadow,
+            fullbright: sp.fullbright,
+            light: sp.light,
+        })
+    }
+    out
+}
+
+fn vr_sort_sprites(mut vis: Vec<VrVisSprite>) {
+    let n = vis.len()
+    let i: u64 = 1u64
+    while i < n {
+        let key = vis[i]
+        let mut_j = i
+        while mut_j > 0u64 && vis[mut_j - 1u64].scale > key.scale {
+            vis[mut_j] = vis[mut_j - 1u64]
+            mut_j -= 1u64
+        }
+        vis[mut_j] = key
+        i += 1u64
+    }
+}
+
+@overflow(wrap)
+fn vr_draw_sprite(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, m: Map, vis: VrVisSprite) {
+    let mut_clipbot: [i32; 320] = [-2i32; 320]
+    let mut_cliptop: [i32; 320] = [-2i32; 320]
+    let mut_dsi = c.drawsegs.len()
+    while mut_dsi > 0u64 {
+        mut_dsi -= 1u64
+        let ds = c.drawsegs[mut_dsi]
+        if ds.x1 > vis.x2 || ds.x2 < vis.x1 || (ds.silhouette == VR_SIL_NONE && !ds.has_masked) { continue }
+        let r1 = if ds.x1 < vis.x1 { vis.x1 } else { ds.x1 }
+        let r2 = if ds.x2 > vis.x2 { vis.x2 } else { ds.x2 }
+        let mut_lowscale = 0i32
+        let mut_scale = 0i32
+        if ds.scale1 > ds.scale2 {
+            mut_lowscale = ds.scale2
+            mut_scale = ds.scale1
+        } else {
+            mut_lowscale = ds.scale1
+            mut_scale = ds.scale2
+        }
+        if mut_scale < vis.scale || (mut_lowscale < vis.scale && vr_point_on_seg_side(vis.gx, vis.gy, m, ds.seg_i) == 0i32) {
+            if ds.has_masked {
+                vr_render_masked_seg_range(mut c, mut fb, a, m, mut_dsi, r1, r2)
+            }
+            continue
+        }
+        let mut_sil = ds.silhouette
+        if vis.gz >= ds.bsilheight {
+            if (mut_sil & VR_SIL_BOTTOM) != 0 { mut_sil -= VR_SIL_BOTTOM }
+        }
+        if vis.gzt <= ds.tsilheight {
+            if (mut_sil & VR_SIL_TOP) != 0 { mut_sil -= VR_SIL_TOP }
+        }
+        if mut_sil == 1i32 {
+            let x = r1
+            while x <= r2 {
+                let idx = x.to_u64()
+                if mut_clipbot[idx] == -2i32 { mut_clipbot[idx] = vr_clip_val(c, ds.bot_clip, x) }
+                x += 1i32
+            }
+        } else if mut_sil == 2i32 {
+            let x = r1
+            while x <= r2 {
+                let idx = x.to_u64()
+                if mut_cliptop[idx] == -2i32 { mut_cliptop[idx] = vr_clip_val(c, ds.top_clip, x) }
+                x += 1i32
+            }
+        } else if mut_sil == 3i32 {
+            let x = r1
+            while x <= r2 {
+                let idx = x.to_u64()
+                if mut_clipbot[idx] == -2i32 { mut_clipbot[idx] = vr_clip_val(c, ds.bot_clip, x) }
+                if mut_cliptop[idx] == -2i32 { mut_cliptop[idx] = vr_clip_val(c, ds.top_clip, x) }
+                x += 1i32
+            }
+        }
+    }
+    let x = vis.x1
+    while x <= vis.x2 {
+        let idx = x.to_u64()
+        if mut_clipbot[idx] == -2i32 { mut_clipbot[idx] = c.view_h }
+        if mut_cliptop[idx] == -2i32 { mut_cliptop[idx] = -1i32 }
+        x += 1i32
+    }
+    let mut_level = 0i32
+    if !vis.shadow {
+        if c.fixed_row >= 0i32 {
+            mut_level = c.fixed_row
+        } else if vis.fullbright {
+            mut_level = 0i32
+        } else {
+            let mut_ln = (vis.light >> VR_LIGHTSEGSHIFT) + c.extralight
+            if mut_ln < 0i32 { mut_ln = 0i32 }
+            if mut_ln >= VR_LIGHTLEVELS { mut_ln = VR_LIGHTLEVELS - 1i32 }
+            let mut_idx = vis.scale >> VR_LIGHTSCALESHIFT
+            if mut_idx >= VR_MAXLIGHTSCALE { mut_idx = VR_MAXLIGHTSCALE - 1i32 }
+            if mut_idx < 0i32 { mut_idx = 0i32 }
+            mut_level = c.scalelight[(mut_ln * VR_MAXLIGHTSCALE + mut_idx).to_u64()]
+        }
+    }
+    let p = a.sprites[vis.patch.to_u64()]
+    let pw = p.w.to_i32()
+    let isc = vr_abs32(vis.xiscale)
+    let mut_frac = vis.startfrac
+    let x = vis.x1
+    while x <= vis.x2 {
+        let texcol = mut_frac >> 16i32
+        if texcol >= 0i32 && texcol < pw {
+            let idx = x.to_u64()
+            vr_draw_patch_col(mut c, mut fb, a, x, vis.patch, texcol, vis.texturemid, vis.scale, isc, mut_cliptop[idx], mut_clipbot[idx], vis.shadow, mut_level)
+        }
+        mut_frac += vis.xiscale
+        x += 1i32
+    }
+}
+
+pub fn player_fixed_colormap(p: Player) -> i32 {
+    if p.powers[0u64] > 0i32 {
+        let pw = p.powers[0u64]
+        if pw > 4i32 * 32i32 || (pw & 8i32) != 0i32 { return 32i32 }
+    } else if p.powers[5u64] > 0i32 {
+        let pw = p.powers[5u64]
+        if pw > 4i32 * 32i32 || (pw & 8i32) != 0i32 { return 1i32 }
+    }
+    -1i32
+}
+
+@overflow(wrap)
+fn vr_draw_player_sprites(mut c: VrCtx, mut fb: Vec<u32>, a: Assets, m: Map, p: Player) {
+    let mut_ln = c.extralight
+    if p.sector >= 0i32 && p.sector.to_u64() < m.sectors.len() {
+        mut_ln = (m.sectors[p.sector.to_u64()].light_now >> VR_LIGHTSEGSHIFT) + c.extralight
+    }
+    if mut_ln < 0i32 { mut_ln = 0i32 }
+    if mut_ln >= VR_LIGHTLEVELS { mut_ln = VR_LIGHTLEVELS - 1i32 }
+    let i: u64 = 0u64
+    while i < 2u64 {
+        if p.psp_active[i] && p.psp_state[i] != 0u16 {
+            let st = state_of(p.psp_state[i])
+            if st.spr_code != 0u32 {
+                let (pi, flip) = vr_find_sprite(a, st.spr_code, st.frame, 0i32)
+                if pi >= 0i32 {
+                    let patch = a.sprites[pi.to_u64()]
+                    let psprscale = c.pspritescale
+                    let pspriscale = c.pspriteiscale
+                    let sx = p.psp_sx[i].to_i32()
+                    let sy = p.psp_sy[i].to_i32()
+                    let mut_tx = sx - 160i32 * 65536i32
+                    mut_tx -= vr_shl16(patch.left)
+                    let x1 = (c.centerxfrac + vr_fmul(mut_tx, psprscale)) >> 16i32
+                    if x1 > c.view_w { i += 1u64; continue }
+                    mut_tx += vr_shl16(patch.w.to_i32())
+                    let x2 = ((c.centerxfrac + vr_fmul(mut_tx, psprscale)) >> 16i32) - 1i32
+                    if x2 < 0i32 { i += 1u64; continue }
+                    let texturemid = (VR_BASEYCENTER << 16i32) + 32768i32 - (sy - vr_shl16(patch.top))
+                    let xiscale = if flip { -pspriscale } else { pspriscale }
+                    let mut_startfrac = if flip { vr_shl16(patch.w.to_i32()) - 1i32 } else { 0i32 }
+                    let mut_x1 = x1
+                    let mut_x2 = x2
+                    if mut_x1 < 0i32 { mut_x1 = 0i32 }
+                    if mut_x2 >= c.view_w { mut_x2 = c.view_w - 1i32 }
+                    if mut_x1 <= mut_x2 {
+                        let mut_sf = mut_startfrac
+                        if mut_x1 > x1 {
+                            mut_sf += xiscale * (mut_x1 - x1)
+                        }
+                        let shadow = p.powers[2u64] > 4i32 * 32i32 || (p.powers[2u64] & 8i32) != 0i32
+                        let mut_level = 0i32
+                        if !shadow {
+                            if c.fixed_row >= 0i32 {
+                                mut_level = c.fixed_row
+                            } else if st.fullbright {
+                                mut_level = 0i32
+                            } else {
+                                mut_level = c.scalelight[(mut_ln * VR_MAXLIGHTSCALE + VR_MAXLIGHTSCALE - 1i32).to_u64()]
+                            }
+                        }
+                        let isc = vr_abs32(xiscale)
+                        let mut_frac = mut_sf
+                        let x = mut_x1
+                        let pw = patch.w.to_i32()
+                        while x <= mut_x2 {
+                            let texcol = mut_frac >> 16i32
+                            if texcol >= 0i32 && texcol < pw {
+                                vr_draw_patch_col(mut c, mut fb, a, x, pi, texcol, texturemid, psprscale, isc, -1i32, c.view_h, shadow, mut_level)
+                            }
+                            mut_frac += xiscale
+                            x += 1i32
+                        }
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+}
+
+/// Full vanilla-style frame render: BSP walls, planes, masked sprites/midtextures
+/// and player psprites. The HUD status bar and overlays are drawn afterwards by hud.blood.
+pub fn render_view(mut fb: Vec<u32>, a: Assets, m: Map, cam: Camera, sprites: Vec<SpriteDraw>, g: Game, weapon_visible: bool) {
+    if m.sectors.len() == 0u64 || m.subsectors.len() == 0u64 { return }
+    let fixed_row = player_fixed_colormap(g.player)
+    let extralight = g.player.extralight
+    let tex_lut = vr_anim_lut(a, cam.tic, true)
+    let flat_lut = vr_anim_lut(a, cam.tic, false)
+    let c = vr_init_view(cam, fixed_row, extralight, move tex_lut, move flat_lut)
+    if m.nodes.len() == 0u64 {
+        vr_render_bsp_node(mut c, mut fb, a, m, 0xffffffffu32)
+    } else {
+        vr_render_bsp_node(mut c, mut fb, a, m, (m.nodes.len() - 1u64).to_u32())
+    }
+    vr_draw_planes(mut c, mut fb, a)
+    let mut_vis = vr_project_sprites(c, a, sprites)
+    vr_sort_sprites(mut mut_vis)
+    let vi: u64 = 0u64
+    let vn = mut_vis.len()
+    while vi < vn {
+        vr_draw_sprite(mut c, mut fb, a, m, mut_vis[vi])
+        vi += 1u64
+    }
+    let mut_ds = c.drawsegs.len()
+    while mut_ds > 0u64 {
+        mut_ds -= 1u64
+        let ds = c.drawsegs[mut_ds]
+        if ds.has_masked {
+            vr_render_masked_seg_range(mut c, mut fb, a, m, mut_ds, ds.x1, ds.x2)
+        }
+    }
+    if weapon_visible && !g.player.dead {
+        vr_draw_player_sprites(mut c, mut fb, a, m, g.player)
+    }
+}
+
+pub fn st_palette_index(g: Game) -> i32 {
+    let p = g.player
+    let mut_cnt = p.damage_flash
+    if p.powers[1u64] != 0i32 {
+        let bzc = 12i32 - (p.powers[1u64] >> 6i32)
+        if bzc > mut_cnt { mut_cnt = bzc }
+    }
+    if mut_cnt > 0i32 {
+        let mut_pal = (mut_cnt + 7i32) >> 3i32
+        if mut_pal >= 8i32 { mut_pal = 7i32 }
+        return mut_pal + 1i32
+    }
+    let mut_bonus = p.bonus_flash
+    if mut_bonus > 0i32 {
+        let mut_pal = (mut_bonus + 7i32) >> 3i32
+        if mut_pal >= 4i32 { mut_pal = 3i32 }
+        return mut_pal + 9i32
+    }
+    if p.powers[3u64] > 4i32 * 32i32 || (p.powers[3u64] & 8i32) != 0i32 { return 13i32 }
+    0i32
+}
+
+pub fn apply_palette_shift(mut fb: Vec<u32>, a: Assets, pal: i32) {
+    if pal <= 0i32 { return }
+    if pal > 13i32 { return }
+    let base = pal * 256i32
+    let n = fb.len()
+    let i: u64 = 0u64
+    while i < n {
+        let c = fb[i]
+        let pidx = a.pal_rev.lookup(c) ?? 0u8
+        fb[i] = a.pal_lut[(base + pidx.to_i32()).to_u64()]
+        i += 1u64
+    }
 }

@@ -19,6 +19,10 @@ pub struct PatchTex {
     pub top: i32
     // 0 = transparent, otherwise palette index + 1
     pub px: Vec<u16>
+    // Raw lump bytes and per-column offsets, used to match DOOM's raw
+    // R_DrawColumn reads from column post memory (including post overruns).
+    pub colofs: Vec<u32>
+    pub raw: Vec<u8>
 }
 
 pub struct Texture {
@@ -26,6 +30,11 @@ pub struct Texture {
     pub w: u32
     pub h: u32
     pub px: Vec<u8>
+    // Wall column bytes as returned by DOOM R_GetColumn (raw single-patch
+    // column reads, composite bytes for multi-patch columns).
+    pub wall_px: Vec<u8>
+    // 1 where a patch supplied a pixel (masked midtexture transparency)
+    pub mask: Vec<u8>
 }
 
 pub struct Flat {
@@ -38,6 +47,9 @@ pub struct Assets {
     pub pal_raw: Vec<u8>
     pub colormap: Vec<u8>
     pub light_lut: Vec<u32>
+    pub cmap_lut: Vec<u32>
+    pub pal_lut: Vec<u32>
+    pub pal_rev: std.Map<u32, u8>
     pub textures: Vec<Texture>
     pub tex_names: Vec<str>
     pub flats: Vec<Flat>
@@ -93,9 +105,15 @@ pub fn decode_patch(data: [u8], off: u64, size: u64) -> Option<PatchTex> {
     let hh = hi.to_u64()
     if 8u64 + ww * 4u64 > size { return .None }
     let px = Vec.filled(ww * hh, 0u16)
+    let colofs_v = Vec.with_capacity<u32>(ww)
+    let raw = Vec.with_capacity<u8>(size)
+    let avail = if off + size <= data.len() { size } else if off < data.len() { data.len() - off } else { 0u64 }
+    let rk: u64 = 0
+    while rk < avail { raw.push(data[off + rk]); rk += 1u64 }
     let x: u64 = 0
     while x < ww {
         let colofs = rd_u32(data, off + 8u64 + x * 4u64).to_u64()
+        colofs_v.push(colofs.to_u32())
         if colofs >= size { x += 1; continue }
         let p = off + colofs
         let end = off + size
@@ -122,7 +140,7 @@ pub fn decode_patch(data: [u8], off: u64, size: u64) -> Option<PatchTex> {
         }
         x += 1
     }
-    .Some(PatchTex { w: wi.to_u32(), h: hi.to_u32(), left, top, px: move px })
+    .Some(PatchTex { w: wi.to_u32(), h: hi.to_u32(), left, top, px: move px, colofs: colofs_v, raw: move raw })
 }
 
 fn parse_pnames(w: Wad, idx: i32) -> Vec<str> {
@@ -169,6 +187,29 @@ fn build_textures(w: Wad, mut assets: Assets) {
         let pcount = rd_u16(w.data, toff + eoff + 20u64).to_u64()
         if tw == 0u64 || th == 0u64 || tw > 1024u64 || th > 1024u64 || eoff + 22u64 + pcount * 10u64 > tsize { continue }
         let px = Vec.filled(tw * th, 0u8)
+        let wall_px = Vec.filled(tw * 128u64, 0u8)
+        let mask = Vec.filled(tw * th, 0u8)
+        let cov = Vec.filled(tw, 0u8)
+        for pi in 0u64..pcount {
+            let po = toff + eoff + 22u64 + pi * 10u64
+            let ox = rd_i16(w.data, po)
+            let patchnum = rd_u16(w.data, po + 4u64).to_u64()
+            if patchnum >= pnames.len() { continue }
+            let pl = wad_find(w, pnames[patchnum])
+            if pl < 0 { continue }
+            let lump = w.lumps[pl.to_u64()]
+            if lump.size < 8u32 { continue }
+            let pw0 = rd_u16(w.data, lump.off.to_u64()).to_i32()
+            let x: i32 = 0
+            while x < pw0 {
+                let dx = ox + x
+                if dx >= 0 && dx.to_u64() < tw {
+                    let di = dx.to_u64()
+                    if cov[di] < 255u8 { cov[di] += 1u8 }
+                }
+                x += 1i32
+            }
+        }
         for pi in 0u64..pcount {
             let po = toff + eoff + 22u64 + pi * 10u64
             let ox = rd_i16(w.data, po)
@@ -178,31 +219,97 @@ fn build_textures(w: Wad, mut assets: Assets) {
             let pl = wad_find(w, pnames[patchnum])
             if pl < 0 { continue }
             let lump = w.lumps[pl.to_u64()]
-            let p = decode_patch(w.data, lump.off.to_u64(), lump.size.to_u64()) ?? PatchTex { w: 0u32, h: 0u32, left: 0i32, top: 0i32, px: Vec.with_capacity<u16>(0u64) }
+            let p = decode_patch(w.data, lump.off.to_u64(), lump.size.to_u64()) ?? PatchTex { w: 0u32, h: 0u32, left: 0i32, top: 0i32, px: Vec.with_capacity<u16>(0u64), colofs: Vec.with_capacity<u32>(0u64), raw: Vec.with_capacity<u8>(0u64) }
             if p.w == 0u32 { continue }
             let pw = p.w.to_u64()
             let ph = p.h.to_u64()
+            // Single-patch columns use DOOM's raw patch-column byte pointer.
+            let sx: u64 = 0
+            while sx < pw {
+                let dx = ox + sx.to_i32()
+                if dx >= 0 && dx.to_u64() < tw && cov[dx.to_u64()] == 1u8 && sx < p.colofs.len() {
+                    let src = p.colofs[sx].to_u64() + 3u64
+                    let sy: u64 = 0
+                    while sy < 128u64 {
+                        if src + sy < p.raw.len() {
+                            wall_px[dx.to_u64() * 128u64 + sy] = p.raw[src + sy]
+                        }
+                        sy += 1u64
+                    }
+                }
+                sx += 1u64
+            }
             let y: u64 = 0
             while y < ph {
-                let dy = oy + y.to_i32()
-                if dy >= 0 && dy.to_u64() < th {
-                    let x: u64 = 0
-                    while x < pw {
-                        let dx = ox + x.to_i32()
-                        if dx >= 0 && dx.to_u64() < tw {
+                let x: u64 = 0
+                while x < pw {
+                    let dx = ox + x.to_i32()
+                    if dx >= 0 && dx.to_u64() < tw {
+                        let di = dx.to_u64()
+                        // DOOM R_GetColumn returns the raw patch column for columns
+                        // covered by a single patch, which ignores the patch y origin.
+                        // R_DrawColumnInCache also has a quirk for negative origins:
+                        // it clamps the destination to 0 and shrinks the count without
+                        // advancing the source, so the top of the patch is copied.
+                        let mut_dy = 0i64
+                        let mut_skip = false
+                        if cov[di] == 1u8 {
+                            mut_dy = y.to_i64()
+                        } else if oy < 0i32 {
+                            let lim = ph.to_i64() + oy.to_i64()
+                            if y.to_i64() < lim { mut_dy = y.to_i64() } else { mut_skip = true }
+                        } else {
+                            mut_dy = (oy + y.to_i32()).to_i64()
+                        }
+                        if !mut_skip && mut_dy >= 0i64 && mut_dy < th.to_i64() {
                             let v = p.px[y * pw + x]
                             if v != 0u16 {
-                                px[dy.to_u64() * tw + dx.to_u64()] = (v.to_u32() - 1u32).to_u8()
+                                let pi2 = mut_dy.to_u64() * tw + di
+                                px[pi2] = (v.to_u32() - 1u32).to_u8()
+                                mask[pi2] = 1u8
                             }
                         }
-                        x += 1
                     }
+                    x += 1
                 }
                 y += 1
             }
         }
+        // Composite columns (covered by >1 patch) live in one sequential
+        // block; DOOM R_DrawColumn reads &127 bytes from a column pointer.
+        let comp = Vec.with_capacity<u8>(tw * th)
+        let colbase = Vec.filled(tw, -1i64)
+        let cx: u64 = 0
+        while cx < tw {
+            if cov[cx] > 1u8 {
+                colbase[cx] = comp.len().to_i64()
+                let cy: u64 = 0
+                while cy < th {
+                    comp.push(px[cy * tw + cx])
+                    cy += 1u64
+                }
+            }
+            cx += 1u64
+        }
+        let cx2: u64 = 0
+        while cx2 < tw {
+            if cov[cx2] > 1u8 {
+                let base = colbase[cx2]
+                if base >= 0i64 {
+                    let vv: u64 = 0
+                    while vv < 128u64 {
+                        let ci = base + vv.to_i64()
+                        if ci >= 0i64 && ci.to_u64() < comp.len() {
+                            wall_px[cx2 * 128u64 + vv] = comp[ci.to_u64()]
+                        }
+                        vv += 1u64
+                    }
+                }
+            }
+            cx2 += 1u64
+        }
         assets.tex_names.push(name.clone())
-        assets.textures.push(Texture { name: name.clone(), w: tw.to_u32(), h: th.to_u32(), px: move px })
+        assets.textures.push(Texture { name: name.clone(), w: tw.to_u32(), h: th.to_u32(), px: move px, wall_px: move wall_px, mask: move mask })
     }
 }
 
@@ -284,15 +391,33 @@ pub fn assets_load(w: Wad) -> Assets {
         for i in 0u64..768u64 { pal_raw.push(0u8) }
         for i in 0u64..256u64 { pal.push(4278190080u32 | (i.to_u32() << 16) | (i.to_u32() << 8) | i.to_u32()) }
     }
+    let pal_lut = Vec.with_capacity<u32>(14u64 * 256u64)
+    if has_pal && w.lumps[pi.to_u64()].size >= 14u32 * 768u32 {
+        let poff = w.lumps[pi.to_u64()].off.to_u64()
+        for p in 0u64..14u64 {
+            for i in 0u64..256u64 {
+                let idx = poff + p * 768u64 + i * 3u64
+                let r = w.data[idx].to_u32()
+                let g2 = w.data[idx + 1u64].to_u32()
+                let b = w.data[idx + 2u64].to_u32()
+                pal_lut.push(4278190080u32 | (r << 16) | (g2 << 8) | b)
+            }
+        }
+    } else {
+        for p in 0u64..14u64 {
+            for i in 0u64..256u64 { pal_lut.push(pal[i]) }
+        }
+    }
     let colormap = Vec.with_capacity<u8>(34u64 * 256u64)
     let ci = wad_find(w, "COLORMAP")
     if ci >= 0 && w.lumps[ci.to_u64()].size >= 34u32 * 256u32 {
         let off = w.lumps[ci.to_u64()].off.to_u64()
         for i in 0u64..(34u64 * 256u64) { colormap.push(w.data[off + i]) }
     } else {
-        for lvl in 0u32..32u32 {
+        for lvl in 0u32..34u32 {
+            let dim = if lvl > 31u32 { 0u32 } else { 32u32 - lvl }
             for i in 0u32..256u32 {
-                let v = ((i * (32u32 - lvl)) / 32u32).to_u8()
+                let v = ((i * dim) / 32u32).to_u8()
                 colormap.push(v)
             }
         }
@@ -304,11 +429,25 @@ pub fn assets_load(w: Wad) -> Assets {
             light_lut[lvl * 256u64 + i] = pal[pidx]
         }
     }
+    let cmap_lut = Vec.filled(34u64 * 256u64, 4278190080u32)
+    for lvl in 0u64..34u64 {
+        for i in 0u64..256u64 {
+            let pidx = colormap[lvl * 256u64 + i].to_u64()
+            cmap_lut[lvl * 256u64 + i] = pal[pidx]
+        }
+    }
+    let pal_rev = std.Map.new<u32, u8>()
+    for i in 0u64..256u64 {
+        if !pal_rev.contains(pal[i]) { pal_rev.insert(pal[i], i.to_u8()) }
+    }
     let assets = Assets {
         pal,
         pal_raw,
         colormap,
         light_lut,
+        cmap_lut,
+        pal_lut,
+        pal_rev,
         textures: Vec.with_capacity<Texture>(128u64),
         tex_names: Vec.with_capacity<str>(128u64),
         flats: Vec.with_capacity<Flat>(64u64),

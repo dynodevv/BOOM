@@ -532,10 +532,10 @@ pub fn game_sprites(g: Game, a: Assets, m: Map, camx: f64, camy: f64) -> Vec<Spr
             mut_light = m.sectors[mo.sec.to_u64()].light_now
         }
         let mut_full = st.fullbright
+        let mut_shadow = false
         if (mo.flags & MF_SHADOW) != 0u32 {
-            // Spectres are drawn as dark silhouettes in this renderer.
-            mut_light = 0i32
-            mut_full = false
+            // Spectres/invisibility use DOOM's fuzz (shadow) column drawer.
+            mut_shadow = true
         }
         // DOOM R_ProjectSprite rotation: angle from viewer to thing, minus
         // the thing's facing angle, rounded by half a rotation sector.
@@ -545,7 +545,7 @@ pub fn game_sprites(g: Game, a: Assets, m: Map, camx: f64, camy: f64) -> Vec<Spr
         let rot = (rot0 + 1u64).to_u8()
         out.push(SpriteDraw {
             x: ftox(mo.x), y: ftox(mo.y), z: ftox(mo.z),
-            code, frame: st.frame, rot, light: mut_light, fullbright: mut_full,
+            code, frame: st.frame, rot, light: mut_light, fullbright: mut_full, shadow: mut_shadow,
         })
     }
     out
