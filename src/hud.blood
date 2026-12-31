@@ -474,18 +474,27 @@ fn draw_thermo(mut fb: Vec<u32>, a: Assets, x: i32, y: i32, width: i32, dot: i32
 }
 
 fn draw_title(mut fb: Vec<u32>, g: Game, a: Assets) {
-    let _ = draw_ui_level(mut fb, a, "TITLEPIC", 0i32, 0i32, 0u64)
-    draw_doom_menu(mut fb, g, a)
+    if g.attract_page == 1u8 {
+        let _ = draw_ui_level(mut fb, a, "CREDIT", 0i32, 0i32, 0u64)
+    } else if g.attract_page == 2u8 {
+        let _ = draw_ui_level(mut fb, a, "HELP2", 0i32, 0i32, 0u64)
+    } else {
+        let _ = draw_ui_level(mut fb, a, "TITLEPIC", 0i32, 0i32, 0u64)
+        draw_doom_menu(mut fb, g, a)
+    }
 }
 
 fn draw_help(mut fb: Vec<u32>, g: Game, a: Assets) {
-    // ReadDef1 / ReadDef2: shareware uses HELP1 then HELP2 with the skull cursor at (248,180).
+    // Shareware help pages: ordering/instructions (HELP2) first, then the
+    // keyboard/controls page (HELP1). ReadDef2 uses the skull at (298,170);
+    // ReadDef1/HELP1 uses it near the controls at (248,180).
     if g.help_page == 0u8 {
-        let _ = draw_ui_level(mut fb, a, "HELP1", 0i32, 0i32, 0u64)
-    } else {
         let _ = draw_ui_level(mut fb, a, "HELP2", 0i32, 0i32, 0u64)
+        draw_cursor(mut fb, a, 248i32, 180i32, g.tic)
+    } else {
+        let _ = draw_ui_level(mut fb, a, "HELP1", 0i32, 0i32, 0u64)
+        draw_cursor(mut fb, a, 298i32, 170i32, g.tic)
     }
-    draw_cursor(mut fb, a, 248i32, 180i32, g.tic)
 }
 
 fn clock_text(tics: i32) -> str {

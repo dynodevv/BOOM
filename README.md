@@ -84,6 +84,9 @@ Reference-verified exact in the simulation core:
   and level reload respawn, inventory carry-over between maps, E1M8 boss death and episode finale.
 - Exact vanilla single-player intermission `WI_Ticker`/stats screen, finale text screen, status-bar
   face state machine and status-bar widget layout.
+- Exact title-screen attract loop: TITLEPIC 170 tics -> DEMO1 -> CREDIT 200 tics -> DEMO2 ->
+  HELP2 200 tics -> DEMO3, with key/mouse abort back into the loop.
+- Self-referencing two-sided midtexture walls (E1M1's exit-room murals) are now traversed and drawn.
 
 Still approximate or missing (not 1:1 yet):
 
@@ -91,10 +94,12 @@ Still approximate or missing (not 1:1 yet):
   flats/textures and scroll specials are translated from `p_spec.c`, but exact visplane clipping,
   sky mapping, sprite clipping/flipping, fullbright/fixed colormaps and palette shifts are not
   pixel-identical yet.
-- Menus, automap, save/load slots, attract-demo loop, and death/respawn front-end screens are still
-  simplified relative to `m_menu.c`/`am_map.c`/`p_saveg.c`.
-- Audio: the MUS player is a from-scratch synthesizer rather than OPL2-accurate DMX playback;
-  sound effect console/pitch behavior is approximate.
+- Menus, automap, save/load slots, and death/respawn front-end screens are still simplified
+  relative to `m_menu.c`/`am_map.c`/`p_saveg.c`.
+- Audio: MUS playback now uses an OPL2 FM synthesizer with DOOM's `GENMIDI` instrument bank,
+  per-channel volume/pan/pitch-bend and percussion, and SFX use the DMX 8-channel stereo mixer with
+  DOOM's volume table and M_Random pitch perturbation. SDL audio converts via `SDL_AudioStream`.
+  Spatial SFX attenuation/panning and exact OPL2 cycle-level output are still approximate.
 - Non-shareware content and actions are implemented from source but not yet reference-tested
   against retail DOOM WADs (only shareware `DOOM1.WAD` demos/maps are covered by the harness).
 
@@ -114,9 +119,9 @@ Still approximate or missing (not 1:1 yet):
   DOOM psprite weapon rendering.
 - **HUD and screens** — status bar with DOOM patches, messages, automap, title/skill/episode menus,
   help, options, pause, death/respawn, intermission and episode ending.
-- **Audio** — Blood mixer for DMX sound effects and a from-scratch MUS parser + synthesizer for
-  `D_E1M*`, `D_INTRO`, `D_INTER` and `D_VICTOR`.
-- **Automation hooks** — headless simulation, screenshots, fixed camera, demo playback, and 24
+- **Audio** — DMX stereo 8-channel SFX mixer (pitch variation, volume lookup, old-style channel
+  stealing) and an OPL2/GENMIDI MUS player for `D_E1M*`, `D_INTRO`, `D_INTER` and `D_VICTOR`.
+- **Automation hooks** — headless simulation, screenshots, fixed camera, demo playback, and 27
   tests.
 
 | | |
@@ -169,8 +174,8 @@ runtime libraries under `.deps/sdl2/` (git-ignored):
   `LD_LIBRARY_PATH` or patch RUNPATH after linking.
 - **macOS arm64:** `BLOOD_MACOSX_SDK=<MacOSX15.5.sdk> BLOOD_CC=<clang wrapper with -fuse-ld=lld and
   -isysroot>`; `blood build boom.main --target aarch64-apple-darwin -o boom`. The binary links
-  `@rpath/SDL2.framework/Versions/A/SDL2` with rpath `@executable_path`; ship `SDL2.framework` next
-  to it.
+  `@rpath/SDL2.framework/Versions/A/SDL2` with Blood 0.0.28's allowed
+  `-Wl,-rpath,@loader_path/lib`; ship `SDL2.framework` in a `lib/` directory next to the binary.
 - **Windows x86-64:** `blood build boom.main --target x86_64-pc-windows-msvc -o boom.exe` with
   Windows SDK libs on `LIB` and headers under `.deps/winsdk/`; ship `SDL2.dll` next to it.
 
@@ -193,7 +198,7 @@ Everything except `src/sdl_shim.c` is Blood. The package has no external depende
 | `src/game.blood` | Game/player state, input model, level flow, legacy movers/specials, psprite/weapon glue |
 | `src/hud.blood` | Status bar, DOOM psprite weapon view, font, messages, automap, title/help/pause/death/intermission/victory screens |
 | `src/audio.blood` | DMX loading, voice mixer, SDL audio queue pump |
-| `src/music.blood` | MUS parsing and real-time synthesis |
+| `src/music.blood` | MUS parsing, GENMIDI loading and OPL2 FM synthesis |
 | `src/sdl.blood`, `src/sdl_shim.c` | SDL2 window/renderer/texture/input/audio bridge |
 | `src/main.blood` | WAD discovery, CLI, fixed 35 Hz game loop, headless screenshot runner |
 | `src/game_tests.blood` | WAD, map, door, pickup, weapon, explosion, boss, exit, music and audio tests |
@@ -210,7 +215,7 @@ library is organized.
 ## Tests and checks
 
 ```sh
-blood test        # 26 tests; WAD-backed tests skip automatically when no IWAD is present
+blood test        # 27 tests; WAD-backed tests skip automatically when no IWAD is present
 blood check
 blood lint        # 0 findings
 ```

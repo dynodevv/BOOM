@@ -17,7 +17,7 @@ Package {
             c_flags: ["-std=c11", "-O2"]
             lib_dirs: [".deps/sdl2/macos"]
             libs: ["SDL2"]
-            ld_flags: ["-Wl,-rpath,@executable_path"]
+            ld_flags: ["-Wl,-rpath,@loader_path/lib"]
         }
         windows: Link {
             c_sources: ["src/sdl_shim.c"]

@@ -303,7 +303,9 @@ pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam
                     if t > t_in + 0.0005 && t < best_t {
                         let u = ((l.x1 - cam.x) * rdy - (l.y1 - cam.y) * rdx) / denom
                         if u >= -0.0002 && u <= 1.0002 {
-                            let cs = line_side_for(m, li, cur)
+                            let cs0 = line_side_for(m, li, cur)
+                            let ps = point_on_side(cam.x + (t - 0.0001) * rdx, cam.y + (t - 0.0001) * rdy, l.x1, l.y1, l.dx, l.dy)
+                            let cs = if cs0 >= 0 { cs0 } else { ps.to_i32() }
                             if cs >= 0 {
                                 best_t = t
                                 best_line = li.to_i32()

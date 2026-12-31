@@ -1,5 +1,19 @@
-// MUS music parser and a small real-time wavetable/noise synthesizer.
+// SPDX-License-Identifier: GPL-2.0-only
+// BOOM - MUS playback through an OPL2 FM synthesizer and DOOM GENMIDI.
 namespace boom
+
+const OPL_CH_SLOTS: [u8; 9] = [0u8, 1u8, 2u8, 6u8, 7u8, 8u8, 12u8, 13u8, 14u8]
+const OPL_VOICE_OPS: [u8; 9] = [0u8, 1u8, 2u8, 8u8, 9u8, 10u8, 16u8, 17u8, 18u8]
+const OPL_MT: [u32; 16] = [1u32, 2u32, 4u32, 6u32, 8u32, 10u32, 12u32, 14u32, 16u32, 18u32, 20u32, 20u32, 24u32, 24u32, 30u32, 30u32]
+const OPL_KSLROM: [u8; 16] = [0u8, 32u8, 40u8, 45u8, 48u8, 51u8, 53u8, 55u8, 56u8, 58u8, 59u8, 60u8, 61u8, 62u8, 63u8, 64u8]
+const OPL_KSLSHIFT: [u8; 4] = [8u8, 1u8, 2u8, 0u8]
+const OPL_EGSTEP: [u8; 16] = [0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 1u8, 0u8, 1u8, 1u8, 1u8, 0u8]
+
+fn opl_ad_slot(off: i32) -> i32 {
+    if off < 0 || off > 21 { return -1i32 }
+    if (off & 7) >= 6 { return -1i32 }
+    (off >> 3) * 6 + (off & 7)
+}
 
 @derive(Copy)
 pub struct MusEvent {
@@ -11,15 +25,84 @@ pub struct MusEvent {
 }
 
 @derive(Copy)
-pub struct MusChan {
-    pub active: bool
+pub struct OplSlot {
+    pub phase: u32
+    pub phase_out: u16
+    pub out: i32
+    pub prout: i32
+    pub fbmod: i32
+    pub eg_rout: i32
+    pub eg_out: i32
+    pub eg_gen: u8
+    pub key: bool
+    pub pg_reset: bool
+    pub am: u8
+    pub vib: u8
+    pub egt: u8
+    pub ksr: u8
+    pub mult: u8
+    pub ksl: u8
+    pub tl: u8
+    pub ar: u8
+    pub dr: u8
+    pub sl: u8
+    pub rr: u8
+    pub wf: u8
+}
+
+fn opl_slot_blank() -> OplSlot {
+    OplSlot { phase: 0u32, phase_out: 0u16, out: 0i32, prout: 0i32, fbmod: 0i32,
+        eg_rout: 0x1ffi32, eg_out: 0x1ffi32, eg_gen: 3u8, key: false, pg_reset: false,
+        am: 0u8, vib: 0u8, egt: 0u8, ksr: 0u8, mult: 0u8, ksl: 0u8, tl: 0u8,
+        ar: 0u8, dr: 0u8, sl: 0u8, rr: 0u8, wf: 0u8 }
+}
+
+@derive(Copy)
+pub struct OplChipChan {
+    pub fnum: u16
+    pub block: u8
+    pub ksv: u8
+    pub fb: u8
+    pub con: u8
+}
+
+fn opl_chip_blank() -> OplChipChan {
+    OplChipChan { fnum: 0u16, block: 0u8, ksv: 0u8, fb: 0u8, con: 0u8 }
+}
+
+@derive(Copy)
+pub struct OplVoice {
+    pub hw: u8
+    pub channel: i32
+    pub key: u16
     pub note: u8
-    pub freq: f64
-    pub vol: f64
-    pub env: f64
-    pub phase: f64
-    pub wave: u8
-    pub perc: bool
+    pub freq: u16
+    pub note_vol: u8
+    pub car_vol: u8
+    pub mod_vol: u8
+    pub priority: i32
+    pub instr: i32
+    pub instr_voice: u8
+    pub pan: u8
+}
+
+fn opl_voice_blank(hw: u8) -> OplVoice {
+    OplVoice { hw, channel: -1i32, key: 0u16, note: 0u8, freq: 0u16,
+        note_vol: 0u8, car_vol: 0x3fu8, mod_vol: 0x3fu8, priority: 0i32,
+        instr: -1i32, instr_voice: 0u8, pan: 0u8 }
+}
+
+@derive(Copy)
+pub struct OplChannel {
+    pub instr: u8
+    pub volume: u8
+    pub volume_base: u8
+    pub bend: i32
+    pub pan: u8
+}
+
+fn opl_channel_blank() -> OplChannel {
+    OplChannel { instr: 0u8, volume: 0u8, volume_base: 100u8, bend: 0i32, pan: 0u8 }
 }
 
 pub struct MusicPlayer {
@@ -28,27 +111,122 @@ pub struct MusicPlayer {
     pub pos: u64
     pub elapsed: u64
     pub total: u64
-    pub chans: Vec<MusChan>
-    pub noise: u32
-    pub freqs: Vec<f64>
     pub last_played: str
+    pub genmidi: Vec<u8>
+    pub logsin: Vec<u16>
+    pub exprom: Vec<u16>
+    pub slots: Vec<OplSlot>
+    pub chips: Vec<OplChipChan>
+    pub voices: Vec<OplVoice>
+    pub free_voices: Vec<i32>
+    pub alloced: Vec<i32>
+    pub channels: Vec<OplChannel>
+    pub cur_music_volume: i32
+    pub start_music_volume: i32
+    pub tremolo: i32
+    pub tremolo_pos: i32
+    pub tremolo_shift: u8
+    pub tremolo_dirty: bool
+    pub vibpos: u8
+    pub vibshift: u8
+    pub timer: u32
+    pub eg_timer: u64
+    pub eg_timer_rem: bool
+    pub eg_state: u8
+    pub eg_add: u8
+    pub eg_timer_lo: u8
+    pub nts: u8
+    pub rate_ratio: u32
+    pub sample_cnt: i32
+    pub old_sample: i32
+    pub new_sample: i32
+    pub dc_x: f64
+    pub dc_y: f64
 }
 
-pub fn music_new() -> MusicPlayer {
-    let freqs = Vec.with_capacity<f64>(128u64)
-    let f = 8.175798915643707f64
-    for _ in 0i32..128i32 {
-        freqs.push(f)
-        f *= 1.0594630943592953f64
+pub fn music_new(w: Wad) -> MusicPlayer {
+    let genmidi = Vec.with_capacity<u8>(11908u64)
+    let gi = wad_find(w, "GENMIDI")
+    if gi >= 0 {
+        let l = w.lumps[gi.to_u64()]
+        let k: u64 = 0
+        let off = l.off.to_u64()
+        let sz = l.size.to_u64()
+        while k < sz { genmidi.push(w.data[off + k]); k += 1u64 }
     }
-    let chans = Vec.with_capacity<MusChan>(16u64)
-    for _ in 0i32..16i32 {
-        chans.push(MusChan { active: false, note: 0u8, freq: 0.0, vol: 0.0, env: 0.0, phase: 0.0, wave: 0u8, perc: false })
+    let logsin = Vec.with_capacity<u16>(256u64)
+    let exprom = Vec.with_capacity<u16>(256u64)
+    let i: u64 = 0
+    while i < 256u64 {
+        let x = (i.to_f64() + 0.5) * 3.141592653589793 / 512.0
+        let lv = -std.f64.log2(std.f64.sin(x)) * 256.0
+        logsin.push(lv.round().to_u16())
+        let ev = 2048.0 * std.f64.exp2((255.0 - i.to_f64()) / 256.0)
+        exprom.push(ev.round().to_u16())
+        i += 1u64
+    }
+    let slots = Vec.with_capacity<OplSlot>(18u64)
+    let j: u64 = 0
+    while j < 18u64 { slots.push(opl_slot_blank()); j += 1u64 }
+    let chips = Vec.with_capacity<OplChipChan>(9u64)
+    j = 0
+    while j < 9u64 { chips.push(opl_chip_blank()); j += 1u64 }
+    let voices = Vec.with_capacity<OplVoice>(9u64)
+    let free_voices = Vec.with_capacity<i32>(9u64)
+    j = 0
+    while j < 9u64 {
+        voices.push(opl_voice_blank(j.to_u8()))
+        free_voices.push(j.to_i32())
+        j += 1u64
+    }
+    let channels = Vec.with_capacity<OplChannel>(16u64)
+    j = 0
+    while j < 16u64 {
+        let c = opl_channel_blank()
+        c.instr = 0u8; c.volume = 64u8; c.volume_base = 100u8
+        c.bend = 0i32; c.pan = 0x30u8
+        channels.push(c)
+        j += 1u64
     }
     MusicPlayer {
-        active: false, events: Vec.with_capacity<MusEvent>(256u64), pos: 0u64, elapsed: 0u64, total: 0u64,
-        chans, noise: 2463534242u32, freqs, last_played: "",
+        active: false, events: Vec.with_capacity<MusEvent>(256u64), pos: 0u64,
+        elapsed: 0u64, total: 0u64, last_played: "",
+        genmidi, logsin, exprom, slots, chips, voices, free_voices,
+        alloced: Vec.with_capacity<i32>(9u64), channels,
+        cur_music_volume: 64i32, start_music_volume: 64i32,
+        tremolo: 0i32, tremolo_pos: 0i32, tremolo_shift: 4u8, tremolo_dirty: false,
+        vibpos: 0u8, vibshift: 1u8, timer: 0u32, eg_timer: 0u64,
+        eg_timer_rem: false, eg_state: 0u8, eg_add: 0u8, eg_timer_lo: 0u8,
+        nts: 0u8, rate_ratio: (11025u32 * 1024u32) / 49716u32,
+        sample_cnt: 0i32, old_sample: 0i32, new_sample: 0i32,
+        dc_x: 0.0, dc_y: 0.0,
     }
+}
+
+fn opl_reset(mut mp: MusicPlayer) {
+    let i: u64 = 0
+    while i < 18u64 { mp.slots[i] = opl_slot_blank(); i += 1u64 }
+    i = 0
+    while i < 9u64 {
+        mp.chips[i] = opl_chip_blank()
+        mp.voices[i] = opl_voice_blank(i.to_u8())
+        mp.free_voices[i] = i.to_i32()
+        i += 1u64
+    }
+    mp.alloced.clear()
+    i = 0
+    while i < 16u64 {
+        let c = opl_channel_blank()
+        c.instr = 0u8; c.volume = mp.cur_music_volume.to_u8()
+        c.volume_base = 100u8; c.bend = 0i32; c.pan = 0x30u8
+        mp.channels[i] = c
+        i += 1u64
+    }
+    mp.tremolo = 0i32; mp.tremolo_pos = 0i32; mp.tremolo_shift = 4u8
+    mp.tremolo_dirty = false; mp.vibpos = 0u8; mp.vibshift = 1u8
+    mp.timer = 0u32; mp.eg_timer = 0u64; mp.eg_timer_rem = false
+    mp.eg_state = 0u8; mp.eg_add = 0u8; mp.eg_timer_lo = 0u8; mp.nts = 0u8
+    mp.sample_cnt = 0i32; mp.old_sample = 0i32; mp.new_sample = 0i32
 }
 
 fn mus_is_magic(data: [u8], off: u64) -> bool {
@@ -59,11 +237,7 @@ fn music_parse(w: Wad, name: str, mut mp: MusicPlayer) {
     mp.events.clear()
     mp.active = false
     mp.pos = 0u64; mp.elapsed = 0u64; mp.total = 0u64
-    let ci: u64 = 0
-    while ci < mp.chans.len() {
-        mp.chans[ci].active = false
-        ci += 1u64
-    }
+    opl_reset(mut mp)
     let li = wad_find(w, name)
     if li < 0 { return }
     let lump = w.lumps[li.to_u64()]
@@ -73,66 +247,80 @@ fn music_parse(w: Wad, name: str, mut mp: MusicPlayer) {
     if !mus_is_magic(w.data, off) { return }
     let scorelen = rd_u16(w.data, off + 4u64).to_u64()
     let scorestart = rd_u16(w.data, off + 6u64).to_u64()
-    let p = off + scorestart
-    let end = p + scorelen
-    if end > off + size { end = off + size }
-    let tick: u64 = 0
-    let guard: u32 = 0u32
-    while p < end && guard < 40000u32 {
+    let p0 = off + scorestart
+    let mut_p = p0
+    let mut_end = p0 + scorelen
+    if mut_end > off + size { mut_end = off + size }
+    let tick = 0u64
+    let end_tick = 0u64
+    let ended = false
+    let cvel = Vec.with_capacity<u8>(16u64)
+    let cv: u64 = 0u64
+    while cv < 16u64 { cvel.push(127u8); cv += 1u64 }
+    let guard = 0u32
+    while mut_p < mut_end && !ended && guard < 40000u32 {
         guard += 1u32
-        let b = w.data[p]
-        p += 1
+        let b = w.data[mut_p]
+        mut_p += 1u64
         let typ = (b & 112u8) >> 4u8
         let chan = b & 15u8
         let last = (b & 128u8) != 0u8
-        let kind = 3u8
-        let a: u8 = 0u8
-        let bv: u8 = 0u8
+        let mut_kind = 0u8
+        let mut_a = 0u8
+        let mut_bv = 0u8
         if typ == 0u8 {
-            if p >= end { break }
-            a = w.data[p] & 127u8
-            p += 1
-            kind = 0u8
+            if mut_p >= mut_end { break }
+            mut_a = w.data[mut_p] & 127u8
+            mut_p += 1u64
+            mut_kind = 0u8
         } else if typ == 1u8 {
-            if p >= end { break }
-            a = w.data[p]
-            p += 1
-            kind = 1u8
-            if (a & 128u8) != 0u8 {
-                a = a & 127u8
-                if p >= end { break }
-                bv = w.data[p] & 127u8
-                p += 1
+            if mut_p >= mut_end { break }
+            mut_a = w.data[mut_p]
+            mut_p += 1u64
+            mut_kind = 1u8
+            if (mut_a & 128u8) != 0u8 {
+                mut_a = mut_a & 127u8
+                if mut_p >= mut_end { break }
+                mut_bv = w.data[mut_p] & 127u8
+                mut_p += 1u64
+                cvel[chan.to_u64()] = mut_bv
             } else {
-                bv = 100u8
+                mut_bv = cvel[chan.to_u64()]
             }
         } else if typ == 2u8 {
-            if p >= end { break }
-            p += 1
+            if mut_p >= mut_end { break }
+            mut_a = w.data[mut_p]
+            mut_p += 1u64
+            mut_kind = 2u8
         } else if typ == 3u8 {
-            if p >= end { break }
-            p += 1
+            if mut_p >= mut_end { break }
+            mut_a = w.data[mut_p]
+            mut_p += 1u64
+            mut_kind = 3u8
         } else if typ == 4u8 {
-            if p + 1 >= end { break }
-            a = w.data[p]
-            bv = w.data[p + 1]
-            p += 2
-            kind = 2u8
-        } else if typ == 6u8 {
+            if mut_p + 1u64 >= mut_end { break }
+            mut_a = w.data[mut_p]
+            mut_bv = w.data[mut_p + 1u64]
+            mut_p += 2u64
+            mut_kind = 4u8
+        }
+        if typ == 6u8 {
+            end_tick = tick
+            ended = true
             break
         }
-        if kind == 0u8 || kind == 1u8 || (kind == 2u8 && a == 2u8) {
+        if mut_kind <= 4u8 {
             let at = (tick * 11025u64) / 140u64
-            mp.events.push(MusEvent { at, kind, chan, a, b: bv })
+            mp.events.push(MusEvent { at, kind: mut_kind, chan, a: mut_a, b: mut_bv })
         }
         if last {
-            let delta: u64 = 0
+            let delta = 0u64
             let done = false
-            let dguard: u32 = 0u32
-            while p < end && !done && dguard < 8u32 {
-                dguard += 1u32
-                let d = w.data[p]
-                p += 1
+            let dg = 0u32
+            while mut_p < mut_end && !done && dg < 8u32 {
+                dg += 1u32
+                let d = w.data[mut_p]
+                mut_p += 1u64
                 delta = delta * 128u64 + (d & 127u8).to_u64()
                 if (d & 128u8) == 0u8 { done = true }
             }
@@ -140,11 +328,17 @@ fn music_parse(w: Wad, name: str, mut mp: MusicPlayer) {
         }
     }
     if mp.events.len() == 0u64 { return }
-    let last_at = mp.events[mp.events.len() - 1u64].at
-    mp.total = last_at + 22050u64
-    if mp.total < 11025u64 * 4u64 { mp.total = 11025u64 * 4u64 }
+    let total = 0u64
+    if ended {
+        total = (end_tick * 11025u64) / 140u64 + 55u64
+    } else {
+        total = mp.events[mp.events.len() - 1u64].at + 22050u64
+    }
+    if total < 11025u64 { total = 11025u64 }
+    mp.total = total
     mp.active = true
     mp.last_played = name.clone()
+    mp.start_music_volume = mp.cur_music_volume
 }
 
 pub fn music_start(mut snd: SoundBank, w: Wad, name: str) {
@@ -152,123 +346,669 @@ pub fn music_start(mut snd: SoundBank, w: Wad, name: str) {
     music_parse(w, name, mut snd.music)
 }
 
-priv fn music_stop(mut snd: SoundBank) {
+pub fn music_stop(mut snd: SoundBank) {
     snd.music.active = false
     snd.music.last_played = ""
-    let i: u64 = 0
-    while i < snd.music.chans.len() {
-        snd.music.chans[i].active = false
-        i += 1u64
+    opl_reset(mut snd.music)
+}
+
+fn gm_u8(mp: MusicPlayer, instr: i32, off: i32) -> u8 {
+    let idx = 8i64 + instr.to_i64() * 36i64 + off.to_i64()
+    if idx < 0i64 || idx.to_u64() >= mp.genmidi.len() { return 0u8 }
+    mp.genmidi[idx.to_u64()]
+}
+
+fn gm_i16(mp: MusicPlayer, instr: i32, off: i32) -> i32 {
+    let b0 = gm_u8(mp, instr, off).to_i32()
+    let b1 = gm_u8(mp, instr, off + 1i32).to_i32()
+    let v = b0 | (b1 << 8i32)
+    if v >= 32768i32 { v - 65536i32 } else { v }
+}
+
+fn opl_write(mut mp: MusicPlayer, reg: i32, val: u8) {
+    if reg >= 0x20i32 && reg <= 0x35i32 {
+        let si = opl_ad_slot(reg & 0x1fi32)
+        if si >= 0i32 {
+            let s = mp.slots[si.to_u64()]
+            s.am = if (val & 128u8) != 0u8 { 1u8 } else { 0u8 }
+            s.vib = (val >> 6u8) & 1u8
+            s.egt = (val >> 5u8) & 1u8
+            s.ksr = (val >> 4u8) & 1u8
+            s.mult = val & 15u8
+            mp.slots[si.to_u64()] = s
+        }
+    } else if reg >= 0x40i32 && reg <= 0x55i32 {
+        let si = opl_ad_slot(reg & 0x1fi32)
+        if si >= 0i32 {
+            let s = mp.slots[si.to_u64()]
+            s.ksl = (val >> 6u8) & 3u8
+            s.tl = val & 63u8
+            mp.slots[si.to_u64()] = s
+        }
+    } else if reg >= 0x60i32 && reg <= 0x75i32 {
+        let si = opl_ad_slot(reg & 0x1fi32)
+        if si >= 0i32 {
+            let s = mp.slots[si.to_u64()]
+            s.ar = (val >> 4u8) & 15u8
+            s.dr = val & 15u8
+            mp.slots[si.to_u64()] = s
+        }
+    } else if reg >= 0x80i32 && reg <= 0x95i32 {
+        let si = opl_ad_slot(reg & 0x1fi32)
+        if si >= 0i32 {
+            let s = mp.slots[si.to_u64()]
+            let sl0 = (val >> 4u8) & 15u8
+            s.sl = if sl0 == 15u8 { 31u8 } else { sl0 }
+            s.rr = val & 15u8
+            mp.slots[si.to_u64()] = s
+        }
+    } else if reg >= 0xe0i32 && reg <= 0xf5i32 {
+        let si = opl_ad_slot(reg & 0x1fi32)
+        if si >= 0i32 {
+            let s = mp.slots[si.to_u64()]
+            s.wf = val & 3u8
+            mp.slots[si.to_u64()] = s
+        }
+    } else if reg >= 0xa0i32 && reg <= 0xa8i32 {
+        let ch = reg & 15i32
+        if ch >= 0i32 && ch < 9i32 {
+            let c = mp.chips[ch.to_u64()]
+            c.fnum = (c.fnum & 0x300u16) | val.to_u16()
+            c.ksv = (c.block << 1u8) | ((c.fnum >> 9u16) & 1u16).to_u8()
+            mp.chips[ch.to_u64()] = c
+        }
+    } else if reg >= 0xb0i32 && reg <= 0xb8i32 {
+        let ch = reg & 15i32
+        if ch >= 0i32 && ch < 9i32 {
+            let c = mp.chips[ch.to_u64()]
+            c.fnum = (c.fnum & 0xffu16) | ((val & 3u8).to_u16() << 8u16)
+            c.block = (val >> 2u8) & 7u8
+            c.ksv = (c.block << 1u8) | ((c.fnum >> (9u16 - 0u16)) & 1u16).to_u8()
+            mp.chips[ch.to_u64()] = c
+            let base = OPL_CH_SLOTS[ch.to_u64()].to_u64()
+            let kon = (val & 32u8) != 0u8
+            let s0 = mp.slots[base]; s0.key = kon; mp.slots[base] = s0
+            let s1 = mp.slots[base + 3u64]; s1.key = kon; mp.slots[base + 3u64] = s1
+        }
+    } else if reg >= 0xc0i32 && reg <= 0xc8i32 {
+        let ch = reg & 15i32
+        if ch >= 0i32 && ch < 9i32 {
+            let c = mp.chips[ch.to_u64()]
+            c.fb = (val >> 1u8) & 7u8
+            c.con = val & 1u8
+            mp.chips[ch.to_u64()] = c
+        }
+    } else if reg == 0xbdi32 {
+        let ts = (((val >> 7u8) ^ 1u8) << 1u8) + 2u8
+        let vs = ((val >> 6u8) & 1u8) ^ 1u8
+        if mp.tremolo_shift != ts { mp.tremolo_shift = ts; mp.tremolo_dirty = true }
+        mp.vibshift = vs
     }
 }
 
-fn music_apply(mut mp: MusicPlayer, ev: MusEvent) {
-    let ci = ev.chan.to_u64()
-    if ci >= 16u64 { return }
-    if ev.kind == 1u8 {
-        let c = mp.chans[ci]
-        c.active = true
-        c.note = ev.a
-        let nt = ev.a.to_u64()
-        c.freq = if nt < 128u64 { mp.freqs[nt] } else { 440.0 }
-        c.vol = ev.b.to_f64() / 127.0
-        c.env = 0.0
-        c.phase = 0.0
-        c.perc = ev.chan == 15u8
-        if c.perc {
-            c.wave = 5u8
-            c.env = 1.0
+const OPL_POW2: [i32; 16] = [1i32, 2i32, 4i32, 8i32, 16i32, 32i32, 64i32, 128i32, 256i32, 512i32, 1024i32, 2048i32, 4096i32, 8192i32, 16384i32, 32768i32]
+
+fn sar_i32(v: i32, n: i32) -> i32 {
+    let x = v
+    let c = 0i32
+    while c < n { x = x >> 1; c += 1i32 }
+    x
+}
+
+fn shr_i32(v: i32, n: i32) -> i32 {
+    let x = v
+    let c = 0i32
+    while c < n { x = x >> 1; c += 1i32 }
+    x
+}
+
+fn opl_wave(mp: MusicPlayer, wf: u8, p: i32) -> u16 {
+    let pp = p & 1023i32
+    let lo = pp & 255i32
+    let c2 = if (pp & 256i32) != 0i32 {
+        mp.logsin[(lo ^ 255i32).to_u64()]
+    } else {
+        mp.logsin[lo.to_u64()]
+    }
+    let c6 = if (pp & 512i32) != 0i32 { 0x8000u16 } else { 0u16 }
+    if wf == 0u8 { return c6 | c2 }
+    if wf == 1u8 { if c6 != 0u16 { return 0x1000u16 } else { return c2 } }
+    if wf == 2u8 { return c2 }
+    if (pp & 256i32) != 0i32 { 0x1000u16 } else { mp.logsin[lo.to_u64()] }
+}
+
+fn opl_gen_slot(mut mp: MusicPlayer, si: u64, mod_in: i32) -> i32 {
+    let s = mp.slots[si]
+    let ph = (s.phase_out.to_i32() + mod_in) & 1023i32
+    let wfv = opl_wave(mp, s.wf, ph)
+    let neg = (wfv & 0x8000u16) != 0u16
+    let mut_level = (wfv & 0x7fffu16).to_i32() + (s.eg_out * 8i32)
+    let lv = if mut_level > 0x1fffi32 { 0x1fffi32 } else if mut_level < 0i32 { 0i32 } else { mut_level }
+    let ev0 = mp.exprom[(lv & 255i32).to_u64()].to_i32()
+    let ev = shr_i32(ev0, lv >> 8i32)
+    let out = if neg { -ev - 1i32 } else { ev }
+    let ns = mp.slots[si]
+    ns.out = out
+    mp.slots[si] = ns
+    out
+}
+
+fn opl_env_calc(mut mp: MusicPlayer, si: u64) {
+    let s = mp.slots[si]
+    let ch0 = si.to_i32()
+    let ch = if ch0 < 6i32 { ch0 % 3i32 } else if ch0 < 12i32 { 3i32 + ((ch0 - 6i32) % 3i32) } else { 6i32 + ((ch0 - 12i32) % 3i32) }
+    let chip = mp.chips[ch.to_u64()]
+    let fnum = chip.fnum.to_i32()
+    let block = chip.block.to_i32()
+    let ksl0 = (OPL_KSLROM[(fnum >> 6i32).to_u64()].to_i32() * 4i32) - ((8i32 - block) * 32i32)
+    let ksl = if ksl0 < 0i32 { 0i32 } else { ksl0 }
+    let tl_ksl = (s.tl.to_i32() * 4i32) + shr_i32(ksl, OPL_KSLSHIFT[(s.ksl & 3u8).to_u64()].to_i32())
+    let trem = if s.am != 0u8 { mp.tremolo } else { 0i32 }
+    let eg_out = s.eg_rout + tl_ksl + trem
+    let reset = s.key && s.eg_gen == 3u8
+    let reg_rate = if reset { s.ar.to_i32() } else if s.eg_gen == 0u8 { s.ar.to_i32() } else if s.eg_gen == 1u8 { s.dr.to_i32() } else if s.eg_gen == 2u8 { if s.egt != 0u8 { 0i32 } else { s.rr.to_i32() } } else { s.rr.to_i32() }
+    let eg_ks = if s.ksr == 0u8 { shr_i32(chip.ksv.to_i32(), 2i32) } else { chip.ksv.to_i32() }
+    let rate = eg_ks + reg_rate * 4i32
+    let rate_hi0 = rate >> 2i32
+    let rate_hi = if rate_hi0 > 15i32 { 15i32 } else { rate_hi0 }
+    let rate_lo = rate & 3i32
+    let eg_shift = rate_hi + mp.eg_add.to_i32()
+    let shift = 0i32
+    if reg_rate != 0i32 {
+        if rate_hi < 12i32 {
+            if mp.eg_state != 0u8 {
+                if eg_shift == 12i32 { shift = 1i32 }
+                else if eg_shift == 13i32 { shift = (rate_lo >> 1i32) & 1i32 }
+                else if eg_shift == 14i32 { shift = rate_lo & 1i32 }
+            }
         } else {
-            // Assign timbres that give bass, lead and chords distinct colour.
-            let m = ev.chan % 6u8
-            if m == 0u8 { c.wave = 4u8 }
-            else if m == 1u8 { c.wave = 0u8 }
-            else if m == 2u8 { c.wave = 1u8 }
-            else if m == 3u8 { c.wave = 2u8 }
-            else if m == 4u8 { c.wave = 0u8 }
-            else { c.wave = 1u8 }
+            shift = (rate_hi & 3i32) + OPL_EGSTEP[(rate_lo * 4i32 + mp.eg_timer_lo.to_i32()).to_u64()].to_i32()
+            if (shift & 4i32) != 0i32 { shift = 3i32 }
+            if shift == 0i32 { shift = if mp.eg_state != 0u8 { 1i32 } else { 0i32 } }
         }
-        mp.chans[ci] = c
-    } else if ev.kind == 0u8 {
-        let c = mp.chans[ci]
-        if c.active && c.note == ev.a {
-            // Quick release via volume target; retire on next note.
-            c.vol = c.vol * 0.35
-            if c.vol < 0.03 { c.active = false }
-            mp.chans[ci] = c
+    }
+    let eg_off = (s.eg_rout & 0x1f8i32) == 0x1f8i32
+    let rout0 = s.eg_rout
+    if reset && rate_hi == 15i32 { rout0 = 0i32 }
+    let rout1 = if s.eg_gen != 0u8 && !reset && eg_off { 0x1ffi32 } else { rout0 }
+    let inc = 0i32
+    let gen = s.eg_gen
+    if gen == 0u8 {
+        if rout1 == 0i32 { s.eg_gen = 1u8 }
+        else if s.key && shift > 0i32 && rate_hi != 15i32 {
+            inc = sar_i32(-(rout1 + 1i32), 4i32 - shift)
         }
-    } else if ev.kind == 2u8 && ev.a == 2u8 {
-        let c = mp.chans[ci]
-        let v = ev.b.to_f64() / 127.0
-        if !c.perc { c.vol = v }
-        mp.chans[ci] = c
+    } else if gen == 1u8 {
+        if (rout1 >> 4i32) == s.sl.to_i32() { s.eg_gen = 2u8 }
+        else if !eg_off && !reset && shift > 0i32 { inc = OPL_POW2[(shift - 1i32).to_u64()] }
+    } else {
+        if !eg_off && !reset && shift > 0i32 { inc = OPL_POW2[(shift - 1i32).to_u64()] }
+    }
+    s.eg_rout = (rout1 + inc) & 0x1ffi32
+    if reset { s.eg_gen = 0u8 }
+    if !s.key { s.eg_gen = 3u8 }
+    s.eg_out = eg_out
+    s.pg_reset = reset
+    mp.slots[si] = s
+}
+
+fn opl_phase_slot(mut mp: MusicPlayer, si: u64, ch: i32) {
+    let s = mp.slots[si]
+    s.phase_out = ((s.phase >> 9u32) & 0x3ffu32).to_u16()
+    let chip = mp.chips[ch.to_u64()]
+    let mut_fnum = chip.fnum.to_i32()
+    if s.vib != 0u8 {
+        let range0 = (mut_fnum >> 7i32) & 7i32
+        let rr = if (mp.vibpos & 3u8) == 0u8 { 0i32 } else if (mp.vibpos & 1u8) != 0u8 { range0 >> 1i32 } else { range0 }
+        let rr2 = if mp.vibshift != 0u8 { rr >> 1i32 } else { rr }
+        if (mp.vibpos & 4u8) != 0u8 { mut_fnum += -rr2 } else { mut_fnum += rr2 }
+    }
+    if mut_fnum < 0i32 { mut_fnum = 0i32 }
+    let blk = OPL_POW2[(chip.block & 7u8).to_u64()]
+    let base = (mut_fnum * blk) >> 1i32
+    let mt = OPL_MT[(s.mult & 15u8).to_u64()].to_i32()
+    let inc = (base * mt) >> 1i32
+    if s.pg_reset { s.phase = 0u32 }
+    s.phase = s.phase + inc.to_u32()
+    mp.slots[si] = s
+}
+
+fn opl_tick(mut mp: MusicPlayer) -> i32 {
+    let mix = 0i32
+    let ch = 0i32
+    while ch < 9i32 {
+        let base = OPL_CH_SLOTS[ch.to_u64()].to_u64()
+        let mi = base
+        let ci = base + 3u64
+        opl_env_calc(mut mp, mi)
+        opl_env_calc(mut mp, ci)
+        opl_phase_slot(mut mp, mi, ch)
+        let sm = mp.slots[mi]
+        let mout = opl_gen_slot(mut mp, mi, sm.fbmod)
+        let chip = mp.chips[ch.to_u64()]
+        let ns = mp.slots[mi]
+        if chip.fb != 0u8 {
+            ns.fbmod = sar_i32(mp.slots[mi].prout + mout, 9i32 - chip.fb.to_i32())
+        } else {
+            ns.fbmod = 0i32
+        }
+        ns.prout = mout
+        mp.slots[mi] = ns
+        opl_phase_slot(mut mp, ci, ch)
+        let cin = if chip.con == 0u8 { mout } else { 0i32 }
+        let cout = opl_gen_slot(mut mp, ci, cin)
+        if chip.con == 0u8 { mix = mix + cout } else { mix = mix + mout + cout }
+        ch += 1i32
+    }
+    let clipped = if mix > 32767i32 { 32767i32 } else if mix < -32768i32 { -32768i32 } else { mix }
+    if (mp.timer & 63u32) == 63u32 {
+        mp.tremolo_pos += 1i32
+        if mp.tremolo_pos == 210i32 { mp.tremolo_pos = 0i32 }
+        mp.tremolo_dirty = true
+    }
+    if mp.tremolo_dirty {
+        let ts = mp.tremolo_shift.to_i32()
+        if mp.tremolo_pos < 105i32 {
+            mp.tremolo = shr_i32(mp.tremolo_pos, ts)
+        } else {
+            mp.tremolo = shr_i32(210i32 - mp.tremolo_pos, ts)
+        }
+        mp.tremolo_dirty = false
+    }
+    if (mp.timer & 1023u32) == 1023u32 { mp.vibpos = (mp.vibpos + 1u8) & 7u8 }
+    mp.timer += 1u32
+    if mp.eg_state != 0u8 {
+        let tl = (mp.eg_timer & 0x1fffu64).to_u32()
+        if tl == 0u32 { mp.eg_add = 0u8 } else {
+            let sh = 0u32
+            let t2 = tl
+            while (t2 & 1u32) == 0u32 { sh += 1u32; t2 = t2 >> 1u32 }
+            mp.eg_add = (sh + 1u32).to_u8()
+        }
+        mp.eg_timer_lo = (mp.eg_timer & 3u64).to_u8()
+    }
+    if mp.eg_timer_rem || mp.eg_state != 0u8 {
+        if mp.eg_timer == 0xfffffffffu64 {
+            mp.eg_timer = 0u64
+            mp.eg_timer_rem = true
+        } else {
+            mp.eg_timer += 1u64
+            mp.eg_timer_rem = false
+        }
+    }
+    mp.eg_state = mp.eg_state ^ 1u8
+    clipped
+}
+
+fn opl_next_sample(mut mp: MusicPlayer) -> i32 {
+    let ratio = mp.rate_ratio.to_i32()
+    if ratio <= 0i32 { return 0i32 }
+    while mp.sample_cnt >= ratio {
+        mp.old_sample = mp.new_sample
+        mp.new_sample = opl_tick(mut mp)
+        mp.sample_cnt -= ratio
+    }
+    let s = (mp.old_sample * (ratio - mp.sample_cnt) + mp.new_sample * mp.sample_cnt) / ratio
+    mp.sample_cnt += 1024i32
+    s
+}
+
+fn opl_load_operator(mut mp: MusicPlayer, op_off: i32, instr: i32, iv: u8, carrier: bool, max_level: bool) -> i32 {
+    let base = 4i32 + iv.to_i32() * 16i32 + (if carrier { 7i32 } else { 0i32 })
+    let tr = gm_u8(mp, instr, base)
+    let at = gm_u8(mp, instr, base + 1i32)
+    let su = gm_u8(mp, instr, base + 2i32)
+    let wf = gm_u8(mp, instr, base + 3i32)
+    let sc = gm_u8(mp, instr, base + 4i32)
+    let lv = gm_u8(mp, instr, base + 5i32)
+    let level = if max_level { sc | 0x3fu8 } else { sc | lv }
+    opl_write(mut mp, 0x40i32 + op_off, level)
+    opl_write(mut mp, 0x20i32 + op_off, tr)
+    opl_write(mut mp, 0x60i32 + op_off, at)
+    opl_write(mut mp, 0x80i32 + op_off, su)
+    opl_write(mut mp, 0xe0i32 + op_off, wf)
+    level.to_i32()
+}
+
+fn set_voice_instrument(mut mp: MusicPlayer, hw: u64, instr: i32, iv: u8) {
+    let v0 = mp.voices[hw]
+    if v0.instr == instr && v0.instr_voice == iv { return }
+    let op1 = OPL_VOICE_OPS[hw].to_i32()
+    let op2 = op1 + 3i32
+    let fbpos = 4i32 + iv.to_i32() * 16i32 + 6i32
+    let fb = gm_u8(mp, instr, fbpos)
+    let modulating = (fb & 1u8) == 0u8
+    let car_vol = opl_load_operator(mut mp, op2, instr, iv, true, true)
+    let mod_vol = opl_load_operator(mut mp, op1, instr, iv, false, !modulating)
+    let v = mp.voices[hw]
+    v.instr = instr; v.instr_voice = iv
+    v.car_vol = car_vol.to_u8(); v.mod_vol = mod_vol.to_u8()
+    opl_write(mut mp, 0xc0i32 + hw.to_i32(), fb | v.pan)
+    let catk = gm_u8(mp, instr, 4i32 + iv.to_i32() * 16i32 + 8i32)
+    let csus = gm_u8(mp, instr, 4i32 + iv.to_i32() * 16i32 + 9i32)
+    v.priority = (15i32 - (catk >> 4u8).to_i32()) + (15i32 - (csus & 15u8).to_i32())
+    mp.voices[hw] = v
+}
+
+fn set_voice_volume(mut mp: MusicPlayer, hw: u64, volume: u8) {
+    let v = mp.voices[hw]
+    v.note_vol = volume
+    let ch = mp.channels[v.channel.to_u64()]
+    let midi_vol = 2i32 * (OPL_VOLUME_MAP[ch.volume.to_u64()].to_i32() + 1i32)
+    let full = (OPL_VOLUME_MAP[volume.to_u64()].to_i32() * midi_vol) >> 9i32
+    let car_vol0 = 63i32 - full
+    let car_vol = if car_vol0 < 0i32 { 0i32 } else if car_vol0 > 63i32 { 63i32 } else { car_vol0 }
+    if car_vol != (v.car_vol & 0x3fu8).to_i32() {
+        v.car_vol = (car_vol | (v.car_vol & 0xc0u8).to_i32()).to_u8()
+        let op1 = OPL_VOICE_OPS[hw].to_i32()
+        let op2 = op1 + 3i32
+        opl_write(mut mp, 0x40i32 + op2, v.car_vol)
+        let base = 4i32 + v.instr_voice.to_i32() * 16i32
+        let fb = gm_u8(mp, v.instr, base + 6i32)
+        let mod_level = gm_u8(mp, v.instr, base + 5i32).to_i32()
+        let mod_scale = gm_u8(mp, v.instr, base + 4i32)
+        if (fb & 1u8) != 0u8 && mod_level != 0x3f {
+            let mut_mv = mod_level
+            if mut_mv < car_vol { mut_mv = car_vol }
+            let mv = (mut_mv | (v.mod_vol & 0xc0u8).to_i32()).to_u8()
+            if mv != v.mod_vol {
+                v.mod_vol = mv
+                opl_write(mut mp, 0x40i32 + op1, (mut_mv | (mod_scale & 0xc0u8).to_i32()).to_u8())
+            }
+        }
+    }
+    mp.voices[hw] = v
+}
+
+fn update_voice_freq(mut mp: MusicPlayer, hw: u64) {
+    let v = mp.voices[hw]
+    let instr = v.instr
+    let iv = v.instr_voice
+    let base = 4i32 + iv.to_i32() * 16i32
+    let flags = gm_u8(mp, instr, 0).to_i32() | (gm_u8(mp, instr, 1).to_i32() << 8i32)
+    let mut_note = v.note.to_i32()
+    if (flags & 1i32) == 0i32 { mut_note += gm_i16(mp, instr, base + 14i32) }
+    while mut_note < 0i32 { mut_note += 12i32 }
+    while mut_note > 95i32 { mut_note -= 12i32 }
+    let ch = mp.channels[v.channel.to_u64()]
+    let mut_fi = 64i32 + 32i32 * mut_note + ch.bend
+    if iv != 0u8 { mut_fi += (gm_u8(mp, instr, 2).to_i32() / 2i32) - 64i32 }
+    if mut_fi < 0i32 { mut_fi = 0i32 }
+    let freq = 0u32
+    if mut_fi < 284i32 {
+        freq = OPL_FREQ_CURVE[mut_fi.to_u64()].to_u32()
+    } else {
+        let sub = (mut_fi - 284i32) % 384i32
+        let mut_oct = (mut_fi - 284i32) / 384i32
+        if mut_oct >= 7i32 { mut_oct = 7i32 }
+        freq = OPL_FREQ_CURVE[(sub + 284i32).to_u64()].to_u32() | (mut_oct.to_u32() << 10u32)
+    }
+    let nv = mp.voices[hw]
+    if nv.freq != freq.to_u16() {
+        opl_write(mut mp, 0xa0i32 + nv.hw.to_i32(), (freq & 255u32).to_u8())
+        opl_write(mut mp, 0xb0i32 + nv.hw.to_i32(), (((freq >> 8u32) | 0x20u32) & 255u32).to_u8())
+        nv.freq = freq.to_u16()
+        mp.voices[hw] = nv
     }
 }
 
-fn wave_sample(wave: u8, phase: f64) -> f64 {
-    if wave == 0u8 { if phase < 0.5 { 1.0 } else { -1.0 } }
-    else if wave == 1u8 { 4.0 * f64_abs(phase - 0.5) - 1.0 }
-    else if wave == 2u8 { 2.0 * phase - 1.0 }
-    else if wave == 4u8 { if phase < 0.25 { 1.0 } else { -1.0 } }
-    else { 1.0 }
+fn release_voice(mut mp: MusicPlayer, ai: i32) {
+    let hw = mp.alloced[ai.to_u64()].to_u64()
+    let v = mp.voices[hw]
+    opl_write(mut mp, 0xb0i32 + v.hw.to_i32(), (v.freq >> 8u16).to_u8())
+    let nv = mp.voices[hw]
+    nv.channel = -1i32
+    nv.note = 0u8
+    mp.voices[hw] = nv
+    let n = mp.alloced.len()
+    let k = ai.to_u64()
+    while k + 1u64 < n {
+        mp.alloced[k] = mp.alloced[k + 1u64]
+        k += 1u64
+    }
+    mp.alloced.truncate(n - 1u64)
+    mp.free_voices.push(hw.to_i32())
 }
 
-pub fn music_mix(mut mp: MusicPlayer, mut out: Vec<i16>, count: u64) {
+fn replace_existing_voice(mut mp: MusicPlayer) {
+    let n = mp.alloced.len()
+    if n == 0u64 { return }
+    let res = 0i32
+    let i = 1i32
+    while i < n.to_i32() {
+        let vi = mp.alloced[i.to_u64()].to_u64()
+        let vr = mp.alloced[res.to_u64()].to_u64()
+        if mp.voices[vi].instr_voice != 0u8 || mp.voices[vi].channel >= mp.voices[vr].channel {
+            res = i
+        }
+        i += 1i32
+    }
+    release_voice(mut mp, res)
+}
+
+fn voice_key_on(mut mp: MusicPlayer, ch: i32, instr: i32, iv: u8, note: u8, key: u16, volume: u8) {
+    let nfree = mp.free_voices.len()
+    if nfree == 0u64 { return }
+    let hw = mp.free_voices[0]
+    let k = 0u64
+    while k + 1u64 < nfree { mp.free_voices[k] = mp.free_voices[k + 1u64]; k += 1u64 }
+    mp.free_voices.truncate(nfree - 1u64)
+    mp.alloced.push(hw)
+    let v0 = mp.voices[hw.to_u64()]
+    v0.channel = ch
+    v0.key = key
+    let flags0 = gm_u8(mp, instr, 0)
+    if (flags0 & 1u8) != 0u8 {
+        v0.note = gm_u8(mp, instr, 3)
+    } else {
+        v0.note = note
+    }
+    v0.pan = mp.channels[ch.to_u64()].pan
+    mp.voices[hw.to_u64()] = v0
+    set_voice_instrument(mut mp, hw.to_u64(), instr, iv)
+    set_voice_volume(mut mp, hw.to_u64(), volume)
+    let v1 = mp.voices[hw.to_u64()]
+    v1.freq = 0u16
+    mp.voices[hw.to_u64()] = v1
+    update_voice_freq(mut mp, hw.to_u64())
+}
+
+fn set_channel_volume(mut mp: MusicPlayer, ch: i32, volume: u8, clip_start: bool) {
+    let c = mp.channels[ch.to_u64()]
+    c.volume_base = volume
+    let mv = volume.to_i32()
+    let v1 = if mv > mp.cur_music_volume { mp.cur_music_volume.to_u8() } else { volume }
+    let v2 = if clip_start && v1.to_i32() > mp.start_music_volume { mp.start_music_volume.to_u8() } else { v1 }
+    c.volume = v2
+    mp.channels[ch.to_u64()] = c
+    let hw = 0i32
+    while hw < 9i32 {
+        if mp.voices[hw.to_u64()].channel == ch {
+            let nv = mp.voices[hw.to_u64()].note_vol
+            set_voice_volume(mut mp, hw.to_u64(), nv)
+        }
+        hw += 1i32
+    }
+}
+
+fn key_off_event(mut mp: MusicPlayer, ch: i32, key: u16) {
+    let i = 0i32
+    while i < mp.alloced.len().to_i32() {
+        let hw = mp.alloced[i.to_u64()].to_u64()
+        if mp.voices[hw].channel == ch && mp.voices[hw].key == key {
+            release_voice(mut mp, i)
+        } else {
+            i += 1i32
+        }
+    }
+}
+
+fn all_notes_off(mut mp: MusicPlayer, ch: i32) {
+    let i = 0i32
+    while i < mp.alloced.len().to_i32() {
+        let hw = mp.alloced[i.to_u64()].to_u64()
+        if mp.voices[hw].channel == ch {
+            release_voice(mut mp, i)
+        } else {
+            i += 1i32
+        }
+    }
+}
+
+fn key_on_event(mut mp: MusicPlayer, ch: i32, key: u8, vol: u8) {
+    if vol == 0u8 { key_off_event(mut mp, ch, key.to_u16()); return }
+    let instr = 0i32
+    let note = 0u8
+    if ch == 15i32 {
+        let ki = key.to_i32()
+        if ki < 35i32 || ki > 81i32 { return }
+        instr = 128i32 + (ki - 35i32)
+        note = 60u8
+    } else {
+        instr = mp.channels[ch.to_u64()].instr.to_i32()
+        note = key
+    }
+    let flags0 = gm_u8(mp, instr, 0)
+    let dbl = (flags0 & 4u8) != 0u8
+    if mp.free_voices.len() == 0u64 { replace_existing_voice(mut mp) }
+    voice_key_on(mut mp, ch, instr, 0u8, note, key.to_u16(), vol)
+    if dbl { voice_key_on(mut mp, ch, instr, 1u8, note, key.to_u16(), vol) }
+}
+
+fn music_event(mut mp: MusicPlayer, ev: MusEvent) {
+    let ch = (ev.chan & 15u8).to_i32()
+    if ev.kind == 0u8 {
+        key_off_event(mut mp, ch, ev.a.to_u16())
+    } else if ev.kind == 1u8 {
+        key_on_event(mut mp, ch, ev.a, ev.b)
+    } else if ev.kind == 2u8 {
+        let c = mp.channels[ch.to_u64()]
+        c.bend = (ev.a.to_i32() >> 1i32) - 64i32
+        mp.channels[ch.to_u64()] = c
+        let hw = 0i32
+        while hw < 9i32 {
+            if mp.voices[hw.to_u64()].channel == ch {
+                update_voice_freq(mut mp, hw.to_u64())
+            }
+            hw += 1i32
+        }
+    } else if ev.kind == 3u8 {
+        if ev.a == 11u8 { all_notes_off(mut mp, ch) }
+    } else if ev.kind == 4u8 {
+        if ev.a == 0u8 {
+            let c = mp.channels[ch.to_u64()]
+            c.instr = ev.b & 127u8
+            mp.channels[ch.to_u64()] = c
+        } else if ev.a == 3u8 {
+            set_channel_volume(mut mp, ch, ev.b, true)
+        }
+    }
+}
+
+pub fn music_mix(mut mp: MusicPlayer, mut out: Vec<i16>, frames: u64) {
     if !mp.active { return }
-    let k: u64 = 0
-    while k < count {
-        // Fire all events due at this sample.
-        let guard: u32 = 0u32
-        while mp.pos < mp.events.len() && mp.elapsed >= mp.events[mp.pos].at && guard < 64u32 {
-            guard += 1u32
+    let k = 0u64
+    while k < frames {
+        while mp.pos < mp.events.len() && mp.elapsed >= mp.events[mp.pos].at {
             let ev = mp.events[mp.pos]
-            music_apply(mut mp, ev)
+            music_event(mut mp, ev)
             mp.pos += 1u64
         }
-        let sum = 0.0f64
-        let ci: u64 = 0
-        while ci < 16u64 {
-            let c = mp.chans[ci]
-            if c.active {
-                if c.perc {
-                    // White-noise percussion with a fast exponential decay.
-                    let x = mp.noise
-                    let x1 = x ^ (x << 13u32)
-                    let x2 = x1 ^ (x1 >> 17u32)
-                    let x3 = x2 ^ (x2 << 5u32)
-                    mp.noise = x3
-                    let nv = ((x3 & 65535u32).to_f64() / 32768.0) - 1.0
-                    sum += nv * c.env * c.vol * 0.30
-                    let nc = c
-                    nc.env = c.env * 0.9990
-                    if nc.env < 0.004 { nc.active = false }
-                    mp.chans[ci] = nc
-                } else {
-                    let s = wave_sample(c.wave, c.phase)
-                    let nc = c
-                    nc.env = c.env + (1.0 - c.env) * 0.002
-                    nc.phase = c.phase + c.freq / 11025.0
-                    if nc.phase >= 1.0 { nc.phase -= 1.0 }
-                    mp.chans[ci] = nc
-                    sum += s * nc.env * c.vol * 0.115
-                }
-            }
-            ci += 1u64
-        }
-        let add = (sum * 32767.0).to_i64()
-        let cur = out[k].to_i64() + add
-        let clamped = if cur > 32767i64 { 32767i64 } else if cur < -32768i64 { -32768i64 } else { cur }
-        out[k] = clamped.to_i16()
-        k += 1u64
+        let raw = opl_next_sample(mut mp)
+        let rf = raw.to_f64()
+        let yf = rf - mp.dc_x + mp.dc_y * 0.995
+        mp.dc_x = rf
+        mp.dc_y = yf
+        let smp = yf.round().to_i32()
+        let li = out[k * 2u64].to_i32() + smp
+        let ri = out[k * 2u64 + 1u64].to_i32() + smp
+        let lc = if li > 32767i32 { 32767i32 } else if li < -32768i32 { -32768i32 } else { li }
+        let rc = if ri > 32767i32 { 32767i32 } else if ri < -32768i32 { -32768i32 } else { ri }
+        out[k * 2u64] = lc.to_i16()
+        out[k * 2u64 + 1u64] = rc.to_i16()
         mp.elapsed += 1u64
         if mp.elapsed >= mp.total {
             mp.elapsed = 0u64
             mp.pos = 0u64
-            let r: u64 = 0
-            while r < 16u64 {
-                mp.chans[r].active = false
-                r += 1u64
+            mp.start_music_volume = mp.cur_music_volume
+            let ci = 0u64
+            while ci < 16u64 {
+                let c = opl_channel_blank()
+                c.instr = 0u8; c.volume = mp.cur_music_volume.to_u8()
+                c.volume_base = 100u8; c.bend = 0i32; c.pan = 0x30u8
+                mp.channels[ci] = c
+                ci += 1u64
             }
         }
+        k += 1u64
     }
 }
+pub const OPL_FREQ_CURVE: [u16; 668] = [
+    307u16, 307u16, 308u16, 308u16, 309u16, 310u16, 310u16, 311u16, 311u16, 312u16, 312u16, 313u16,
+    313u16, 314u16, 315u16, 315u16, 316u16, 316u16, 317u16, 317u16, 318u16, 319u16, 319u16, 320u16,
+    320u16, 321u16, 322u16, 322u16, 323u16, 323u16, 324u16, 324u16, 325u16, 326u16, 326u16, 327u16,
+    327u16, 328u16, 329u16, 329u16, 330u16, 330u16, 331u16, 332u16, 332u16, 333u16, 333u16, 334u16,
+    335u16, 335u16, 336u16, 336u16, 337u16, 338u16, 338u16, 339u16, 339u16, 340u16, 341u16, 341u16,
+    342u16, 343u16, 343u16, 344u16, 344u16, 345u16, 346u16, 346u16, 347u16, 347u16, 348u16, 349u16,
+    349u16, 350u16, 351u16, 351u16, 352u16, 353u16, 353u16, 354u16, 354u16, 355u16, 356u16, 356u16,
+    357u16, 358u16, 358u16, 359u16, 360u16, 360u16, 361u16, 362u16, 362u16, 363u16, 364u16, 364u16,
+    365u16, 366u16, 366u16, 367u16, 368u16, 368u16, 369u16, 370u16, 370u16, 371u16, 372u16, 372u16,
+    373u16, 374u16, 374u16, 375u16, 376u16, 376u16, 377u16, 378u16, 378u16, 379u16, 380u16, 380u16,
+    381u16, 382u16, 382u16, 383u16, 384u16, 385u16, 385u16, 386u16, 387u16, 387u16, 388u16, 389u16,
+    389u16, 390u16, 391u16, 392u16, 392u16, 393u16, 394u16, 394u16, 395u16, 396u16, 397u16, 397u16,
+    398u16, 399u16, 399u16, 400u16, 401u16, 402u16, 402u16, 403u16, 404u16, 404u16, 405u16, 406u16,
+    407u16, 407u16, 408u16, 409u16, 410u16, 410u16, 411u16, 412u16, 413u16, 413u16, 414u16, 415u16,
+    416u16, 416u16, 417u16, 418u16, 419u16, 419u16, 420u16, 421u16, 422u16, 422u16, 423u16, 424u16,
+    425u16, 425u16, 426u16, 427u16, 428u16, 429u16, 429u16, 430u16, 431u16, 432u16, 432u16, 433u16,
+    434u16, 435u16, 436u16, 436u16, 437u16, 438u16, 439u16, 440u16, 440u16, 441u16, 442u16, 443u16,
+    444u16, 444u16, 445u16, 446u16, 447u16, 448u16, 448u16, 449u16, 450u16, 451u16, 452u16, 452u16,
+    453u16, 454u16, 455u16, 456u16, 457u16, 457u16, 458u16, 459u16, 460u16, 461u16, 462u16, 462u16,
+    463u16, 464u16, 465u16, 466u16, 467u16, 467u16, 468u16, 469u16, 470u16, 471u16, 472u16, 472u16,
+    473u16, 474u16, 475u16, 476u16, 477u16, 478u16, 478u16, 479u16, 480u16, 481u16, 482u16, 483u16,
+    484u16, 485u16, 485u16, 486u16, 487u16, 488u16, 489u16, 490u16, 491u16, 492u16, 493u16, 493u16,
+    494u16, 495u16, 496u16, 497u16, 498u16, 499u16, 500u16, 501u16, 502u16, 502u16, 503u16, 504u16,
+    505u16, 506u16, 507u16, 508u16, 509u16, 510u16, 511u16, 512u16, 513u16, 513u16, 514u16, 515u16,
+    516u16, 517u16, 518u16, 519u16, 520u16, 521u16, 522u16, 523u16, 524u16, 525u16, 526u16, 527u16,
+    528u16, 528u16, 529u16, 530u16, 531u16, 532u16, 533u16, 534u16, 535u16, 536u16, 537u16, 538u16,
+    539u16, 540u16, 541u16, 542u16, 543u16, 544u16, 545u16, 546u16, 547u16, 548u16, 549u16, 550u16,
+    551u16, 552u16, 553u16, 554u16, 555u16, 556u16, 557u16, 558u16, 559u16, 560u16, 561u16, 562u16,
+    563u16, 564u16, 565u16, 566u16, 567u16, 568u16, 569u16, 570u16, 571u16, 572u16, 573u16, 574u16,
+    575u16, 576u16, 577u16, 578u16, 580u16, 581u16, 582u16, 583u16, 584u16, 585u16, 586u16, 587u16,
+    588u16, 589u16, 590u16, 591u16, 592u16, 593u16, 594u16, 595u16, 596u16, 598u16, 599u16, 600u16,
+    601u16, 602u16, 603u16, 604u16, 605u16, 606u16, 607u16, 608u16, 610u16, 611u16, 612u16, 613u16,
+    614u16, 615u16, 616u16, 617u16, 618u16, 620u16, 621u16, 622u16, 623u16, 624u16, 625u16, 626u16,
+    627u16, 629u16, 630u16, 631u16, 632u16, 633u16, 634u16, 635u16, 637u16, 638u16, 639u16, 640u16,
+    641u16, 642u16, 644u16, 645u16, 646u16, 647u16, 648u16, 649u16, 651u16, 652u16, 653u16, 654u16,
+    655u16, 656u16, 658u16, 659u16, 660u16, 661u16, 662u16, 664u16, 665u16, 666u16, 667u16, 668u16,
+    670u16, 671u16, 672u16, 673u16, 674u16, 676u16, 677u16, 678u16, 679u16, 681u16, 682u16, 683u16,
+    684u16, 686u16, 687u16, 688u16, 689u16, 690u16, 692u16, 693u16, 694u16, 695u16, 697u16, 698u16,
+    699u16, 701u16, 702u16, 703u16, 704u16, 706u16, 707u16, 708u16, 709u16, 711u16, 712u16, 713u16,
+    715u16, 716u16, 717u16, 718u16, 720u16, 721u16, 722u16, 724u16, 725u16, 726u16, 728u16, 729u16,
+    730u16, 732u16, 733u16, 734u16, 736u16, 737u16, 738u16, 740u16, 741u16, 742u16, 744u16, 745u16,
+    746u16, 748u16, 749u16, 750u16, 752u16, 753u16, 754u16, 756u16, 757u16, 758u16, 760u16, 761u16,
+    763u16, 764u16, 765u16, 767u16, 768u16, 770u16, 771u16, 772u16, 774u16, 775u16, 777u16, 778u16,
+    779u16, 781u16, 782u16, 784u16, 785u16, 786u16, 788u16, 789u16, 791u16, 792u16, 794u16, 795u16,
+    796u16, 798u16, 799u16, 801u16, 802u16, 804u16, 805u16, 807u16, 808u16, 809u16, 811u16, 812u16,
+    814u16, 815u16, 817u16, 818u16, 820u16, 821u16, 823u16, 824u16, 826u16, 827u16, 829u16, 830u16,
+    832u16, 833u16, 835u16, 836u16, 838u16, 839u16, 841u16, 842u16, 844u16, 845u16, 847u16, 848u16,
+    850u16, 851u16, 853u16, 855u16, 856u16, 858u16, 859u16, 861u16, 862u16, 864u16, 865u16, 867u16,
+    869u16, 870u16, 872u16, 873u16, 875u16, 876u16, 878u16, 880u16, 881u16, 883u16, 884u16, 886u16,
+    888u16, 889u16, 891u16, 892u16, 894u16, 896u16, 897u16, 899u16, 900u16, 902u16, 904u16, 905u16,
+    907u16, 909u16, 910u16, 912u16, 914u16, 915u16, 917u16, 919u16, 920u16, 922u16, 924u16, 925u16,
+    927u16, 929u16, 930u16, 932u16, 934u16, 935u16, 937u16, 939u16, 940u16, 942u16, 944u16, 945u16,
+    947u16, 949u16, 951u16, 952u16, 954u16, 956u16, 957u16, 959u16, 961u16, 963u16, 964u16, 966u16,
+    968u16, 970u16, 971u16, 973u16, 975u16, 977u16, 978u16, 980u16, 982u16, 984u16, 986u16, 987u16,
+    989u16, 991u16, 993u16, 995u16, 996u16, 998u16, 1000u16, 1002u16, 1004u16, 1005u16, 1007u16, 1009u16,
+    1011u16, 1013u16, 1014u16, 1016u16, 1018u16, 1020u16, 1022u16, 876u16,
+]
+
+pub const OPL_VOLUME_MAP: [u8; 128] = [
+    0u8, 1u8, 3u8, 5u8, 6u8, 8u8, 10u8, 11u8, 13u8, 14u8, 16u8, 17u8, 19u8, 20u8, 22u8, 23u8,
+    25u8, 26u8, 27u8, 29u8, 30u8, 32u8, 33u8, 34u8, 36u8, 37u8, 39u8, 41u8, 43u8, 45u8, 47u8, 49u8,
+    50u8, 52u8, 54u8, 55u8, 57u8, 59u8, 60u8, 61u8, 63u8, 64u8, 66u8, 67u8, 68u8, 69u8, 71u8, 72u8,
+    73u8, 74u8, 75u8, 76u8, 77u8, 79u8, 80u8, 81u8, 82u8, 83u8, 84u8, 84u8, 85u8, 86u8, 87u8, 88u8,
+    89u8, 90u8, 91u8, 92u8, 92u8, 93u8, 94u8, 95u8, 96u8, 96u8, 97u8, 98u8, 99u8, 99u8, 100u8, 101u8,
+    101u8, 102u8, 103u8, 103u8, 104u8, 105u8, 105u8, 106u8, 107u8, 107u8, 108u8, 109u8, 109u8, 110u8, 110u8, 111u8,
+    112u8, 112u8, 113u8, 113u8, 114u8, 114u8, 115u8, 115u8, 116u8, 117u8, 117u8, 118u8, 118u8, 119u8, 119u8, 120u8,
+    120u8, 121u8, 121u8, 122u8, 122u8, 123u8, 123u8, 123u8, 124u8, 124u8, 125u8, 125u8, 126u8, 126u8, 127u8, 127u8,
+]

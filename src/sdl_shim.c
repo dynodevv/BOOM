@@ -16,7 +16,9 @@ static int g_h = 200;
 static int g_mouse_captured = 0;
 
 static SDL_AudioDeviceID g_audio;
+static SDL_AudioStream *g_stream;
 static int g_audio_ok = 0;
+static double g_queue_scale = 1.0;
 
 int boom_sdl_init(uint32_t w, uint32_t h) {
     g_w = (int)w;
@@ -132,7 +134,9 @@ void boom_sdl_set_mouse(int32_t capture) {
 uint64_t boom_sdl_ticks(void) { return (uint64_t)SDL_GetTicks64(); }
 void boom_sdl_delay(uint32_t ms) { SDL_Delay(ms); }
 
-// Audio: 11025 Hz, signed 16-bit, mono. The Blood mixer queues chunks.
+// Audio: source is 11025 Hz signed 16-bit stereo. SDL converts to the
+// device's native format/rate through an SDL_AudioStream so every platform
+// (notably Windows WASAPI) gets clean, properly-buffered output.
 int boom_sdl_audio_open(uint32_t freq, uint32_t samples) {
     if (g_audio_ok) return 0;
     if (!(SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO)) {
@@ -142,15 +146,19 @@ int boom_sdl_audio_open(uint32_t freq, uint32_t samples) {
     SDL_zero(want);
     want.freq = (int)freq;
     want.format = AUDIO_S16SYS;
-    want.channels = 1;
+    want.channels = 2;
     want.samples = (Uint16)(samples ? samples : 512);
-    g_audio = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    g_audio = SDL_OpenAudioDevice(NULL, 0, &want, &have,
+        SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | SDL_AUDIO_ALLOW_CHANNELS_CHANGE |
+        SDL_AUDIO_ALLOW_FORMAT_CHANGE);
     if (!g_audio) return -2;
-    if (have.freq != want.freq || have.format != want.format || have.channels != want.channels) {
-        SDL_CloseAudioDevice(g_audio);
-        g_audio = 0;
-        return -3;
-    }
+    g_stream = SDL_NewAudioStream(AUDIO_S16SYS, 2, (int)freq,
+        have.format, have.channels, have.freq);
+    if (!g_stream) { SDL_CloseAudioDevice(g_audio); g_audio = 0; return -3; }
+    double src_bps = (double)freq * 2.0 * 2.0;
+    double dst_bps = (double)have.freq * (double)have.channels *
+        (double)(SDL_AUDIO_BITSIZE(have.format) / 8);
+    g_queue_scale = dst_bps > 0.0 ? src_bps / dst_bps : 1.0;
     SDL_PauseAudioDevice(g_audio, 0);
     g_audio_ok = 1;
     return 0;
@@ -158,22 +166,36 @@ int boom_sdl_audio_open(uint32_t freq, uint32_t samples) {
 
 // Blood passes slice lengths as element counts: len_elems is the number of int16 samples.
 int boom_sdl_audio_queue(const int16_t *pcm, size_t len_elems) {
-    if (!g_audio_ok) return -1;
-    if (SDL_QueueAudio(g_audio, pcm, (Uint32)(len_elems * sizeof(int16_t))) != 0) return -2;
+    if (!g_audio_ok || !g_stream || !pcm) return -1;
+    if (SDL_AudioStreamPut(g_stream, pcm, (int)(len_elems * sizeof(int16_t))) != 0) return -2;
+    uint8_t buf[4096];
+    for (;;) {
+        int avail = SDL_AudioStreamAvailable(g_stream);
+        if (avail <= 0) break;
+        int want = avail < (int)sizeof(buf) ? avail : (int)sizeof(buf);
+        int got = SDL_AudioStreamGet(g_stream, buf, want);
+        if (got <= 0) break;
+        if (SDL_QueueAudio(g_audio, buf, (Uint32)got) != 0) return -3;
+    }
     return 0;
 }
 
 uint32_t boom_sdl_audio_queued(void) {
     if (!g_audio_ok) return 0;
-    return (uint32_t)SDL_GetQueuedAudioSize(g_audio);
+    double q = (double)SDL_GetQueuedAudioSize(g_audio) * g_queue_scale;
+    if (q <= 0.0) return 0;
+    if (q > 4000000000.0) return 4000000000u;
+    return (uint32_t)q;
 }
 
 void boom_sdl_audio_clear(void) {
     if (g_audio_ok) SDL_ClearQueuedAudio(g_audio);
+    if (g_stream) SDL_AudioStreamClear(g_stream);
 }
 
 void boom_sdl_audio_close(void) {
     if (g_audio_ok && g_audio) { SDL_PauseAudioDevice(g_audio, 1); SDL_CloseAudioDevice(g_audio); }
+    if (g_stream) { SDL_FreeAudioStream(g_stream); g_stream = NULL; }
     g_audio = 0;
     g_audio_ok = 0;
 }

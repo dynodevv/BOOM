@@ -338,6 +338,10 @@ pub struct Game {
     pub quit_app: bool
     pub muted: bool
     pub demo_active: bool
+    pub attract_demo: bool
+    pub attract_seq: i32
+    pub attract_page: u8
+    pub page_tic: i32
     pub demo_data: Vec<u8>
     pub demo_pos: u64
     pub demo_lump: str
@@ -443,7 +447,7 @@ pub fn game_new(w: Wad) -> Game {
     Game {
         mode: MODE_TITLE,
         paused: false, menu_sel: 0i32, menu_page: 0u8, menu_msg: "", help_page: 0u8,
-        show_messages: true, sensitivity: 5i32, detail_level: 0u8, screen_size: 6i32,
+        show_messages: true, sensitivity: 5i32, detail_level: 0u8, screen_size: 7i32,
         pause_sel: 0i32, dead_sel: 0i32, dead_tics: 0i32, difficulty: 2i32,
         level: "", level_index: 0u8, episode: 1i32, mapnum: 1i32, next_map: "", help_return: MODE_TITLE,
         player: player_new(),
@@ -463,7 +467,8 @@ pub fn game_new(w: Wad) -> Game {
         automap: false,
         rng: 88172645463325252u64,
         cheat_buf: "", quit_app: false, muted: false,
-        demo_active: false, demo_data: Vec.with_capacity<u8>(0u64), demo_pos: 0u64, demo_lump: "",
+        demo_active: false, attract_demo: false, attract_seq: 0i32, attract_page: 0u8,
+        page_tic: 170i32, demo_data: Vec.with_capacity<u8>(0u64), demo_pos: 0u64, demo_lump: "",
         mobjs: Vec.with_capacity<Mobj>(256u64),
         soundtarget: Vec.with_capacity<i32>(0u64),
         sound_stamp: Vec.with_capacity<u32>(0u64),
@@ -2807,13 +2812,56 @@ fn menu_input(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map, in_game: b
     }
 }
 
+fn advance_attract(mut g: Game, w: Wad, a: Assets, mut m: Map) {
+    g.attract_demo = false
+    g.attract_seq = (g.attract_seq + 1i32) % 6i32
+    g.mode = MODE_TITLE
+    g.paused = false
+    g.menu_page = 0u8
+    g.menu_sel = 0i32
+    if g.attract_seq == 0i32 {
+        g.attract_page = 0u8; g.page_tic = 170i32
+        music_start(mut g.snd, w, "D_INTRO")
+    } else if g.attract_seq == 2i32 || g.attract_seq == 4i32 {
+        g.attract_page = if g.attract_seq == 2i32 { 1u8 } else { 2u8 }
+        g.page_tic = 200i32
+    } else {
+        let dn = if g.attract_seq == 1i32 { "DEMO1" } else if g.attract_seq == 3i32 { "DEMO2" } else { "DEMO3" }
+        if demo_start(mut g, w, a, mut m, dn) {
+            g.attract_demo = true
+            g.mode = MODE_PLAY
+        } else {
+            g.attract_page = 0u8; g.page_tic = 10i32
+        }
+    }
+}
+
 pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
     if inp.quit { g.quit_app = true }
+    // Attract-mode demo playback (vanilla D_DoAdvanceDemo loop).
+    if g.mode == MODE_PLAY && g.demo_active && g.attract_demo {
+        let user = inp.nkeys > 0u32 || inp.fire || inp.use_edge || inp.mouse_left_down
+        if user { g.demo_active = false; advance_attract(mut g, w, a, mut m); return }
+        let dinp = demo_next_input(mut g)
+        if !g.demo_active { advance_attract(mut g, w, a, mut m); return }
+        play_tic(mut g, dinp, w, a, mut m)
+        return
+    }
     // The world tic (which advances g.tic in play_tic) only runs during active play;
     // menus, help, intermission and death still animate their cursor/clock.
     if !(g.mode == MODE_PLAY && !g.paused) { g.tic += 1u32 }
     if g.mode == MODE_TITLE {
+        let active = inp.nkeys > 0u32 || inp.fire || inp.use_edge || inp.mouse_left_down
+        if g.attract_page != 0u8 {
+            if active || inp.quit { advance_attract(mut g, w, a, mut m) }
+            return
+        }
         menu_input(mut g, inp, w, a, mut m, false)
+        if active { g.page_tic = 170i32 }
+        else if g.menu_page == 0u8 {
+            g.page_tic -= 1i32
+            if g.page_tic <= 0i32 { advance_attract(mut g, w, a, mut m) }
+        }
     } else if g.mode == MODE_HELP {
         if key_hit(inp, KEY_ESC) {
             g.mode = g.help_return

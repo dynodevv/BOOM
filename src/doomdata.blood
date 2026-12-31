@@ -1482,6 +1482,22 @@ pub const SFX_NAMES: [str; 109] = [
     "RADIO",
 ]
 
+pub const SFX_SINGULARITY: [bool; 109] = [
+    false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, true, false, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, true, true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+]
+pub const SFX_PRIORITY: [i32; 109] = [
+    0i32, 64i32, 64i32, 64i32, 64i32, 64i32, 64i32, 64i32, 64i32, 64i32, 64i32, 118i32, 64i32, 64i32, 64i32, 70i32, 70i32, 70i32, 100i32, 100i32, 100i32, 100i32, 119i32, 78i32, 78i32, 96i32, 96i32, 96i32, 96i32, 96i32, 96i32, 78i32, 78i32, 78i32, 96i32, 32i32, 98i32, 98i32, 98i32, 98i32, 98i32, 98i32, 98i32, 94i32, 92i32, 90i32, 90i32, 90i32, 90i32, 90i32, 90i32, 70i32, 70i32, 70i32, 70i32, 70i32, 70i32, 32i32, 32i32, 70i32, 70i32, 70i32, 70i32, 70i32, 70i32, 70i32, 70i32, 32i32, 32i32, 32i32, 32i32, 32i32, 32i32, 32i32, 32i32, 120i32, 120i32, 120i32, 100i32, 100i32, 100i32, 78i32, 60i32, 64i32, 70i32, 70i32, 64i32, 60i32, 100i32, 100i32, 100i32, 32i32, 32i32, 60i32, 70i32, 70i32, 70i32, 70i32, 70i32, 70i32, 70i32, 70i32, 70i32, 70i32, 70i32, 70i32, 70i32, 70i32, 60i32,
+]
+pub const SFX_LINK: [i32; 109] = [
+    -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, 1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32,
+]
+pub const SFX_PITCH: [i32; 109] = [
+    -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, 150i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32,
+]
+pub const SFX_VOLUME: [i32; 109] = [
+    -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, 0i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32,
+]
+
 pub const STATES: [DoomState; 967] = [
     DoomState { sprite: 0u32, spr_code: sprite_code("TROO"), frame: 0u8, fullbright: false, tics: -1i32, action: 0u16, next: 0u16, misc1: 0i32, misc2: 0i32 },
     DoomState { sprite: 1u32, spr_code: sprite_code("SHTG"), frame: 4u8, fullbright: false, tics: 0i32, action: 39u16, next: 0u16, misc1: 0i32, misc2: 0i32 },

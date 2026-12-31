@@ -47,7 +47,8 @@ act_idx = {a: i + 1 for i, a in enumerate(action_list)}
 snd_enum_block = sounds_h[sounds_h.index('sfx_None,'):sounds_h.index('} sfxenum_t')]
 snd_enum = re.findall(r'\b(sfx_\w+)\b', snd_enum_block)
 mm = re.search(r'sfxinfo_t S_sfx\[\] =\s*\{(.*?)\n\};', sounds_c, re.S)
-snd_names = re.findall(r'\{\s*"([^"]+)"', mm.group(1))
+sfx_body_all = mm.group(1)
+snd_names = re.findall(r'\{\s*"([^"]+)"', sfx_body_all)
 assert len(snd_enum) == len(snd_names), (len(snd_enum), len(snd_names))
 snd_idx = {name: i for i, name in enumerate(snd_enum)}
 
@@ -179,6 +180,37 @@ for i,name in enumerate(snd_enum):
 out.append('pub const SFX_NAMES: [str; %d] = [' % len(snd_names))
 for n in snd_names:
     out.append('    "%s",' % n.upper())
+out.append(']')
+out.append('')
+# Sound effect metadata (singularity, priority, link, pitch, volume) from sounds.c
+sfx_body = sfx_body_all
+sfx_rows = [x.strip() for x in sfx_body.split('\n') if x.strip().startswith('{')]
+sfx_meta = []
+for row in sfx_rows:
+    rm = re.match(r'\{\s*"([^"]*)"\s*,\s*(true|false)\s*,\s*(-?\d+)\s*,\s*([^,]+?)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,', row)
+    assert rm, row
+    nm, sing, prio, link, pitch, vol = rm.groups()
+    link_idx = -1
+    if link != '0':
+        lm = re.search(r'&S_sfx\[(\w+)\]', link)
+        assert lm and lm.group(1) in snd_idx, (row, link)
+        link_idx = snd_idx[lm.group(1)]
+    sfx_meta.append((sing == 'true', int(prio), link_idx, int(pitch), int(vol)))
+assert len(sfx_meta) == len(snd_names), (len(sfx_meta), len(snd_names))
+out.append('pub const SFX_SINGULARITY: [bool; %d] = [' % len(sfx_meta))
+out.append('    ' + ', '.join('true' if x[0] else 'false' for x in sfx_meta) + ',')
+out.append(']')
+out.append('pub const SFX_PRIORITY: [i32; %d] = [' % len(sfx_meta))
+out.append('    ' + ', '.join('%di32' % x[1] for x in sfx_meta) + ',')
+out.append(']')
+out.append('pub const SFX_LINK: [i32; %d] = [' % len(sfx_meta))
+out.append('    ' + ', '.join('%di32' % x[2] for x in sfx_meta) + ',')
+out.append(']')
+out.append('pub const SFX_PITCH: [i32; %d] = [' % len(sfx_meta))
+out.append('    ' + ', '.join('%di32' % x[3] for x in sfx_meta) + ',')
+out.append(']')
+out.append('pub const SFX_VOLUME: [i32; %d] = [' % len(sfx_meta))
+out.append('    ' + ', '.join('%di32' % x[4] for x in sfx_meta) + ',')
 out.append(']')
 out.append('')
 # states array

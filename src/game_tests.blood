@@ -386,23 +386,36 @@ test "MUS music parses and synthesizes audible samples" {
     let sb = sound_load(wad)
     music_start(mut sb, wad, "D_E1M1")
     assert sb.music.active
+    assert sb.music.genmidi.len() == 11908u64
     assert sb.music.events.len() > 100u64
-    let out = Vec.filled(2048u64, 0i16)
+    let out = Vec.filled(4096u64, 0i16)
     music_mix(mut sb.music, mut out, 2048u64)
     let nz: u64 = 0
     let i: u64 = 0
-    while i < 2048u64 {
+    while i < 4096u64 {
         if out[i] != 0i16 { nz += 1u64 }
         i += 1u64
     }
     assert nz > 100u64
+    // OPL2 output is mono, DC-free and must not clip wildly.
+    let sum_l: i64 = 0
+    let sum_r: i64 = 0
+    let i2: u64 = 0
+    while i2 < 4096u64 {
+        sum_l += out[i2].to_i64()
+        sum_r += out[i2 + 1u64].to_i64()
+        assert out[i2] == out[i2 + 1u64]
+        i2 += 2u64
+    }
+    assert sum_l == sum_r
+    assert sum_l > -200000i64 && sum_l < 200000i64
     let sb2 = sound_load(wad)
     sound_play(mut sb2, "PISTOL")
-    let out2 = Vec.filled(512u64, 0i16)
+    let out2 = Vec.filled(1024u64, 0i16)
     mix_chunk(mut sb2, mut out2, 512u64)
     let nz2: u64 = 0
     i = 0u64
-    while i < 512u64 {
+    while i < 1024u64 {
         if out2[i] != 0i16 { nz2 += 1u64 }
         i += 1u64
     }
@@ -842,5 +855,33 @@ test "E1M8 mobj boss death lowers the tagged 666 floor after both Barons die" {
         t += 1u32
     }
     assert map.sectors[tagsec.to_u64()].floor_now < start_h
+    }
+}
+
+test "title screen attract loop starts DEMO1 after 170 tics" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    assert g.mode == MODE_TITLE
+    assert g.screen_size == 7i32
+    let inp = input_empty()
+    let t: u32 = 0u32
+    while t < 169u32 {
+        game_update(mut g, inp, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.mode == MODE_TITLE
+    game_update(mut g, inp, wad, assets, mut map)
+    assert g.mode == MODE_PLAY
+    assert g.attract_demo
+    assert g.level == "E1M5"
+    let k = test_key(KEY_ESC)
+    game_update(mut g, k, wad, assets, mut map)
+    assert g.mode == MODE_TITLE
+    assert g.attract_page == 1u8
     }
 }
