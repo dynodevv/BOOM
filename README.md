@@ -141,7 +141,7 @@ Still approximate or missing (not 1:1 yet):
   `doomsav*.dsg`).
 - **Audio** — vanilla two-layer DMX stereo 8-channel SFX mixer with spatial attenuation/panning and
   an OPL2/GENMIDI MUS player for `D_E1M*`, `D_INTRO(A)`, `D_INTER` and `D_VICTOR`.
-- **Automation hooks** — headless simulation, screenshots, fixed camera, demo playback, and 75
+- **Automation hooks** — headless simulation, screenshots, fixed camera, demo playback, and 76
   tests.
 
 | | |
@@ -236,7 +236,7 @@ library is organized.
 ## Tests and checks
 
 ```sh
-blood test        # 75 tests; WAD-backed tests skip automatically when no IWAD is present
+blood test        # 76 tests; WAD-backed tests skip automatically when no IWAD is present
 blood check
 blood lint        # 0 findings
 ```

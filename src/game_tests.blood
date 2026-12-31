@@ -1072,6 +1072,35 @@ test "vanilla menu flow: episode before skill, nightmare confirm, shareware epis
     }
 }
 
+test "quit messages use the original DOOM 1 shareware pool without unused profanity" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let g = game_new(wad)
+    let expected = [
+        "are you sure you want to\nquit this great game?",
+        "please don't leave, there's more\ndemons to toast!",
+        "let's beat it -- this is turning\ninto a bloodbath!",
+        "i wouldn't leave if i were you.\ndos is much worse.",
+        "you're trying to say you like dos\nbetter than me, right?",
+        "don't leave yet -- there's a\ndemon around that corner!",
+        "ya know, next time you come in here\ni'm gonna toast ya.",
+        "go ahead and leave. see if i care.",
+    ]
+    let t: u32 = 0u32
+    while t < 9u32 {
+        g.tic = t
+        g.menu_active = false
+        g.msg_active = false
+        debug_show_quit_message(mut g)
+        let body = expected[(t % 8u32).to_u64()]
+        assert g.msg_text == "${body}\n\n(press y to quit)"
+        t += 1u32
+    }
+    }
+}
+
 test "options and sound volume submenu match m_menu.c sliders and messages" {
     provide { std.sys.SystemFs } {
     let path = ""
