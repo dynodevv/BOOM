@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// BOOM — vanilla DOOM 1.10 status bar face widget state (st_stuff.c).
+namespace boom
+
+pub fn st_start(mut g: Game) {
+    g.st_faceindex = 0i32
+    g.st_facecount = 0i32
+    g.st_priority = 0i32
+    g.st_randomnumber = 0i32
+    g.st_oldhealth = -1i32
+    g.st_lastattackdown = -1i32
+    g.st_oldweapons = g.player.weapons
+}
+
+fn st_calc_pain_offset(g: Game) -> i32 {
+    let h0 = g.player.health
+    let health = if h0 > 100i32 { 100i32 } else { h0 }
+    let h = if health < 0i32 { 0i32 } else { health }
+    8i32 * (((100i32 - h) * 5i32) / 101i32)
+}
+
+pub fn st_ticker(mut g: Game) {
+    g.m_rng = (g.m_rng + 1i32) & 255i32
+    g.st_randomnumber = RNDTABLE[g.m_rng.to_u64()].to_i32()
+    st_update_face_widget(mut g)
+    g.st_oldhealth = g.player.health
+}
+
+fn st_update_face_widget(mut g: Game) {
+    let p = g.player
+    let health = p.health
+    if g.st_priority < 10i32 {
+        if health == 0i32 {
+            g.st_priority = 9i32
+            g.st_faceindex = 41i32
+            g.st_facecount = 1i32
+        }
+    }
+    if g.st_priority < 9i32 {
+        if g.player.pickup_flash > 0i32 {
+            let mut_evil = false
+            if g.st_oldweapons != g.player.weapons {
+                mut_evil = true
+                g.st_oldweapons = g.player.weapons
+            }
+            if mut_evil {
+                g.st_priority = 8i32
+                g.st_facecount = 2i32 * 35i32
+                g.st_faceindex = st_calc_pain_offset(g) + 6i32
+            }
+        }
+    }
+    if g.st_priority < 8i32 {
+        if g.player.damage_flash > 0i32 && g.player.attacker >= 0i32 && g.player.attacker != g.player.mo_idx {
+            g.st_priority = 7i32
+            let d = g.player.health - g.st_oldhealth
+            if d > 20i32 {
+                g.st_facecount = 35i32
+                g.st_faceindex = st_calc_pain_offset(g) + 5i32
+            } else {
+                let mo = g.mobjs[g.player.mo_idx.to_u64()]
+                let atk = g.mobjs[g.player.attacker.to_u64()]
+                let badguyangle = fixed_vec_angle_bam(atk.x - mo.x, atk.y - mo.y)
+                let mut_i = false
+                let mut_diff = 0u32
+                if badguyangle > mo.angle {
+                    mut_diff = wrap_u32_sub(badguyangle, mo.angle)
+                    mut_i = mut_diff > ANG180
+                } else {
+                    mut_diff = wrap_u32_sub(mo.angle, badguyangle)
+                    mut_i = mut_diff <= ANG180
+                }
+                g.st_facecount = 35i32
+                g.st_faceindex = st_calc_pain_offset(g)
+                if mut_diff < ANG45 {
+                    g.st_faceindex += 7i32
+                } else if mut_i {
+                    g.st_faceindex += 3i32
+                } else {
+                    g.st_faceindex += 4i32
+                }
+            }
+        }
+    }
+    if g.st_priority < 7i32 {
+        if g.player.damage_flash > 0i32 {
+            let d = g.player.health - g.st_oldhealth
+            if d > 20i32 {
+                g.st_priority = 7i32
+                g.st_facecount = 35i32
+                g.st_faceindex = st_calc_pain_offset(g) + 5i32
+            } else {
+                g.st_priority = 6i32
+                g.st_facecount = 35i32
+                g.st_faceindex = st_calc_pain_offset(g) + 7i32
+            }
+        }
+    }
+    if g.st_priority < 6i32 {
+        if g.player.attackdown {
+            if g.st_lastattackdown == -1i32 {
+                g.st_lastattackdown = 2i32 * 35i32
+            } else {
+                g.st_lastattackdown -= 1i32
+                if g.st_lastattackdown == 0i32 {
+                    g.st_priority = 5i32
+                    g.st_faceindex = st_calc_pain_offset(g) + 7i32
+                    g.st_facecount = 1i32
+                    g.st_lastattackdown = 1i32
+                }
+            }
+        } else {
+            g.st_lastattackdown = -1i32
+        }
+    }
+    if g.st_priority < 5i32 {
+        if g.player.god || g.player.powers[0u64] > 0i32 {
+            g.st_priority = 4i32
+            g.st_faceindex = 40i32
+            g.st_facecount = 1i32
+        }
+    }
+    if g.st_facecount == 0i32 {
+        g.st_faceindex = st_calc_pain_offset(g) + (g.st_randomnumber % 3i32)
+        g.st_facecount = 35i32
+        g.st_priority = 0i32
+    }
+    g.st_facecount -= 1i32
+}
+
+pub fn face_patch_name(idx: i32) -> str {
+    if idx == 40i32 { return "STFGOD0" }
+    if idx == 41i32 { return "STFDEAD0" }
+    let pain = idx / 8i32
+    let off = idx % 8i32
+    if off == 0i32 { return "STFST${pain}0" }
+    if off == 1i32 { return "STFST${pain}1" }
+    if off == 2i32 { return "STFST${pain}2" }
+    if off == 3i32 { return "STFTR${pain}0" }
+    if off == 4i32 { return "STFTL${pain}0" }
+    if off == 5i32 { return "STFOUCH${pain}" }
+    if off == 6i32 { return "STFEVL${pain}" }
+    "STFKILL${pain}"
+}

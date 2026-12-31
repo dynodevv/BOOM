@@ -225,26 +225,52 @@ fn draw_sky(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, cam: Camera) {
     }
 }
 
-fn anim_flat(a: Assets, idx: i32, tic: u32) -> i32 {
-    if idx < 0 || idx.to_u64() >= a.flats.len() { return idx }
-    let nm = a.flats[idx.to_u64()].name
-    if nm == "NUKAGE1" || nm == "FWATER1" || nm == "LAVA1" || nm == "BLOOD1" {
-        let base = "NUKAGE"
-        let frames = 3u32
-        if nm == "FWATER1" { base = "FWATER"; frames = 4u32 }
-        else if nm == "LAVA1" { base = "LAVA"; frames = 4u32 }
-        else if nm == "BLOOD1" { base = "BLOOD"; frames = 3u32 }
-        let fr = ((tic / 8u32) % frames) + 1u32
-        let want = "${base}${fr}"
-        let r = find_flat(a, want)
-        if r >= 0 { return r }
+fn anim_fill_lut(mut lut: Vec<i32>, a: Assets, tic: u32, istex: bool, start: str, endn: str) {
+    let base = if istex { find_tex(a, start) } else { find_flat(a, start) }
+    let last = if istex { find_tex(a, endn) } else { find_flat(a, endn) }
+    if base < 0i32 || last < base { return }
+    let numpics = (last - base + 1i32).to_u32()
+    if numpics < 2u32 { return }
+    let speed = 8u32
+    let i = base
+    while i <= last {
+        let pic = base + ((((tic / speed).to_i64() + i.to_i64()) % numpics.to_i64()).to_i32())
+        if i.to_u64() < lut.len() { lut[i.to_u64()] = pic }
+        i += 1i32
     }
-    idx
+}
+
+fn anim_lut(a: Assets, tic: u32, istex: bool) -> Vec<i32> {
+    let n = if istex { a.textures.len() } else { a.flats.len() }
+    let lut = Vec.with_capacity<i32>(n)
+    let i: u64 = 0u64
+    while i < n { lut.push(i.to_i32()); i += 1u64 }
+    anim_fill_lut(mut lut, a, tic, istex, "NUKAGE1", "NUKAGE3")
+    anim_fill_lut(mut lut, a, tic, istex, "FWATER1", "FWATER4")
+    anim_fill_lut(mut lut, a, tic, istex, "SWATER1", "SWATER4")
+    anim_fill_lut(mut lut, a, tic, istex, "LAVA1", "LAVA4")
+    anim_fill_lut(mut lut, a, tic, istex, "BLOOD1", "BLOOD3")
+    anim_fill_lut(mut lut, a, tic, istex, "BLODGR1", "BLODGR4")
+    anim_fill_lut(mut lut, a, tic, istex, "SLADRIP1", "SLADRIP3")
+    anim_fill_lut(mut lut, a, tic, istex, "BLODRIP1", "BLODRIP4")
+    anim_fill_lut(mut lut, a, tic, istex, "FIREWALA", "FIREWALL")
+    anim_fill_lut(mut lut, a, tic, istex, "GSTFONT1", "GSTFONT3")
+    anim_fill_lut(mut lut, a, tic, istex, "FIRELAV3", "FIRELAVA")
+    anim_fill_lut(mut lut, a, tic, istex, "FIREMAG1", "FIREMAG3")
+    anim_fill_lut(mut lut, a, tic, istex, "FIREBLU1", "FIREBLU2")
+    anim_fill_lut(mut lut, a, tic, istex, "ROCKRED1", "ROCKRED3")
+    anim_fill_lut(mut lut, a, tic, istex, "BFALL1", "BFALL4")
+    anim_fill_lut(mut lut, a, tic, istex, "SFALL1", "SFALL4")
+    anim_fill_lut(mut lut, a, tic, istex, "WFALL1", "WFALL4")
+    anim_fill_lut(mut lut, a, tic, istex, "DBRAIN1", "DBRAIN4")
+    lut
 }
 
 /// Renders sky, all wall/floor/ceiling columns, and depth. Sprites are drawn afterwards.
 pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam: Camera) {
     draw_sky(mut fb, mut zbuf, a, cam)
+    let flat_lut = anim_lut(a, cam.tic, false)
+    let tex_lut = anim_lut(a, cam.tic, true)
     let dx = std.f64.cos(cam.angle)
     let dy = std.f64.sin(cam.angle)
     let px = dy
@@ -314,12 +340,12 @@ pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam
             let s = m.sectors[seg.sector.to_u64()]
             // Ceiling plane (sky is already in the background).
             if s.ceil_tex != SKY_FLAT {
-                let cf = anim_flat(a, s.ceil_tex, cam.tic)
+                let cf = if s.ceil_tex >= 0i32 && s.ceil_tex.to_u64() < flat_lut.len() { flat_lut[s.ceil_tex.to_u64()] } else { s.ceil_tex }
                 draw_plane_col(mut fb, mut zbuf, a, cf, x, rdx, rdy, seg.t_in, seg.t_out, s.ceil_now, s.light_now, cam)
             }
             // Floor plane.
             if s.floor_tex != SKY_FLAT {
-                let ff = anim_flat(a, s.floor_tex, cam.tic)
+                let ff = if s.floor_tex >= 0i32 && s.floor_tex.to_u64() < flat_lut.len() { flat_lut[s.floor_tex.to_u64()] } else { s.floor_tex }
                 draw_plane_col(mut fb, mut zbuf, a, ff, x, rdx, rdy, seg.t_in, seg.t_out, s.floor_now, s.light_now, cam)
             }
             if seg.line >= 0 {
@@ -333,38 +359,42 @@ pub fn render_world(mut fb: Vec<u32>, mut zbuf: Vec<u32>, a: Assets, m: Map, cam
                     let wyp = cam.y + t * rdy
                     let along = ((wxp - l.x1) * l.dx + (wyp - l.y1) * l.dy) / (if l.len > 0.0 { l.len } else { 1.0 })
                     let u_world = if seg.cur_side == 0 { along } else { l.len - along }
-                    let u_all = u_world + sd.texoff + (if l.special == 48i32 { cam.tic.to_f64() * 0.75 } else { 0.0 })
+                    let u_all = u_world + sd.texoff
                     // Keep fractional coordinate; draw_wall_region takes integer column in texels modulo width.
                     let f_light = s.light_now
                     if l.y1 == l.y2 { f_light -= 16 } else if l.x1 == l.x2 { f_light += 16 }
                     let level = light_level(f_light, t)
                     if seg.next_sec < 0 {
                         if sd.mid >= 0 {
-                            let tex = a.textures[sd.mid.to_u64()]
+                            let mt = if sd.mid.to_u64() < tex_lut.len() { tex_lut[sd.mid.to_u64()] } else { sd.mid }
+                            let tex = a.textures[mt.to_u64()]
                             let th = tex.h.to_f64()
                             let v_ref = if (l.flags & 16u32) != 0u32 { s.floor_now + th + sd.rowoff } else { s.ceil_now + sd.rowoff }
-                            draw_wall_region(mut fb, mut zbuf, a, sd.mid, u_all, s.floor_now, s.ceil_now, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, cam.win_x, cam.win_y, false)
+                            draw_wall_region(mut fb, mut zbuf, a, mt, u_all, s.floor_now, s.ceil_now, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, cam.win_x, cam.win_y, false)
                         }
                     } else {
                         let b = m.sectors[seg.next_sec.to_u64()]
                         // Upper texture.
                         if b.ceil_now < s.ceil_now - 0.001 && sd.top >= 0 {
-                            let th = a.textures[sd.top.to_u64()].h.to_f64()
+                            let tt = if sd.top.to_u64() < tex_lut.len() { tex_lut[sd.top.to_u64()] } else { sd.top }
+                            let th = a.textures[tt.to_u64()].h.to_f64()
                             let v_ref = if (l.flags & 8u32) != 0u32 { s.ceil_now + sd.rowoff } else { b.ceil_now + th + sd.rowoff }
-                            draw_wall_region(mut fb, mut zbuf, a, sd.top, u_all, b.ceil_now, s.ceil_now, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, cam.win_x, cam.win_y, false)
+                            draw_wall_region(mut fb, mut zbuf, a, tt, u_all, b.ceil_now, s.ceil_now, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, cam.win_x, cam.win_y, false)
                         }
                         // Lower texture.
                         if b.floor_now > s.floor_now + 0.001 && sd.bot >= 0 {
+                            let bt = if sd.bot.to_u64() < tex_lut.len() { tex_lut[sd.bot.to_u64()] } else { sd.bot }
                             let v_ref = if (l.flags & 16u32) != 0u32 { s.ceil_now + sd.rowoff } else { b.floor_now + sd.rowoff }
-                            draw_wall_region(mut fb, mut zbuf, a, sd.bot, u_all, s.floor_now, b.floor_now, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, cam.win_x, cam.win_y, false)
+                            draw_wall_region(mut fb, mut zbuf, a, bt, u_all, s.floor_now, b.floor_now, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, cam.win_x, cam.win_y, false)
                         }
                         // Masked middle texture in the opening.
                         let open_bot = if s.floor_now > b.floor_now { s.floor_now } else { b.floor_now }
                         let open_top = if s.ceil_now < b.ceil_now { s.ceil_now } else { b.ceil_now }
                         if sd.mid >= 0 && open_top > open_bot + 0.001 {
-                            let th = a.textures[sd.mid.to_u64()].h.to_f64()
+                            let mt = if sd.mid.to_u64() < tex_lut.len() { tex_lut[sd.mid.to_u64()] } else { sd.mid }
+                            let th = a.textures[mt.to_u64()].h.to_f64()
                             let v_ref = open_top + th + sd.rowoff
-                            draw_wall_region(mut fb, mut zbuf, a, sd.mid, u_all, open_bot, open_top, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, cam.win_x, cam.win_y, true)
+                            draw_wall_region(mut fb, mut zbuf, a, mt, u_all, open_bot, open_top, v_ref, t, x, level, cam.view_h, cam.cy, cam.focal, cam.z, cam.win_x, cam.win_y, true)
                         }
                     }
                 }

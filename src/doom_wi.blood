@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// BOOM — vanilla DOOM 1.10 single-player intermission ticker (wi_stuff.c).
+namespace boom
+
+pub const WI_STAT_NONE: i32 = -1i32
+pub const WI_STAT_STATCOUNT: i32 = 0i32
+pub const WI_STAT_SHOWNEXTLOC: i32 = 1i32
+
+// lnodes for episodes 0..2, 9 maps each, flattened x,y pairs
+pub const WI_LNODES: [i32; 54] = [
+    185,164, 148,143, 69,122, 209,102, 116,89, 166,55, 71,56, 135,29, 71,24,
+    254,25, 97,50, 188,64, 128,78, 214,92, 133,130, 208,136, 148,140, 235,158,
+    156,168, 48,154, 174,95, 265,75, 130,48, 279,23, 198,48, 140,25, 281,136,
+]
+
+// Animation definitions for episode 0 (shareware E1): 10 anims, 3 frames each, period 11.
+pub fn wi_ep0_anim_loc(j: i32) -> (i32, i32) {
+    if j == 0i32 { return (224, 104) }
+    if j == 1i32 { return (184, 160) }
+    if j == 2i32 { return (112, 136) }
+    if j == 3i32 { return (72, 112) }
+    if j == 4i32 { return (88, 96) }
+    if j == 5i32 { return (64, 48) }
+    if j == 6i32 { return (192, 40) }
+    if j == 7i32 { return (136, 16) }
+    if j == 8i32 { return (80, 16) }
+    (64, 24)
+}
+
+fn wi_m_random(mut g: Game) -> i32 {
+    g.m_rng = (g.m_rng + 1i32) & 255i32
+    RNDTABLE[g.m_rng.to_u64()].to_i32()
+}
+
+fn wi_init_animated_back(mut g: Game) {
+    if g.w_epsd == 0i32 {
+        let j = 0i32
+        while j < 10i32 {
+            g.inter_anim_ctr[j.to_u64()] = -1i32
+            g.inter_anim_next[j.to_u64()] = g.inter_bcnt + 1i32 + (wi_m_random(mut g) % 11i32)
+            j += 1i32
+        }
+    } else if g.w_epsd == 1i32 {
+        let j = 0i32
+        while j < 9i32 {
+            g.inter_anim_ctr[j.to_u64()] = -1i32
+            g.inter_anim_next[j.to_u64()] = g.inter_bcnt + 1i32
+            j += 1i32
+        }
+    } else if g.w_epsd == 2i32 {
+        let j = 0i32
+        while j < 7i32 {
+            g.inter_anim_ctr[j.to_u64()] = -1i32
+            let per = if j == 6i32 { 8i32 } else { 11i32 }
+            g.inter_anim_next[j.to_u64()] = g.inter_bcnt + 1i32 + (wi_m_random(mut g) % per)
+            j += 1i32
+        }
+    }
+}
+
+fn wi_update_animated_back(mut g: Game) {
+    if g.w_epsd == 0i32 {
+        let j = 0i32
+        while j < 10i32 {
+            if g.inter_bcnt == g.inter_anim_next[j.to_u64()] {
+                let c = g.inter_anim_ctr[j.to_u64()] + 1i32
+                if c >= 3i32 { c = 0i32 }
+                g.inter_anim_ctr[j.to_u64()] = c
+                g.inter_anim_next[j.to_u64()] = g.inter_bcnt + 11i32
+            }
+            j += 1i32
+        }
+    } else if g.w_epsd == 1i32 {
+        let j = 0i32
+        while j < 9i32 {
+            if g.inter_bcnt == g.inter_anim_next[j.to_u64()] {
+                let nanims = if j == 7i32 { 3i32 } else { 1i32 }
+                let level = if j == 7i32 { 8i32 } else if j == 8i32 { 8i32 } else { j + 1i32 }
+                let skip = g.inter_state == WI_STAT_STATCOUNT && j == 7i32
+                if !skip && g.w_next + 1i32 == level {
+                    let c = g.inter_anim_ctr[j.to_u64()] + 1i32
+                    if c == nanims { c -= 1i32 }
+                    g.inter_anim_ctr[j.to_u64()] = c
+                    g.inter_anim_next[j.to_u64()] = g.inter_bcnt + 11i32
+                }
+            }
+            j += 1i32
+        }
+    } else if g.w_epsd == 2i32 {
+        let j = 0i32
+        while j < 7i32 {
+            if g.inter_bcnt == g.inter_anim_next[j.to_u64()] {
+                let c = g.inter_anim_ctr[j.to_u64()] + 1i32
+                if c >= 3i32 { c = 0i32 }
+                g.inter_anim_ctr[j.to_u64()] = c
+                let per = if j == 6i32 { 8i32 } else { 11i32 }
+                g.inter_anim_next[j.to_u64()] = g.inter_bcnt + per
+            }
+            j += 1i32
+        }
+    }
+}
+
+pub fn wi_start(mut g: Game) {
+    g.inter_state = WI_STAT_STATCOUNT
+    g.inter_accel = false
+    g.inter_use_prev = false
+    g.inter_fire_prev = false
+    g.inter_sp_state = 1i32
+    g.inter_cnt_kills = -1i32
+    g.inter_cnt_items = -1i32
+    g.inter_cnt_secret = -1i32
+    g.inter_cnt_time = -1i32
+    g.inter_cnt_par = -1i32
+    g.inter_cnt_pause = 35i32
+    g.inter_bcnt = 0i32
+    g.w_snl_pointeron = false
+    wi_init_animated_back(mut g)
+}
+
+fn wi_init_show_next_loc(mut g: Game) {
+    g.inter_state = WI_STAT_SHOWNEXTLOC
+    g.inter_accel = false
+    g.inter_cnt_pause = 4i32 * 35i32
+    wi_init_animated_back(mut g)
+}
+
+fn wi_init_no_state(mut g: Game) {
+    g.inter_state = WI_STAT_NONE
+    g.inter_accel = false
+    g.inter_cnt_pause = 10i32
+}
+
+fn wi_snd(mut g: Game, id: u16) {
+    sound_play(mut g.snd, SFX_NAMES[id.to_u64()])
+}
+
+// Returns true when G_WorldDone should run (after NoState countdown).
+pub fn wi_ticker(mut g: Game, inp: Input) -> bool {
+    g.inter_bcnt += 1i32
+    g.inter_tics += 1i32
+    // WI_checkForAccelerate (BT_ATTACK or BT_USE rising edge)
+    let want_fire = inp.fire || inp.raw_fire
+    let mut_down = inp.use_edge || (inp.raw_buttons & 2u32) != 0u32 || key_hit_wi(inp, KEY_ENTER) || key_hit_wi(inp, KEY_SPACE)
+    if (want_fire && !g.inter_fire_prev) || (mut_down && !g.inter_use_prev) {
+        g.inter_accel = true
+        g.player.attackdown = true
+        g.player.usedown = true
+    } else if !want_fire && !mut_down {
+        g.player.attackdown = false
+        g.player.usedown = false
+    }
+    g.inter_fire_prev = want_fire
+    g.inter_use_prev = mut_down
+    if g.inter_state == WI_STAT_STATCOUNT {
+        wi_update_animated_back(mut g)
+        if g.inter_accel && g.inter_sp_state != 10i32 {
+            g.inter_accel = false
+            if g.w_maxkills > 0i32 { g.inter_cnt_kills = g.w_skills * 100i32 / g.w_maxkills } else { g.inter_cnt_kills = 0i32 }
+            if g.w_maxitems > 0i32 { g.inter_cnt_items = g.w_sitems * 100i32 / g.w_maxitems } else { g.inter_cnt_items = 0i32 }
+            if g.w_maxsecret > 0i32 { g.inter_cnt_secret = g.w_ssecret * 100i32 / g.w_maxsecret } else { g.inter_cnt_secret = 0i32 }
+            g.inter_cnt_time = g.w_stime / 35i32
+            g.inter_cnt_par = g.w_partime / 35i32
+            wi_snd(mut g, sfx_barexp)
+            g.inter_sp_state = 10i32
+        }
+        if g.inter_sp_state == 2i32 {
+            g.inter_cnt_kills += 2i32
+            if (g.inter_bcnt & 3i32) == 0i32 { wi_snd(mut g, sfx_pistol) }
+            let target = if g.w_maxkills > 0i32 { g.w_skills * 100i32 / g.w_maxkills } else { 0i32 }
+            if g.inter_cnt_kills >= target {
+                g.inter_cnt_kills = target
+                wi_snd(mut g, sfx_barexp)
+                g.inter_sp_state += 1i32
+            }
+        } else if g.inter_sp_state == 4i32 {
+            g.inter_cnt_items += 2i32
+            if (g.inter_bcnt & 3i32) == 0i32 { wi_snd(mut g, sfx_pistol) }
+            let target = if g.w_maxitems > 0i32 { g.w_sitems * 100i32 / g.w_maxitems } else { 0i32 }
+            if g.inter_cnt_items >= target {
+                g.inter_cnt_items = target
+                wi_snd(mut g, sfx_barexp)
+                g.inter_sp_state += 1i32
+            }
+        } else if g.inter_sp_state == 6i32 {
+            g.inter_cnt_secret += 2i32
+            if (g.inter_bcnt & 3i32) == 0i32 { wi_snd(mut g, sfx_pistol) }
+            let target = if g.w_maxsecret > 0i32 { g.w_ssecret * 100i32 / g.w_maxsecret } else { 0i32 }
+            if g.inter_cnt_secret >= target {
+                g.inter_cnt_secret = target
+                wi_snd(mut g, sfx_barexp)
+                g.inter_sp_state += 1i32
+            }
+        } else if g.inter_sp_state == 8i32 {
+            if (g.inter_bcnt & 3i32) == 0i32 { wi_snd(mut g, sfx_pistol) }
+            g.inter_cnt_time += 3i32
+            if g.inter_cnt_time >= g.w_stime / 35i32 { g.inter_cnt_time = g.w_stime / 35i32 }
+            g.inter_cnt_par += 3i32
+            if g.inter_cnt_par >= g.w_partime / 35i32 {
+                g.inter_cnt_par = g.w_partime / 35i32
+                if g.inter_cnt_time >= g.w_stime / 35i32 {
+                    wi_snd(mut g, sfx_barexp)
+                    g.inter_sp_state += 1i32
+                }
+            }
+        } else if g.inter_sp_state == 10i32 {
+            if g.inter_accel {
+                g.inter_accel = false
+                wi_snd(mut g, sfx_sgcock)
+                wi_init_show_next_loc(mut g)
+            }
+        } else if (g.inter_sp_state & 1i32) != 0i32 {
+            g.inter_cnt_pause -= 1i32
+            if g.inter_cnt_pause == 0i32 {
+                g.inter_sp_state += 1i32
+                g.inter_cnt_pause = 35i32
+            }
+        }
+    } else if g.inter_state == WI_STAT_SHOWNEXTLOC {
+        wi_update_animated_back(mut g)
+        g.inter_cnt_pause -= 1i32
+        if g.inter_cnt_pause == 0i32 || g.inter_accel {
+            wi_init_no_state(mut g)
+        } else {
+            g.w_snl_pointeron = (g.inter_cnt_pause & 31i32) < 20i32
+        }
+    } else if g.inter_state == WI_STAT_NONE {
+        wi_update_animated_back(mut g)
+        g.inter_cnt_pause -= 1i32
+        if g.inter_cnt_pause == 0i32 { return true }
+    }
+    false
+}
+
+fn key_hit_wi(inp: Input, code: i32) -> bool {
+    let i: u32 = 0u32
+    while i < inp.nkeys {
+        if inp.keys[i.to_u64()] == code { return true }
+        i += 1u32
+    }
+    false
+}

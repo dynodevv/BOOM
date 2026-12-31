@@ -65,35 +65,38 @@ next known divergence (tic 3983) is a one-tic lift/platform height timing differ
 
 BOOM is being brought toward 1:1 parity with vanilla DOOM 1.10, but it is **not there yet**.
 
-Working and reference-verified in the new engine:
+Reference-verified exact in the simulation core:
 
-- DOOM fixed-point player movement, `finesine`/`finecosine` tables, `P_SlideMove`, friction and
-  air control; blockmap collision and pickup touching.
-- Exact DOOM RNG, mobj state machine and `info.c` tables (states, mobjinfo, sounds, flags, damage,
-  pain chances, speeds, radii, heights).
-- Map thing spawning by skill bits, `MF_AMBUSH`, sound propagation (`P_NoiseAlert`), REJECT-based
-  sight rejection, enemy chase/movement/attack actions for shareware monsters, pain/death/drops.
-- Hitscan aiming/traces, puffs, blood, bullet/shotgun/chaingun/rocket/punch/chainsaw psprite
-  actions, ammo and weapon switching.
-- Doors/platforms/floor movers (still partly legacy), line specials, switches, teleporters,
-  damaging floors, secrets, lights, intermission and level flow.
-- Rendering: walls/floors/ceilings/sky/sprites/psprites, palette/colormap lighting, HUD, menus,
-  automap, title/help/intermission/victory screens.
+- **All three shareware demos (DEMO1/2/3) match vanilla DOOM 1.10 to their final tics** — player
+  fixed-point position/angle/health/armor/ammo/weapons/cards, view height/z, RNG index, kill/item/
+  secret counts, and the complete mobj state list. Regression tests cover all three demos.
+- Exact `finesine`/`finecosine` 10240-entry lookup data, `m_random` P_Random table, fixed-point
+  movement, `P_SlideMove`, friction, air control, blockmap traversal and pickup touching.
+- Exact thinker list with vanilla ordering: mobjs, `p_doors.c` vertical doors, `p_plats.c`
+  platforms, `p_floor.c` floors/stairs, `p_ceilng.c` ceilings/crushers, and `p_lights.c` light
+  thinkers, including `P_ChangeSector`/`P_ThingHeightClip` crushing and blockmap ordering.
+- Exact `p_sight.c` REJECT + BSP traversal `P_CheckSight`.
+- Exact `p_spec.c`/`p_switch.c` line specials, switches/buttons, `EV_Teleport`/`P_TeleportMove`,
+  donuts, stairs, scroll specials and `P_UpdateSpecials`.
+- Full `p_enemy.c` action set (all DOOM 1.10 monsters, bosses, Arch-Vile, Pain Elemental, Revenant,
+  Mancubus, Spider/Cyberdemon, Keen, Icon of Sin) and full `p_pspr.c` weapon actions.
+- Exact `P_DamageMobj`/`P_KillMobj`, `P_TouchSpecialThing` pickups and messages, `P_DeathThink`
+  and level reload respawn, inventory carry-over between maps, E1M8 boss death and episode finale.
+- Exact vanilla single-player intermission `WI_Ticker`/stats screen, finale text screen, status-bar
+  face state machine and status-bar widget layout.
 
 Still approximate or missing (not 1:1 yet):
 
-- The renderer is a portal column renderer, not DOOM's exact BSP/visplane renderer; sprite frame
-  flipping for mirrored rotations and some lighting/sky details differ.
-- Legacy sector movers are still updated after thinkers instead of being exact `p_doors.c` /
-  `p_plats.c` / `p_floor.c` thinkers; this causes the DEMO1 divergence at tic 3983 and some
-  crusher/platform edge cases.
-- `P_CheckSight` uses the REJECT matrix plus a line loop rather than DOOM's full BSP sight
-  traversal.
-- Non-shareware monster actions (and some boss/keen specials) are incomplete stubs.
-- Death currently freezes the world on the death screen instead of running DOOM's full
-  `P_DeathThink` world simulation.
-- Save/load slots, full intermission/finale parity, exact status-bar face logic, attract-demo loop,
-  and OPL-accurate music (the MUS player is a from-scratch synth) are not done.
+- **Renderer:** still a portal column renderer rather than DOOM's BSP/visplane renderer; animated
+  flats/textures and scroll specials are translated from `p_spec.c`, but exact visplane clipping,
+  sky mapping, sprite clipping/flipping, fullbright/fixed colormaps and palette shifts are not
+  pixel-identical yet.
+- Menus, automap, save/load slots, attract-demo loop, and death/respawn front-end screens are still
+  simplified relative to `m_menu.c`/`am_map.c`/`p_saveg.c`.
+- Audio: the MUS player is a from-scratch synthesizer rather than OPL2-accurate DMX playback;
+  sound effect console/pitch behavior is approximate.
+- Non-shareware content and actions are implemented from source but not yet reference-tested
+  against retail DOOM WADs (only shareware `DOOM1.WAD` demos/maps are covered by the harness).
 
 ## What is in the box
 
@@ -123,7 +126,7 @@ Still approximate or missing (not 1:1 yet):
 
 ## Running from source
 
-Requirements on Linux: Blood 0.0.19, Clang 16+, SDL2 headers and library.
+Requirements on Linux: Blood 0.0.28, Clang 16+, SDL2 headers and library.
 
 ```sh
 ./scripts/fetch_wad.sh          # downloads shareware DOOM1.WAD into ./doom1.wad
@@ -161,8 +164,9 @@ Other flags: `--play E1M3` (skip the title), `--skill 0..4`, `--nosound`, `--hea
 `package.blood` has Linux, macOS and Windows `Ffi.Link` sections. Cross builds use SDL2 headers and
 runtime libraries under `.deps/sdl2/` (git-ignored):
 
-- **Linux:** uses system SDL2; the release binary is linked with `RUNPATH=$ORIGIN` and ships
-  `libSDL2-2.0.so.0` beside it.
+- **Linux:** uses system SDL2. Blood 0.0.28 refuses `$ORIGIN` rpaths in `package.blood`; release
+  archives should ship `libSDL2-2.0.so.0` beside the binary with a launcher setting
+  `LD_LIBRARY_PATH` or patch RUNPATH after linking.
 - **macOS arm64:** `BLOOD_MACOSX_SDK=<MacOSX15.5.sdk> BLOOD_CC=<clang wrapper with -fuse-ld=lld and
   -isysroot>`; `blood build boom.main --target aarch64-apple-darwin -o boom`. The binary links
   `@rpath/SDL2.framework/Versions/A/SDL2` with rpath `@executable_path`; ship `SDL2.framework` next
@@ -180,7 +184,10 @@ Everything except `src/sdl_shim.c` is Blood. The package has no external depende
 | `src/wad.blood` | WAD directory, palettes, colormaps, patch decoding, texture composition, flats, sprites, UI patches |
 | `src/map.blood` | Map lumps → vertices, lines, sides, sectors, BSP nodes/subsectors, things, blockmap, REJECT |
 | `src/doomdata.blood` | Generated DOOM 1.10 tables: states, mobjinfo, flags, action IDs, sounds, RNG table, tantoangle, sprite names |
-| `src/doom.blood` | Vanilla DOOM simulation core: RNG, mobjs, thinkers, movement, hitscan, missiles, damage, pickups, AI, psprite weapons, sight |
+| `src/doom.blood` | Vanilla DOOM simulation core: RNG, mobjs, movement, hitscan, missiles, damage, pickups, AI, psprite weapons, sight |
+| `src/doom_special.blood` | Exact vanilla doors, platforms, floors, ceilings, line specials, switches, teleporters, light triggers |
+| `src/doom_enemy.blood` | Remaining vanilla `p_enemy.c` monster/boss actions |
+| `src/doom_wi.blood`, `src/doom_st.blood` | Vanilla intermission ticker and status-bar face state machine |
 | `src/render.blood` | Column portal renderer, walls/floors/ceilings/sky, lighting, animated flats, masked sprites |
 | `src/actors.blood` | Sprite collection for the DOOM mobj simulation |
 | `src/game.blood` | Game/player state, input model, level flow, legacy movers/specials, psprite/weapon glue |
@@ -203,7 +210,7 @@ library is organized.
 ## Tests and checks
 
 ```sh
-blood test        # 24 tests; WAD-backed tests skip automatically when no IWAD is present
+blood test        # 26 tests; WAD-backed tests skip automatically when no IWAD is present
 blood check
 blood lint        # 0 findings
 ```

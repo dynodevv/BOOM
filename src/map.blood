@@ -41,6 +41,7 @@ pub struct Sector {
     pub special: i32
     pub tag: i32
     pub lines: Vec<u32>
+    pub special_id: i32
 }
 
 @derive(Copy)
@@ -94,6 +95,8 @@ pub struct Map {
     pub bmap_h: i32
     pub bmap: Vec<u16>
     pub reject: Vec<u8>
+    pub tex_h: Vec<u32>
+    pub switch_pairs: Vec<i32>
 }
 
 fn lump_at(w: Wad, idx: i32) -> (u64, u64) {
@@ -119,6 +122,8 @@ pub fn empty_map(name: str) -> Map {
         bmap_x: 0i32, bmap_y: 0i32, bmap_w: 0i32, bmap_h: 0i32,
         bmap: Vec.with_capacity<u16>(0u64),
         reject: Vec.with_capacity<u8>(0u64),
+        tex_h: Vec.with_capacity<u32>(0u64),
+        switch_pairs: Vec.with_capacity<i32>(0u64),
     }
 }
 
@@ -164,7 +169,7 @@ pub fn map_load(w: Wad, a: Assets, name: str) -> Map {
             floor_h: fh, ceil_h: ch, floor_now: fh, ceil_now: ch,
             floor_tex: ftex, ceil_tex: ctex,
             light: li, light_now: li, special: sp, tag: tg,
-            lines: Vec.with_capacity<u32>(8u64),
+            lines: Vec.with_capacity<u32>(8u64), special_id: -1i32,
         })
         si += 1
     }
@@ -325,6 +330,15 @@ pub fn map_load(w: Wad, a: Assets, name: str) -> Map {
         }
         i += 1
     }
+    for tx in a.textures { m.tex_h.push(tx.h) }
+    let snames = ["SW1BRCOM", "SW2BRCOM", "SW1BRN1", "SW2BRN1", "SW1BRN2", "SW2BRN2",
+        "SW1BRNGN", "SW2BRNGN", "SW1BROWN", "SW2BROWN", "SW1COMM", "SW2COMM",
+        "SW1COMP", "SW2COMP", "SW1DIRT", "SW2DIRT", "SW1EXIT", "SW2EXIT",
+        "SW1GRAY", "SW2GRAY", "SW1GRAY1", "SW2GRAY1", "SW1METAL", "SW2METAL",
+        "SW1PIPE", "SW2PIPE", "SW1SLAD", "SW2SLAD", "SW1STARG", "SW2STARG",
+        "SW1STON1", "SW2STON1", "SW1STON2", "SW2STON2", "SW1STONE", "SW2STONE",
+        "SW1STRTN", "SW2STRTN"]
+    for nm in snames { m.switch_pairs.push(find_tex(a, nm)) }
     m
 }
 

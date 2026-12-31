@@ -242,9 +242,17 @@ test "E1M1 exit switch finishes level and Enter advances to E1M2" {
     }
     assert g.mode == MODE_INTER
     assert g.next_map == "E1M2"
-    // Press Enter on the intermission screen.
-    g.inter_tics = 20i32
-    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    // Advance the vanilla WI_Ticker intermission (accelerate with Enter, then
+    // the ShowNextLoc/NoState countdown loads the next level).
+    let guard: u32 = 0u32
+    while g.mode == MODE_INTER && guard < 1000u32 {
+        if (guard & 1u32) == 0u32 {
+            game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+        } else {
+            game_update(mut g, inp, wad, assets, mut map)
+        }
+        guard += 1u32
+    }
     assert g.mode == MODE_PLAY
     assert g.level == "E1M2"
     assert g.player.ammo[0u64] == 50i32
@@ -734,5 +742,105 @@ test "DEMO1 fixed-point player physics matches vanilla through the wall slide at
     assert f64_abs(g.player.x + 383.4113) < 0.001
     assert f64_abs(g.player.y + 125.4475) < 0.001
     assert g.player.armor == 100i32
+    }
+}
+
+fn play_demo_to_end(mut g: Game, w: Wad, a: Assets, mut m: Map, lump: str) -> bool {
+    if !demo_start(mut g, w, a, mut m, lump) { return false }
+    let guard: u32 = 0u32
+    while g.demo_active && guard < 20000u32 {
+        let inp = demo_next_input(mut g)
+        if !g.demo_active { break }
+        game_update(mut g, inp, w, a, mut m)
+    }
+    true
+}
+
+test "All three shareware demos match vanilla DOOM 1.10 to the final tic" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    // DEMO1 (E1M5) 5026 tics
+    let m1 = empty_map("")
+    let g1 = game_new(wad)
+    assert play_demo_to_end(mut g1, wad, assets, mut m1, "DEMO1")
+    let p1 = g1.player
+    assert p1.fx == 87385351i64 && p1.fy == 84364146i64 && p1.fz == 5767168i64
+    assert p1.bang == 2514731840u32
+    assert g1.mobjs[p1.mo_idx.to_u64()].health == -1i32
+    assert p1.armor == 36i32 && p1.armor_kind == 2i32
+    assert p1.ammo == [103i32, 0i32, 0i32, 0i32]
+    assert p1.weapon == 1i32 && p1.pending_weapon == -1i32
+    assert p1.cards[0u64] == false && p1.cards[1u64] == true
+    assert g1.rng == 181u64 && g1.kills == 61i32 && g1.items == 7i32 && g1.secrets == 1i32
+    assert p1.player_state == 1u8 && p1.view_height == 393216i64 && p1.view_z == 6160384.0f64 / 65536.0f64
+    // DEMO2 (E1M3) 3836 tics
+    let m2 = empty_map("")
+    let g2 = game_new(wad)
+    assert play_demo_to_end(mut g2, wad, assets, mut m2, "DEMO2")
+    let p2 = g2.player
+    assert p2.fx == -9362093i64 && p2.fy == -84944896i64 && p2.fz == 3145728i64
+    assert p2.bang == 2688383391u32
+    assert g2.mobjs[p2.mo_idx.to_u64()].health == -11i32
+    assert p2.armor == 0i32 && p2.ammo == [140i32, 34i32, 0i32, 0i32]
+    assert g2.rng == 75u64 && g2.kills == 41i32 && g2.items == 14i32 && g2.secrets == 0i32
+    assert g2.total_kills == 74i32 && g2.total_items == 95i32 && g2.total_secrets == 7i32
+    // DEMO3 (E1M7) 2134 tics
+    let m3 = empty_map("")
+    let g3 = game_new(wad)
+    assert play_demo_to_end(mut g3, wad, assets, mut m3, "DEMO3")
+    let p3 = g3.player
+    assert p3.fx == -91417116i64 && p3.fy == -164628508i64 && p3.fz == 7340032i64
+    assert p3.bang == 2593932736u32
+    assert g3.mobjs[p3.mo_idx.to_u64()].health == 0i32
+    assert p3.armor == 68i32 && p3.ammo == [70i32, 14i32, 0i32, 0i32]
+    assert g3.rng == 207u64 && g3.kills == 20i32 && g3.items == 9i32 && g3.secrets == 0i32
+    assert g3.total_kills == 84i32 && g3.total_items == 84i32 && g3.total_secrets == 4i32
+    }
+}
+
+test "E1M8 mobj boss death lowers the tagged 666 floor after both Barons die" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M8", 2i32, true)
+    let barons = Vec.with_capacity<i32>(4u64)
+    let i: u64 = 0u64
+    while i < g.mobjs.len() {
+        let mo = g.mobjs[i]
+        if mo.exists && mo.kind == MT_BRUISER { barons.push(i.to_i32()) }
+        i += 1u64
+    }
+    assert barons.len() == 2u64
+    let tagsec = -1i32
+    let si: u64 = 0u64
+    while si < map.sectors.len() {
+        if map.sectors[si].tag == 666i32 { tagsec = si.to_i32() }
+        si += 1u64
+    }
+    assert tagsec >= 0i32
+    let start_h = map.sectors[tagsec.to_u64()].floor_h
+    let pidx = g.player.mo_idx
+    p_damage_mobj(mut g, mut map, barons[0u64], pidx, pidx, 100000i32)
+    let inp = input_empty()
+    let t: u32 = 0u32
+    while t < 160u32 {
+        play_tic(mut g, inp, wad, assets, mut map)
+        t += 1u32
+    }
+    assert map.sectors[tagsec.to_u64()].floor_now == start_h
+    p_damage_mobj(mut g, mut map, barons[1u64], pidx, pidx, 100000i32)
+    t = 0u32
+    while t < 300u32 {
+        play_tic(mut g, inp, wad, assets, mut map)
+        t += 1u32
+    }
+    assert map.sectors[tagsec.to_u64()].floor_now < start_h
     }
 }

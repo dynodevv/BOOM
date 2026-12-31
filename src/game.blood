@@ -46,35 +46,50 @@ pub const PKE_BACKPACK: u8 = 6u8
 
 // DOOM's finesine table (tables.c): 8192 midpoint sine samples, 16.16 fixed.
 // Value = trunc(sin((i+0.5)*2*pi/8192)*65536) with 21 table anomalies in id's data.
-fn doom_finesine(idx: u32) -> i32 {
-    let k = idx & 8191u32
-    let v = (std.f64.sin((k.to_f64() + 0.5) * 6.283185307179586 / 8192.0) * 65536.0).to_i32()
-    if k == 455u32 { return v + 1i32 }
-    if k == 1080u32 { return v + 1i32 }
-    if k == 2268u32 { return v - 1i32 }
-    if k == 3212u32 { return v + 1i32 }
-    if k == 3324u32 { return v + 1i32 }
-    if k == 3640u32 { return v + 1i32 }
-    if k == 3822u32 { return v - 1i32 }
-    if k == 4147u32 { return v - 1i32 }
-    if k == 4551u32 { return v - 1i32 }
-    if k == 4959u32 { return v + 1i32 }
-    if k == 5174u32 { return v + 1i32 }
-    if k == 6722u32 { return v + 1i32 }
-    if k == 7111u32 { return v - 1i32 }
-    if k == 7140u32 { return v + 1i32 }
-    if k == 7170u32 { return v + 1i32 }
-    if k == 7328u32 { return v + 1i32 }
-    if k == 7396u32 { return v + 1i32 }
-    if k == 7420u32 { return v - 1i32 }
-    if k == 7947u32 { return v + 1i32 }
-    if k == 8077u32 { return v + 1i32 }
-    if k == 8140u32 { return v - 1i32 }
+fn doom_finesine_abs(idx: u32) -> i32 {
+    let v = (std.f64.sin((idx.to_f64() + 0.5) * 6.283185307179586 / 8192.0) * 65536.0).to_i32()
+    if idx == 455u32 { return v + 1i32 }
+    if idx == 1080u32 { return v + 1i32 }
+    if idx == 2268u32 { return v - 1i32 }
+    if idx == 3212u32 { return v + 1i32 }
+    if idx == 3324u32 { return v + 1i32 }
+    if idx == 3640u32 { return v + 1i32 }
+    if idx == 3822u32 { return v - 1i32 }
+    if idx == 4147u32 { return v - 1i32 }
+    if idx == 4551u32 { return v - 1i32 }
+    if idx == 4959u32 { return v + 1i32 }
+    if idx == 5174u32 { return v + 1i32 }
+    if idx == 6722u32 { return v + 1i32 }
+    if idx == 7111u32 { return v - 1i32 }
+    if idx == 7140u32 { return v + 1i32 }
+    if idx == 7170u32 { return v + 1i32 }
+    if idx == 7328u32 { return v + 1i32 }
+    if idx == 7396u32 { return v + 1i32 }
+    if idx == 7420u32 { return v - 1i32 }
+    if idx == 7947u32 { return v + 1i32 }
+    if idx == 8077u32 { return v + 1i32 }
+    if idx == 8140u32 { return v - 1i32 }
+    if idx == 8262u32 { return v + 1i32 }
+    if idx == 8306u32 { return v - 1i32 }
+    if idx == 8821u32 { return v + 1i32 }
+    if idx == 8823u32 { return v + 1i32 }
+    if idx == 8963u32 { return v + 1i32 }
+    if idx == 9055u32 { return v - 1i32 }
+    if idx == 9259u32 { return v + 1i32 }
+    if idx == 9272u32 { return v + 1i32 }
+    if idx == 9325u32 { return v - 1i32 }
+    if idx == 9451u32 { return v + 1i32 }
+    if idx == 9465u32 { return v + 1i32 }
+    if idx == 10019u32 { return v - 1i32 }
     v
 }
 
+fn doom_finesine(idx: u32) -> i32 {
+    doom_finesine_abs(idx & 8191u32)
+}
+
 fn doom_finecosine(idx: u32) -> i32 {
-    doom_finesine((idx + 2048u32) & 8191u32)
+    doom_finesine_abs((idx & 8191u32) + 2048u32)
 }
 
 /// 16.16 fixed multiply with DOOM's arithmetic shift (floors toward -inf).
@@ -194,6 +209,7 @@ pub struct Player {
     pub face_attack: i32
     pub face_pain: i32
     pub face_evil: i32
+    pub attacker: i32
     pub god: bool
     pub noclip: bool
     pub dead: bool
@@ -220,7 +236,7 @@ pub fn player_new() -> Player {
         refire: 0i32, attackdown: false, usedown: false, extralight: 0i32, player_state: 0u8,
         powers: [0i32, 0i32, 0i32, 0i32, 0i32, 0i32], cards: [false, false, false, false, false, false],
         bob: 0i64, cmd_buttons: 0u32, cmd_fwd: 0i32, cmd_side: 0i32,
-        face_attack: 0i32, face_pain: 0i32, face_evil: 0i32,
+        face_attack: 0i32, face_pain: 0i32, face_evil: 0i32, attacker: -1i32,
         god: false, noclip: false, dead: false,
     }
 }
@@ -289,6 +305,8 @@ pub struct Game {
     pub difficulty: i32
     pub level: str
     pub level_index: u8
+    pub episode: i32
+    pub mapnum: i32
     pub next_map: str
     pub help_return: u8
     pub player: Player
@@ -359,6 +377,64 @@ pub struct Game {
     pub block_prev: Vec<i32>
     pub line_valid: Vec<u32>
     pub validcount: u32
+    pub thinkers: Vec<Thinker>
+    pub doors: Vec<VlDoor>
+    pub plats: Vec<PlatState>
+    pub floors: Vec<FloorMove>
+    pub ceilings: Vec<CeilMove>
+    pub buttons: Vec<Button>
+    pub line_specials: Vec<u32>
+    pub sight_x: i64
+    pub sight_y: i64
+    pub sight_dx: i64
+    pub sight_dy: i64
+    pub sight_z: i64
+    pub sight_top: i64
+    pub sight_bot: i64
+    pub sight_t2x: i64
+    pub sight_t2y: i64
+    pub brain_targets: Vec<i32>
+    pub brain_target_on: i32
+    pub brain_easy: i32
+    pub finale_stage: u8
+    pub inter_state: i32
+    pub inter_bcnt: i32
+    pub inter_accel: bool
+    pub inter_use_prev: bool
+    pub inter_fire_prev: bool
+    pub inter_sp_state: i32
+    pub inter_cnt_kills: i32
+    pub inter_cnt_items: i32
+    pub inter_cnt_secret: i32
+    pub inter_cnt_time: i32
+    pub inter_cnt_par: i32
+    pub inter_cnt_pause: i32
+    pub inter_anim_ctr: [i32; 10]
+    pub inter_anim_next: [i32; 10]
+    pub inter_rng: i32
+    pub w_epsd: i32
+    pub w_last: i32
+    pub w_next: i32
+    pub w_secretexit: bool
+    pub w_didsecret: bool
+    pub w_maxkills: i32
+    pub w_maxitems: i32
+    pub w_maxsecret: i32
+    pub w_partime: i32
+    pub w_skills: i32
+    pub w_sitems: i32
+    pub w_ssecret: i32
+    pub w_stime: i32
+    pub w_snl_pointeron: bool
+    pub didsecret: bool
+    pub m_rng: i32
+    pub st_faceindex: i32
+    pub st_facecount: i32
+    pub st_priority: i32
+    pub st_randomnumber: i32
+    pub st_oldhealth: i32
+    pub st_lastattackdown: i32
+    pub st_oldweapons: u32
 }
 
 pub fn game_new(w: Wad) -> Game {
@@ -369,7 +445,7 @@ pub fn game_new(w: Wad) -> Game {
         paused: false, menu_sel: 0i32, menu_page: 0u8, menu_msg: "", help_page: 0u8,
         show_messages: true, sensitivity: 5i32, detail_level: 0u8, screen_size: 6i32,
         pause_sel: 0i32, dead_sel: 0i32, dead_tics: 0i32, difficulty: 2i32,
-        level: "", level_index: 0u8, next_map: "", help_return: MODE_TITLE,
+        level: "", level_index: 0u8, episode: 1i32, mapnum: 1i32, next_map: "", help_return: MODE_TITLE,
         player: player_new(),
         enemies: Vec.with_capacity<Enemy>(64u64),
         pickups: Vec.with_capacity<Pickup>(128u64),
@@ -408,6 +484,29 @@ pub fn game_new(w: Wad) -> Game {
         block_prev: Vec.with_capacity<i32>(0u64),
         line_valid: Vec.with_capacity<u32>(0u64),
         validcount: 0u32,
+        thinkers: Vec.with_capacity<Thinker>(512u64),
+        doors: Vec.with_capacity<VlDoor>(32u64),
+        plats: Vec.with_capacity<PlatState>(16u64),
+        floors: Vec.with_capacity<FloorMove>(32u64),
+        ceilings: Vec.with_capacity<CeilMove>(16u64),
+        buttons: Vec.with_capacity<Button>(16u64),
+        line_specials: Vec.with_capacity<u32>(32u64),
+        sight_x: 0i64, sight_y: 0i64, sight_dx: 0i64, sight_dy: 0i64,
+        sight_z: 0i64, sight_top: 0i64, sight_bot: 0i64, sight_t2x: 0i64, sight_t2y: 0i64,
+        brain_targets: Vec.with_capacity<i32>(32u64), brain_target_on: 0i32, brain_easy: 0i32,
+        finale_stage: 0u8,
+        inter_state: -1i32, inter_bcnt: 0i32, inter_accel: false, inter_use_prev: false, inter_fire_prev: false,
+        inter_sp_state: 0i32, inter_cnt_kills: 0i32, inter_cnt_items: 0i32, inter_cnt_secret: 0i32,
+        inter_cnt_time: 0i32, inter_cnt_par: 0i32, inter_cnt_pause: 0i32,
+        inter_anim_ctr: [-1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32, -1i32],
+        inter_anim_next: [0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32],
+        inter_rng: 0i32,
+        w_epsd: 0i32, w_last: 0i32, w_next: 0i32, w_secretexit: false, w_didsecret: false,
+        w_maxkills: 0i32, w_maxitems: 0i32, w_maxsecret: 0i32, w_partime: 0i32,
+        w_skills: 0i32, w_sitems: 0i32, w_ssecret: 0i32, w_stime: 0i32,
+        w_snl_pointeron: false, didsecret: false,
+        m_rng: 0i32, st_faceindex: 0i32, st_facecount: 0i32, st_priority: 0i32,
+        st_randomnumber: 0i32, st_oldhealth: -1i32, st_lastattackdown: -1i32, st_oldweapons: 0u32,
     }
 }
 
@@ -456,6 +555,8 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
     g.enemies.clear(); g.pickups.clear(); g.props.clear(); g.projectiles.clear(); g.effects.clear(); g.movers.clear()
     g.level = name.clone()
     g.level_index = if name.len() >= 4u64 { (name.byte(3u64) - 48u8) } else { 1u8 }
+    g.mapnum = if name.len() >= 4u64 { (name.byte(3u64) - 48u8).to_i32() } else { 1i32 }
+    g.episode = if name.len() >= 4u64 && name.byte(0u64) == 'E' { (name.byte(1u64) - 48u8).to_i32() } else { 1i32 }
     g.difficulty = difficulty
     g.level_tics = 0u32
     g.tic = 0u32
@@ -471,6 +572,7 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
     g.cheat_buf = ""
     if reset_inventory {
         g.player = player_new()
+        g.m_rng = 0i32
     }
     g.player.vx = 0.0; g.player.vy = 0.0
     g.player.dead = false
@@ -604,7 +706,7 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
     // Vanilla DOOM simulation state (mobjs, player proxy, psprites) for this level.
     // Legacy approximate arrays above are kept only for legacy unit tests/fallbacks;
     // their RNG draws are discarded by the P_ClearRandom inside doom_spawn_level.
-    doom_spawn_level(mut g, mut m, difficulty)
+    doom_spawn_level(mut g, mut m, difficulty, reset_inventory)
     let song = "D_${name}"
     music_start(mut g.snd, w, song)
 }
@@ -1253,7 +1355,7 @@ fn try_teleport(mut g: Game, m: Map, tag: i32, side_before: u32) -> bool {
 fn trigger_exit(mut g: Game, secret: bool) {
     if g.exit_requested { return }
     g.exit_requested = true
-    g.exit_delay = 20i32
+    g.exit_delay = 0i32
     g.secret_exit = secret
 }
 
@@ -2132,33 +2234,94 @@ fn sector_effects(mut g: Game, mut m: Map) {
 pub fn finish_level(mut g: Game, w: Wad, a: Assets, mut m: Map) {
     let _ = a
     let _ = m
-    music_start(mut g.snd, w, "D_INTER")
-    g.mode = MODE_INTER
-    g.inter_tics = 0i32
     g.paused = false
     g.automap = false
+    g.exit_requested = false
+    // G_PlayerFinishLevel: clear powers/cards/flashes
     let pp = g.player
     pp.vx = 0.0; pp.vy = 0.0
-    // DOOM clears keys and power-ups when a level is completed.
-    pp.keys = 0i32; pp.invuln = 0i32; pp.light_amp = 0i32
-    pp.berserk = false; pp.comp_map = false; pp.pending_weapon = -1i32
-    pp.weapon_cd = 0i32; pp.weapon_anim = 0i32; pp.weapon_flash = 0i32
+    pp.powers = [0i32, 0i32, 0i32, 0i32, 0i32, 0i32]
+    pp.cards = [false, false, false, false, false, false]
+    pp.keys = 0i32
+    pp.invuln = 0i32; pp.light_amp = 0i32
+    pp.berserk = false; pp.comp_map = false
+    pp.damage_flash = 0i32; pp.pickup_flash = 0i32; pp.bonus_flash = 0i32
+    pp.extralight = 0i32
     g.player = pp
-    let cur = g.level.clone()
-    let nm: str = ""
-    if g.secret_exit && cur == "E1M3" { nm = "E1M9" }
-    else if cur == "E1M1" { nm = "E1M2" }
-    else if cur == "E1M2" { nm = "E1M3" }
-    else if cur == "E1M3" { nm = "E1M4" }
-    else if cur == "E1M4" { nm = "E1M5" }
-    else if cur == "E1M5" { nm = "E1M6" }
-    else if cur == "E1M6" { nm = "E1M7" }
-    else if cur == "E1M7" { nm = "E1M8" }
-    else if cur == "E1M8" { nm = "" }
-    else if cur == "E1M9" { nm = "E1M4" }
-    g.next_map = nm
+    let mi = g.player.mo_idx
+    if mi >= 0i32 && mi.to_u64() < g.mobjs.len() { g.mobjs[mi.to_u64()].flags &= ~MF_SHADOW }
     g.message = ""
     g.message_tics = 0i32
+    let mapn = g.mapnum
+    let eps = g.episode
+    if mapn == 8 {
+        g.next_map = ""
+        g.mode = MODE_VICTORY
+        g.victory_tics = 0i32
+        g.finale_stage = 0u8
+        music_start(mut g.snd, w, "D_VICTOR")
+        return
+    }
+    let nm: str = ""
+    if g.secret_exit {
+        nm = "E${eps}M9"
+    } else if mapn == 9 {
+        let nxt = if eps == 1i32 { 4i32 } else if eps == 2i32 { 6i32 } else if eps == 3i32 { 7i32 } else { 3i32 }
+        nm = "E${eps}M${nxt}"
+    } else if mapn < 8 {
+        nm = "E${eps}M${mapn + 1i32}"
+    } else {
+        nm = ""
+    }
+    g.next_map = nm
+    music_start(mut g.snd, w, "D_INTER")
+    // G_DoCompleted: fill wminfo and WI_Start
+    if mapn == 9 { g.didsecret = true }
+    g.w_epsd = eps - 1i32
+    g.w_last = mapn - 1i32
+    g.w_secretexit = g.secret_exit
+    g.w_didsecret = g.didsecret
+    if g.secret_exit {
+        g.w_next = 8i32
+    } else if mapn == 9 {
+        if eps == 1i32 { g.w_next = 3i32 }
+        else if eps == 2i32 { g.w_next = 5i32 }
+        else if eps == 3i32 { g.w_next = 6i32 }
+        else { g.w_next = 2i32 }
+    } else {
+        g.w_next = mapn
+    }
+    g.w_maxkills = g.total_kills
+    g.w_maxitems = g.total_items
+    g.w_maxsecret = g.total_secrets
+    let mut_par = 30i32
+    if eps == 1i32 {
+        if mapn == 1i32 { mut_par = 30i32 } else if mapn == 2i32 { mut_par = 75i32 }
+        else if mapn == 3i32 { mut_par = 120i32 } else if mapn == 4i32 { mut_par = 90i32 }
+        else if mapn == 5i32 { mut_par = 165i32 } else if mapn == 6i32 { mut_par = 180i32 }
+        else if mapn == 7i32 { mut_par = 180i32 } else if mapn == 8i32 { mut_par = 30i32 }
+        else if mapn == 9i32 { mut_par = 165i32 }
+    } else if eps == 2i32 {
+        if mapn == 1i32 { mut_par = 90i32 } else if mapn == 2i32 { mut_par = 90i32 }
+        else if mapn == 3i32 { mut_par = 90i32 } else if mapn == 4i32 { mut_par = 120i32 }
+        else if mapn == 5i32 { mut_par = 90i32 } else if mapn == 6i32 { mut_par = 360i32 }
+        else if mapn == 7i32 { mut_par = 240i32 } else if mapn == 8i32 { mut_par = 30i32 }
+        else if mapn == 9i32 { mut_par = 170i32 }
+    } else if eps == 3i32 {
+        if mapn == 1i32 { mut_par = 90i32 } else if mapn == 2i32 { mut_par = 45i32 }
+        else if mapn == 3i32 { mut_par = 90i32 } else if mapn == 4i32 { mut_par = 150i32 }
+        else if mapn == 5i32 { mut_par = 90i32 } else if mapn == 6i32 { mut_par = 90i32 }
+        else if mapn == 7i32 { mut_par = 165i32 } else if mapn == 8i32 { mut_par = 30i32 }
+        else if mapn == 9i32 { mut_par = 135i32 }
+    }
+    g.w_partime = 35i32 * mut_par
+    g.w_skills = g.kills
+    g.w_sitems = g.items
+    g.w_ssecret = g.secrets
+    g.w_stime = g.level_tics.to_i32()
+    g.mode = MODE_INTER
+    g.inter_tics = 0i32
+    wi_start(mut g)
 }
 
 // ---------------------------------------------------------------------------
@@ -2274,138 +2437,9 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
         b0 | b1 | b2
     }
     doom_gameplay_tic(mut g, cmd_fwd, cmd_side, cmd_turn, cmd_buttons, w, a, mut m)
+    st_ticker(mut g)
     if g.mode == MODE_PLAY && g.exit_requested {
-        g.exit_delay -= 1i32
-        if g.exit_delay <= 0i32 {
-            finish_level(mut g, w, a, mut m)
-        }
-    }
-}
-
-fn doom_thing_height_clip(mut g: Game, m: Map, idx: i32) -> bool {
-    let mo = g.mobjs[idx.to_u64()]
-    if !mo.exists { return true }
-    let onfloor = mo.z == mo.floorz
-    let mc = mobj_check_position(mut g, m, idx, mo.x, mo.y)
-    let mo2 = g.mobjs[idx.to_u64()]
-    mo2.floorz = mc.floorz
-    mo2.ceilz = mc.ceilz
-    if onfloor {
-        mo2.z = mo2.floorz
-    } else if mo2.z + mo2.height > mo2.ceilz {
-        mo2.z = mo2.ceilz - mo2.height
-    }
-    g.mobjs[idx.to_u64()] = mo2
-    if mo2.ceilz - mo2.floorz < mo2.height { return false }
-    true
-}
-
-fn doom_pit_change_sector(mut g: Game, m: Map, idx: i32, crunch: bool) {
-    if doom_thing_height_clip(mut g, m, idx) { return }
-    let t = g.mobjs[idx.to_u64()]
-    if t.health <= 0i32 {
-        let _ = p_set_mobj_state(mut g, m, idx, S_GIBS)
-        let t2 = g.mobjs[idx.to_u64()]
-        t2.flags &= ~MF_SOLID
-        t2.height = 0i64
-        t2.radius = 0i64
-        g.mobjs[idx.to_u64()] = t2
-        return
-    }
-    if (t.flags & MF_DROPPED) != 0u32 {
-        p_remove_mobj(mut g, m, idx)
-        return
-    }
-    if (t.flags & MF_SHOOTABLE) == 0u32 { return }
-    if crunch && (g.level_tics & 3u32) == 1u32 {
-        p_damage_mobj(mut g, m, idx, -1i32, -1i32, 10)
-        let t3 = g.mobjs[idx.to_u64()]
-        if !t3.exists { return }
-        let bidx = p_spawn_mobj(mut g, m, t3.x, t3.y, t3.z + t3.height / 2i64, MT_BLOOD)
-        let r1 = p_random(mut g).to_i64()
-        let r2 = p_random(mut g).to_i64()
-        let r3 = p_random(mut g).to_i64()
-        let r4 = p_random(mut g).to_i64()
-        let b = g.mobjs[bidx.to_u64()]
-        b.momx = (r1 - r2) << 12i64
-        b.momy = (r3 - r4) << 12i64
-        g.mobjs[bidx.to_u64()] = b
-    }
-}
-
-fn doom_change_sector(mut g: Game, m: Map, sec: u32, crunch: bool) {
-    let si = sec.to_u64()
-    if si >= m.sectors.len() { return }
-    let lines = m.sectors[si].lines
-    let minx = 1.0e30f64
-    let miny = 1.0e30f64
-    let maxx = -1.0e30f64
-    let maxy = -1.0e30f64
-    let k: u64 = 0u64
-    while k < lines.len() {
-        let l = m.lines[lines[k].to_u64()]
-        if l.x1 < minx { minx = l.x1 }
-        if l.x2 < minx { minx = l.x2 }
-        if l.x1 > maxx { maxx = l.x1 }
-        if l.x2 > maxx { maxx = l.x2 }
-        if l.y1 < miny { miny = l.y1 }
-        if l.y2 < miny { miny = l.y2 }
-        if l.y1 > maxy { maxy = l.y1 }
-        if l.y2 > maxy { maxy = l.y2 }
-        k += 1u64
-    }
-    if minx > maxx { return }
-    let orgx = to_fixed(m.bmap_x.to_f64())
-    let orgy = to_fixed(m.bmap_y.to_f64())
-    let maxrad = 128i64 * 65536i64
-    let bx0 = ((to_fixed(minx) - orgx - maxrad) >> 23).to_i32()
-    let bx1 = ((to_fixed(maxx) - orgx + maxrad) >> 23).to_i32()
-    let by0 = ((to_fixed(miny) - orgy - maxrad) >> 23).to_i32()
-    let by1 = ((to_fixed(maxy) - orgy + maxrad) >> 23).to_i32()
-    let mut_bx0 = if bx0 < 0i32 { 0i32 } else { bx0 }
-    let mut_by0 = if by0 < 0i32 { 0i32 } else { by0 }
-    let mut_bx1 = if bx1 >= m.bmap_w { m.bmap_w - 1i32 } else { bx1 }
-    let mut_by1 = if by1 >= m.bmap_h { m.bmap_h - 1i32 } else { by1 }
-    let bx = mut_bx0
-    while bx <= mut_bx1 {
-        let by = mut_by0
-        while by <= mut_by1 {
-            if bx >= 0i32 && by >= 0i32 && bx < m.bmap_w && by < m.bmap_h {
-                let bi = by.to_u64() * m.bmap_w.to_u64() + bx.to_u64()
-                if bi < g.block_head.len() {
-                    let mut_ti = g.block_head[bi]
-                    while mut_ti != -1i32 {
-                        let ti = mut_ti.to_u64()
-                        if ti < g.mobjs.len() && g.mobjs[ti].exists {
-                            doom_pit_change_sector(mut g, m, mut_ti, crunch)
-                        }
-                        mut_ti = g.block_next[ti]
-                    }
-                }
-            }
-            by += 1i32
-        }
-        bx += 1i32
-    }
-}
-
-fn doom_update_movers(mut g: Game, mut m: Map) {
-    let n = m.sectors.len()
-    let oldf = Vec.with_capacity<f64>(n)
-    let oldc = Vec.with_capacity<f64>(n)
-    let i: u64 = 0u64
-    while i < n {
-        oldf.push(m.sectors[i].floor_now)
-        oldc.push(m.sectors[i].ceil_now)
-        i += 1u64
-    }
-    update_movers(mut g, mut m)
-    let j: u64 = 0u64
-    while j < n {
-        if m.sectors[j].floor_now != oldf[j] || m.sectors[j].ceil_now != oldc[j] {
-            doom_change_sector(mut g, m, j.to_u32(), true)
-        }
-        j += 1u64
+        finish_level(mut g, w, a, mut m)
     }
 }
 
@@ -2424,10 +2458,15 @@ fn doom_calc_height(mut g: Game, onground: bool) {
     } else {
         let ang = (409u32 * (g.level_tics - 1u32)) & 8191u32
         let bob_off = fmul(bob / 2i64, doom_finesine(ang).to_i64())
-        g.player.view_height += g.player.view_delta
-        if g.player.view_height > 2686976i64 { g.player.view_height = 2686976i64; g.player.view_delta = 0i64 }
-        if g.player.view_height < 1343488i64 { g.player.view_height = 1343488i64; if g.player.view_delta <= 0i64 { g.player.view_delta = 65536i64 } }
-        if g.player.view_delta != 0i64 { g.player.view_delta += 16384i64 }
+        if g.player.player_state == 0u8 {
+            g.player.view_height += g.player.view_delta
+            if g.player.view_height > 2686976i64 { g.player.view_height = 2686976i64; g.player.view_delta = 0i64 }
+            if g.player.view_height < 1343488i64 { g.player.view_height = 1343488i64; if g.player.view_delta <= 0i64 { g.player.view_delta = 65536i64 } }
+            if g.player.view_delta != 0i64 {
+                g.player.view_delta += 16384i64
+                if g.player.view_delta == 0i64 { g.player.view_delta = 1i64 }
+            }
+        }
         let vz0 = g.player.fz + g.player.view_height + bob_off
         let cap = to_fixed(g.player.ceil_z) - 4i64 * 65536i64
         let vz = if vz0 > cap { cap } else { vz0 }
@@ -2447,19 +2486,19 @@ fn doom_player_special(mut g: Game, mut m: Map) {
     let sp = m.sectors[sec.to_u64()].special
     let lt = g.level_tics - 1u32
     if sp == 5i32 {
-        if g.player.powers[3u64] == 0i32 && (lt & 31u32) == 0u32 { p_damage_mobj(mut g, m, mi, -1i32, -1i32, 10i32) }
+        if g.player.powers[3u64] == 0i32 && (lt & 31u32) == 0u32 { p_damage_mobj(mut g, mut m, mi, -1i32, -1i32, 10i32) }
     } else if sp == 7i32 {
-        if g.player.powers[3u64] == 0i32 && (lt & 31u32) == 0u32 { p_damage_mobj(mut g, m, mi, -1i32, -1i32, 5i32) }
+        if g.player.powers[3u64] == 0i32 && (lt & 31u32) == 0u32 { p_damage_mobj(mut g, mut m, mi, -1i32, -1i32, 5i32) }
     } else if sp == 4i32 || sp == 16i32 {
         if g.player.powers[3u64] == 0i32 || p_random(mut g) < 5u32 {
-            if (lt & 31u32) == 0u32 { p_damage_mobj(mut g, m, mi, -1i32, -1i32, 20i32) }
+            if (lt & 31u32) == 0u32 { p_damage_mobj(mut g, mut m, mi, -1i32, -1i32, 20i32) }
         }
     } else if sp == 9i32 {
         g.secrets += 1i32
         m.sectors[sec.to_u64()].special = 0i32
     } else if sp == 11i32 {
         g.player.god = false
-        if (lt & 31u32) == 0u32 { p_damage_mobj(mut g, m, mi, -1i32, -1i32, 20i32) }
+        if (lt & 31u32) == 0u32 { p_damage_mobj(mut g, mut m, mi, -1i32, -1i32, 20i32) }
         if g.player.health <= 10i32 { trigger_exit(mut g, false) }
     }
 }
@@ -2498,7 +2537,6 @@ fn doom_player_think(mut g: Game, cmd_fwd_in: i32, cmd_side_in: i32, cmd_turn_in
         let p = g.player
         let mo = g.mobjs[mi.to_u64()]
         mo.angle = p.bang
-        mo.health = p.health
         mo.x = p.fx; mo.y = p.fy; mo.z = p.fz
         if p.noclip { mo.flags |= MF_NOCLIP } else { mo.flags &= ~MF_NOCLIP }
         if p.player_state == 1u8 { mo.flags &= ~(MF_SOLID | MF_SHOOTABLE) } else { mo.flags |= (MF_SOLID | MF_SHOOTABLE) }
@@ -2535,7 +2573,7 @@ fn doom_player_think(mut g: Game, cmd_fwd_in: i32, cmd_side_in: i32, cmd_turn_in
             g.player = p
             let mstate = g.mobjs[mi.to_u64()].state
             if (cmd_fwd_v != 0i32 || cmd_side_v != 0i32) && mstate == S_PLAY {
-                let _ = p_set_mobj_state(mut g, m, mi, S_PLAY_RUN1)
+                let _ = p_set_mobj_state(mut g, mut m, mi, S_PLAY_RUN1)
             }
             g.mobjs[mi.to_u64()].angle = g.player.bang
             g.mobjs[mi.to_u64()].momx = g.player.fmx
@@ -2562,7 +2600,7 @@ fn doom_player_think(mut g: Game, cmd_fwd_in: i32, cmd_side_in: i32, cmd_turn_in
         // check for use
         if (buttons0 & 2u32) != 0u32 {
             if !g.player.usedown {
-                player_use(mut g, a, mut m)
+                p_use_lines(mut g, mut m, mi)
                 g.player.usedown = true
             }
         } else {
@@ -2572,7 +2610,7 @@ fn doom_player_think(mut g: Game, cmd_fwd_in: i32, cmd_side_in: i32, cmd_turn_in
         g.player.cmd_side = cmd_side_v
         g.player.cmd_buttons = buttons0
         // cycle psprites
-        p_move_psprites(mut g, m)
+        p_move_psprites(mut g, mut m)
         // counters, time dependent power ups
         if g.player.powers[1u64] != 0i32 { g.player.powers[1u64] += 1i32 }
         if g.player.powers[0u64] > 0i32 {
@@ -2593,13 +2631,45 @@ fn doom_player_think(mut g: Game, cmd_fwd_in: i32, cmd_side_in: i32, cmd_turn_in
         if g.player.powers[3u64] > 0i32 { g.player.powers[3u64] -= 1i32 }
         if g.player.damage_flash > 0i32 { g.player.damage_flash -= 1i32 }
     } else {
-        // P_DeathThink (simplified): view falls to 6 units, no movement.
-        let p = g.player
-        if p.view_height > 6i64 * 65536i64 { g.player.view_height -= 65536i64 }
+        // P_DeathThink
+        g.player.cmd_fwd = cmd_fwd_in
+        g.player.cmd_side = cmd_side_in
+        p_move_psprites(mut g, mut m)
+        if g.player.view_height > 6i64 * 65536i64 { g.player.view_height -= 65536i64 }
         if g.player.view_height < 6i64 * 65536i64 { g.player.view_height = 6i64 * 65536i64 }
         g.player.view_delta = 0i64
-        g.player.view_z = (g.player.fz + g.player.view_height).to_f64() / 65536.0
-        g.player.cmd_buttons = 0u32
+        let onground_d = g.mobjs[mi.to_u64()].z <= g.mobjs[mi.to_u64()].floorz
+        doom_calc_height(mut g, onground_d)
+        let atk = g.player.attacker
+        if atk >= 0i32 && atk != mi && atk.to_u64() < g.mobjs.len() && g.mobjs[atk.to_u64()].exists {
+            let mo = g.mobjs[mi.to_u64()]
+            let attacker = g.mobjs[atk.to_u64()]
+            let angle = fixed_vec_angle_bam(attacker.x - mo.x, attacker.y - mo.y)
+            let delta = wrap_u32_sub(angle, mo.angle)
+            let ang5 = ANG90 / 18u32
+            if delta < ang5 || delta > wrap_u32_sub(0u32, ang5) {
+                g.mobjs[mi.to_u64()].angle = angle
+                g.player.bang = angle
+                g.player.angle = bam_to_rad(angle)
+                if g.player.damage_flash > 0i32 { g.player.damage_flash -= 1i32 }
+            } else if delta < ANG180 {
+                let na = wrap_u32_add(mo.angle, ang5.to_i64())
+                g.mobjs[mi.to_u64()].angle = na
+                g.player.bang = na
+                g.player.angle = bam_to_rad(na)
+            } else {
+                let na = wrap_u32_add(mo.angle, -(ang5.to_i64()))
+                g.mobjs[mi.to_u64()].angle = na
+                g.player.bang = na
+                g.player.angle = bam_to_rad(na)
+            }
+        } else if g.player.damage_flash > 0i32 {
+            g.player.damage_flash -= 1i32
+        }
+        if (cmd_buttons_in & 2u32) != 0u32 {
+            g.player.player_state = 2u8
+        }
+        g.player.cmd_buttons = if (cmd_buttons_in & 0x80u32) != 0u32 { 0u32 } else { cmd_buttons_in }
     }
 }
 
@@ -2616,7 +2686,6 @@ fn doom_sync_from_proxy(mut g: Game) {
     p.vx = ftox(mo.momx); p.vy = ftox(mo.momy); p.vz = ftox(mo.momz)
     p.floor_z = ftox(mo.floorz); p.ceil_z = ftox(mo.ceilz)
     if mo.sec >= 0i32 { p.sector = mo.sec }
-    p.health = mo.health
     g.player = p
 }
 
@@ -2624,33 +2693,9 @@ fn doom_gameplay_tic(mut g: Game, cmd_fwd: i32, cmd_side: i32, cmd_turn: u32, cm
     let oldx = g.player.x; let oldy = g.player.y
     doom_player_think(mut g, cmd_fwd, cmd_side, cmd_turn, cmd_buttons, w, a, mut m)
     if g.mode != MODE_PLAY { return }
-    // P_RunThinkers in vanilla thinker-list order: map-spawned mobjs first,
-    // then light thinkers (added by P_SpawnSpecials), then dynamically spawned
-    // mobjs (appended during gameplay and visited in the same tic).
-    let init_n = g.think_mob_count
-    let i: u64 = 0u64
-    while i < init_n {
-        if g.mobjs[i].exists { p_mobj_thinker(mut g, m, i.to_i32()) }
-        i += 1u64
-    }
-    let lcount = g.lights.len()
-    let li: u64 = 0u64
-    while li < lcount {
-        p_light_thinker(mut g, mut m, li)
-        li += 1u64
-    }
-    while i < g.mobjs.len() {
-        if g.mobjs[i].exists { p_mobj_thinker(mut g, m, i.to_i32()) }
-        i += 1u64
-    }
-    doom_flush_special_queue(mut g, mut m)
-    doom_sync_from_proxy(mut g)
-    // Player crossing special lines.
-    if g.player.x != oldx || g.player.y != oldy {
-        check_cross(mut g, a, mut m, oldx, oldy, g.player.x, g.player.y)
-    }
-    // P_UpdateSpecials (sector movers; lights run as thinkers above).
-    doom_update_movers(mut g, mut m)
+    let _ = oldx; let _ = oldy; let _ = a
+    doom_run_thinkers(mut g, mut m)
+    p_update_specials(mut g, mut m)
     doom_sync_from_proxy(mut g)
 }
 
@@ -2786,6 +2831,16 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
         if g.paused {
             menu_input(mut g, inp, w, a, mut m, true)
         } else {
+            if g.player.player_state == 2u8 {
+                // G_DoReborn (single player): reload the level with a fresh player
+                let nm = g.level.clone()
+                let diff = g.difficulty
+                let ep = g.episode
+                let mp = g.mapnum
+                game_start_level(mut g, w, a, mut m, nm, diff, true)
+                g.episode = ep; g.mapnum = mp
+                g.mode = MODE_PLAY
+            }
             play_tic(mut g, inp, w, a, mut m)
         }
     } else if g.mode == MODE_DEAD {
@@ -2805,12 +2860,14 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
             g.menu_sel = 0i32
         }
     } else if g.mode == MODE_INTER {
-        g.inter_tics += 1i32
-        if g.inter_tics > 12i32 && (key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE)) {
+        let done = wi_ticker(mut g, inp)
+        if done {
             if g.next_map.len() > 0u64 {
                 let nm = g.next_map.clone()
                 let diff = g.difficulty
                 game_start_level(mut g, w, a, mut m, nm, diff, false)
+                if g.w_secretexit { g.didsecret = true }
+                g.secret_exit = false
             } else {
                 g.mode = MODE_VICTORY
                 g.victory_tics = 0i32
@@ -2818,8 +2875,15 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
             }
         }
     } else if g.mode == MODE_VICTORY {
+        // F_Ticker (non-commercial shareware/registered finale)
         g.victory_tics += 1i32
-        if g.victory_tics > 15i32 && (key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE) || key_hit(inp, KEY_ESC)) {
+        if g.finale_stage == 0u8 && g.episode == 1i32 {
+            if g.victory_tics > endscreen_text().len().to_i32() * 3i32 + 250i32 {
+                g.victory_tics = 0i32
+                g.finale_stage = 1u8
+            }
+        }
+        if key_hit(inp, KEY_ESC) {
             g.mode = MODE_TITLE
             g.menu_page = 0u8
             g.menu_sel = 0i32

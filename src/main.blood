@@ -160,6 +160,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                 }
             }
             if has_flag(args, "--god") { g.player.god = true }
+            let mobdump_tic: u64 = std.num.parse_u64(arg_after(args, "--mobdump") ?? "0") ?? 0u64
             let n: u64 = 0u64
             while n < ticks {
                 let inp = input_empty()
@@ -176,6 +177,30 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                 if has_flag(args, "--trace") {
                     let pp = g.player
                     std.sys.Stdio.eprintln("BOOMSTATE tic=${n} x=${pp.x} y=${pp.y} ang=${pp.angle} health=${pp.health} armor=${pp.armor} ammo=${pp.ammo[0u64]},${pp.ammo[1u64]},${pp.ammo[2u64]},${pp.ammo[3u64]} weapon=${pp.weapon} mode=${g.mode} z=${pp.z} floor=${pp.floor_z} vz=${pp.vz}")
+                }
+                if n == mobdump_tic && has_flag(args, "--mobdumps") {
+                    let mi: u64 = 0u64
+                    while mi < g.mobjs.len() {
+                        let mo = g.mobjs[mi]
+                        if mo.exists {
+                            std.sys.Stdio.eprintln("MOB kind=${mo.kind} x=${mo.x} y=${mo.y} z=${mo.z} angle=${mo.angle} state=${mo.state} tics=${mo.tics} health=${mo.health} flags=${mo.flags} target=${if mo.target >= 0i32 && mo.target.to_u64() < g.mobjs.len() { g.mobjs[mo.target.to_u64()].kind } else { -1i32 }} radius=${mo.radius} height=${mo.height} sec=${mo.sec} floorz=${mo.floorz} ceilz=${mo.ceilz} mom=${mo.momx},${mo.momy},${mo.momz} movedir=${mo.movedir}")
+                        }
+                        mi += 1u64
+                    }
+                }
+                if has_flag(args, "--fptrace") {
+                    let pp = g.player
+                    let pend = if pp.pending_weapon < 0i32 { -1i32 } else { pp.pending_weapon }
+                    let c0 = if pp.cards[0u64] { 1i32 } else { 0i32 }
+                    let c1 = if pp.cards[1u64] { 1i32 } else { 0i32 }
+                    let c2 = if pp.cards[2u64] { 1i32 } else { 0i32 }
+                    let c3 = if pp.cards[3u64] { 1i32 } else { 0i32 }
+                    let c4 = if pp.cards[4u64] { 1i32 } else { 0i32 }
+                    let c5 = if pp.cards[5u64] { 1i32 } else { 0i32 }
+                    let gs = if g.mode == MODE_PLAY { 0i32 } else if g.mode == MODE_INTER { 1i32 } else if g.mode == MODE_VICTORY { 2i32 } else { 3i32 }
+                    let pst = if pp.player_state == 1u8 { 1i32 } else { 0i32 }
+                    let vz = to_fixed(pp.view_z)
+                    std.sys.Stdio.eprintln("STATE tic=${n} fx=${pp.fx} fy=${pp.fy} fz=${pp.fz} bang=${pp.bang} health=${if pp.mo_idx >= 0i32 && pp.mo_idx.to_u64() < g.mobjs.len() { g.mobjs[pp.mo_idx.to_u64()].health } else { pp.health }} armorpoints=${pp.armor} armortype=${pp.armor_kind} ammo=${pp.ammo[0u64]},${pp.ammo[1u64]},${pp.ammo[2u64]},${pp.ammo[3u64]} ready=${pp.weapon} pending=${pend} cards=${c0},${c1},${c2},${c3},${c4},${c5} prng=${g.rng} kills=${g.kills} items=${g.items} secrets=${g.secrets} totalkills=${g.total_kills} totalitems=${g.total_items} totalsecret=${g.total_secrets} gamestate=${gs} playerstate=${pst} viewz=${vz} viewheight=${pp.view_height} powers=${pp.powers[0u64]},${pp.powers[1u64]},${pp.powers[2u64]},${pp.powers[3u64]},${pp.powers[4u64]},${pp.powers[5u64]}")
                 }
             }
             if has_flag(args, "--dumpstate") {

@@ -10,7 +10,6 @@ Package {
             c_sources: ["src/sdl_shim.c"]
             c_flags: ["-std=c11", "-O2", "-I/usr/include/SDL2"]
             libs: ["SDL2", "m"]
-            ld_flags: ["-Wl,-rpath,$$ORIGIN"]
         }
         macos: Link {
             c_sources: ["src/sdl_shim.c"]
