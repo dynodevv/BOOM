@@ -2139,11 +2139,11 @@ const VR_CHECKCOORD: [i32; 48] = [
 @overflow(wrap)
 fn vr_check_bbox(c: VrCtx, m: Map, node_i: u32, bbi: i32) -> bool {
     let nd = m.nodes[node_i.to_u64()]
-    let base = (bbi * 4i32).to_u64()
-    let bt = (nd.bbox[(base + 0u64)].to_i64() << 16i64).to_i32()
-    let bb = (nd.bbox[(base + 1u64)].to_i64() << 16i64).to_i32()
-    let bl = (nd.bbox[(base + 2u64)].to_i64() << 16i64).to_i32()
-    let br = (nd.bbox[(base + 3u64)].to_i64() << 16i64).to_i32()
+    let bx = if bbi == 0i32 { nd.bb0 } else { nd.bb1 }
+    let bt = (bx.v0.to_i64() << 16i64).to_i32()
+    let bb = (bx.v1.to_i64() << 16i64).to_i32()
+    let bl = (bx.v2.to_i64() << 16i64).to_i32()
+    let br = (bx.v3.to_i64() << 16i64).to_i32()
     let mut_boxx = 0i32
     if c.viewx <= bl { mut_boxx = 0i32 }
     else if c.viewx < br { mut_boxx = 1i32 }

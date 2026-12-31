@@ -536,7 +536,7 @@ pub fn game_new(w: Wad) -> Game {
         save_string_enter: false, save_slot: 0i32, save_char_index: 0i32, save_old_string: "",
         quick_save_slot: -1i32, gamma: 0i32, sfx_volume: 8i32, music_volume: 8i32,
         help_page: 0u8,
-        show_messages: true, sensitivity: 5i32, detail_level: 0u8, screen_size: 6i32,
+        show_messages: true, sensitivity: 5i32, detail_level: 0u8, screen_size: 7i32,
         pause_sel: 0i32, dead_sel: 0i32, dead_tics: 0i32, difficulty: 2i32,
         level: "", level_index: 0u8, episode: 1i32, mapnum: 1i32, next_map: "", help_return: MODE_TITLE,
         player: player_new(),
