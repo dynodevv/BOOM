@@ -87,19 +87,32 @@ Reference-verified exact in the simulation core:
 - Exact title-screen attract loop: TITLEPIC 170 tics -> DEMO1 -> CREDIT 200 tics -> DEMO2 ->
   HELP2 200 tics -> DEMO3, with key/mouse abort back into the loop.
 - Self-referencing two-sided midtexture walls (E1M1's exit-room murals) are now traversed and drawn.
+- **Vanilla BSP/visplane software renderer** ported from `r_bsp.c`/`r_segs.c`/`r_plane.c`/
+  `r_things.c`/`r_draw.c`/`r_sky.c`/`r_main.c`: fixed-point BSP traversal, solidsegs/drawsegs,
+  visplanes and span clipping, exact texture mapping/pegging and sky column mapping, sprite
+  rotation/mirroring/fuzz/fullbright, exact psprite positioning, animation phase, fixed colormaps
+  and `PLAYPAL` damage/bonus/radiation palette shifts. The 320x168 DEMO1 tic-1 view checksum matches
+  vanilla bit-for-bit; hundreds of sampled demo frames matched except one rare sprite edge case.
+- Vanilla front-end systems: `m_menu.c`-style pages, sound-volume sliders, screen/sensitivity
+  options, nightmare/episode/quit/end-game prompts, F-key shortcuts, `am_map.c` automap modes,
+  save/load slots (six slots plus quicksave/quickload), full cheat sequences, Nightmare fast
+  monsters/corpse respawn, and death/respawn/finale flow.
+- **Audio:** OPL2 FM MUS playback using DOOM's `GENMIDI` bank with exact ROM/waveform tables,
+  channel-sample delay, feedback/envelope/tremolo/vibrato behavior, percussion, looping and
+  `D_INTRO` -> `D_INTROA` substitution; vanilla two-layer 8-channel DMX SFX mixer with origin
+  tracking, distance attenuation, stereo separation, `M_Random` pitch perturbation and priority
+  stealing. SDL audio uses `SDL_AudioStream` conversion and Windows/WASAPI-safe buffering.
 
 Still approximate or missing (not 1:1 yet):
 
-- **Renderer:** still a portal column renderer rather than DOOM's BSP/visplane renderer; animated
-  flats/textures and scroll specials are translated from `p_spec.c`, but exact visplane clipping,
-  sky mapping, sprite clipping/flipping, fullbright/fixed colormaps and palette shifts are not
-  pixel-identical yet.
-- Menus, automap, save/load slots, and death/respawn front-end screens are still simplified
-  relative to `m_menu.c`/`am_map.c`/`p_saveg.c`.
-- Audio: MUS playback now uses an OPL2 FM synthesizer with DOOM's `GENMIDI` instrument bank,
-  per-channel volume/pan/pitch-bend and percussion, and SFX use the DMX 8-channel stereo mixer with
-  DOOM's volume table and M_Random pitch perturbation. SDL audio converts via `SDL_AudioStream`.
-  Spatial SFX attenuation/panning and exact OPL2 cycle-level output are still approximate.
+- Renderer: one rare sprite-edge overrun case differs by a few pixels in sampled reference frames;
+  the HUD/status bar uses BOOM's layout outside the 3D viewport.
+- Automap line discovery approximates `R_AddLine` visibility; save files use BOOM's JSON snapshot
+  format rather than vanilla binary `.dsg` byte format; some menu/control-panel timer interactions
+  and non-shareware retail assets remain untested.
+- OPL register writes are applied immediately rather than through DMX/Nuked's tiny write buffer;
+  OPL2 output is mono (as on OPL2 hardware) and legacy approximation arrays still use unpositioned
+  sound calls.
 - Non-shareware content and actions are implemented from source but not yet reference-tested
   against retail DOOM WADs (only shareware `DOOM1.WAD` demos/maps are covered by the harness).
 
@@ -114,14 +127,13 @@ Still approximate or missing (not 1:1 yet):
 - **DOOM gameplay core** — fixed-point player/mobj physics, exact DOOM RNG and state tables,
   shareware monsters (zombiemen, shotgun guys, imps, demons, spectres, Barons), barrels, projectiles,
   hitscan weapons, pickups, keys, power-ups, armor, damage and drops.
-- **Software renderer** — 320×200, 90° FOV, textured walls (upper/lower/masked mid), floors/ceilings,
-  animated flats, scrolling textures, sky, palette/colormap lighting, depth-buffered sprites and
-  DOOM psprite weapon rendering.
-- **HUD and screens** — status bar with DOOM patches, messages, automap, title/skill/episode menus,
-  help, options, pause, death/respawn, intermission and episode ending.
-- **Audio** — DMX stereo 8-channel SFX mixer (pitch variation, volume lookup, old-style channel
-  stealing) and an OPL2/GENMIDI MUS player for `D_E1M*`, `D_INTRO`, `D_INTER` and `D_VICTOR`.
-- **Automation hooks** — headless simulation, screenshots, fixed camera, demo playback, and 27
+- **Software renderer** — vanilla fixed-point BSP/visplane renderer with exact wall/flat/sky
+  mapping, sprite rotations/mirroring/fuzz, weapon psprite projection, colormaps and palette shifts.
+- **HUD and screens** — vanilla-style menus, sound options, automap, save/load slots, status bar,
+  messages, help, pause, death/respawn, intermission and episode ending/finale.
+- **Audio** — vanilla two-layer DMX stereo 8-channel SFX mixer with spatial attenuation/panning and
+  an OPL2/GENMIDI MUS player for `D_E1M*`, `D_INTRO(A)`, `D_INTER` and `D_VICTOR`.
+- **Automation hooks** — headless simulation, screenshots, fixed camera, demo playback, and 71
   tests.
 
 | | |
@@ -193,7 +205,8 @@ Everything except `src/sdl_shim.c` is Blood. The package has no external depende
 | `src/doom_special.blood` | Exact vanilla doors, platforms, floors, ceilings, line specials, switches, teleporters, light triggers |
 | `src/doom_enemy.blood` | Remaining vanilla `p_enemy.c` monster/boss actions |
 | `src/doom_wi.blood`, `src/doom_st.blood` | Vanilla intermission ticker and status-bar face state machine |
-| `src/render.blood` | Column portal renderer, walls/floors/ceilings/sky, lighting, animated flats, masked sprites |
+| `src/render.blood`, `src/render_tables.blood` | Vanilla BSP/visplane software renderer and exact trig tables |
+| `src/am_map.blood`, `src/saveg.blood` | Vanilla-style automap and save/load snapshot system |
 | `src/actors.blood` | Sprite collection for the DOOM mobj simulation |
 | `src/game.blood` | Game/player state, input model, level flow, legacy movers/specials, psprite/weapon glue |
 | `src/hud.blood` | Status bar, DOOM psprite weapon view, font, messages, automap, title/help/pause/death/intermission/victory screens |
@@ -201,7 +214,7 @@ Everything except `src/sdl_shim.c` is Blood. The package has no external depende
 | `src/music.blood` | MUS parsing, GENMIDI loading and OPL2 FM synthesis |
 | `src/sdl.blood`, `src/sdl_shim.c` | SDL2 window/renderer/texture/input/audio bridge |
 | `src/main.blood` | WAD discovery, CLI, fixed 35 Hz game loop, headless screenshot runner |
-| `src/game_tests.blood` | WAD, map, door, pickup, weapon, explosion, boss, exit, music and audio tests |
+| `src/game_tests.blood`, `src/audio_tests.blood` | Simulation, renderer, front-end, crash-hardening, music and audio tests |
 | `scripts/gen_doomdata.py` | Regenerates `src/doomdata.blood` from original DOOM 1.10 sources |
 
 ### Blood notes
@@ -215,7 +228,7 @@ library is organized.
 ## Tests and checks
 
 ```sh
-blood test        # 27 tests; WAD-backed tests skip automatically when no IWAD is present
+blood test        # 71 tests; WAD-backed tests skip automatically when no IWAD is present
 blood check
 blood lint        # 0 findings
 ```

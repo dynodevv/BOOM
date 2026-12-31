@@ -439,10 +439,10 @@ fn draw_doom_menu(mut fb: Vec<u32>, g: Game, a: Assets) {
         }
         draw_cursor(mut fb, a, 16i32, 58i32 + g.menu_sel * 16i32, g.menu_which_skull)
     } else if g.menu_page == MENU_READ1 {
-        let _ = draw_ui_level(mut fb, a, "HELP1", 0i32, 0i32, 0u64)
+        let _ = draw_ui_level(mut fb, a, "HELP2", 0i32, 0i32, 0u64)
         draw_cursor(mut fb, a, 248i32, 180i32, g.menu_which_skull)
     } else if g.menu_page == MENU_READ2 {
-        let _ = draw_ui_level(mut fb, a, "HELP2", 0i32, 0i32, 0u64)
+        let _ = draw_ui_level(mut fb, a, "HELP1", 0i32, 0i32, 0u64)
         draw_cursor(mut fb, a, 298i32, 170i32, g.menu_which_skull)
     } else if g.menu_page == MENU_OPTIONS {
         let _ = draw_ui(mut fb, a, "M_OPTTTL", 108i32, 15i32)
@@ -512,12 +512,12 @@ fn draw_title(mut fb: Vec<u32>, g: Game, a: Assets) {
 }
 
 fn draw_help(mut fb: Vec<u32>, g: Game, a: Assets) {
-    // ReadDef1 (HELP1) first, then ReadDef2 (HELP2).
+    // Shareware help pages: ordering page first, then keybind page.
     if g.help_page == 0u8 {
-        let _ = draw_ui_level(mut fb, a, "HELP1", 0i32, 0i32, 0u64)
+        let _ = draw_ui_level(mut fb, a, "HELP2", 0i32, 0i32, 0u64)
         draw_cursor(mut fb, a, 248i32, 180i32, g.menu_which_skull)
     } else {
-        let _ = draw_ui_level(mut fb, a, "HELP2", 0i32, 0i32, 0u64)
+        let _ = draw_ui_level(mut fb, a, "HELP1", 0i32, 0i32, 0u64)
         draw_cursor(mut fb, a, 298i32, 170i32, g.menu_which_skull)
     }
 }
