@@ -281,18 +281,37 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         let mouse_captured = false
         let next_ms = Sdl.ticks()
         let last = Sdl.ticks()
+        let wipe = wipe_new()
+        let prev_frame = Vec.filled(64000u64, 0u32)
+        let wipe_state = mode_wipe_state(g.mode)
         while !g.quit_app {
-            let (inp, md) = poll_input(mouse_down)
-            mouse_down = md
-            game_update(mut g, inp, wad, assets, mut map)
-            if g.quit_app { break }
-            audio_pump(mut g.snd, audio_ok)
-            game_render(mut fb, mut zbuf, g, wad, assets, map)
-            Sdl.present(fb)
-            let want_mouse = g.mode == MODE_PLAY && !g.paused && !g.menu_active && !g.msg_active && !g.player.dead && !g.player.dead
-            if want_mouse != mouse_captured {
-                mouse_captured = want_mouse
-                if want_mouse { Sdl.set_mouse(1i32) } else { Sdl.set_mouse(0i32) }
+            if wipe.active {
+                let _ = wipe_advance(mut wipe, 1i32)
+                Sdl.present(wipe.work)
+                audio_pump(mut g.snd, audio_ok)
+            } else {
+                let (inp, md) = poll_input(mouse_down)
+                mouse_down = md
+                game_update(mut g, inp, wad, assets, mut map)
+                if g.quit_app { break }
+                audio_pump(mut g.snd, audio_ok)
+                game_render(mut fb, mut zbuf, g, wad, assets, map)
+                let ws = mode_wipe_state(g.mode)
+                if ws >= 0i32 && ws != wipe_state {
+                    wipe_state = ws
+                    wipe_begin(mut wipe, mut g, prev_frame, fb)
+                    wipe_copy_frame(mut prev_frame, fb)
+                    let _ = wipe_advance(mut wipe, 1i32)
+                    Sdl.present(wipe.work)
+                } else {
+                    wipe_copy_frame(mut prev_frame, fb)
+                    Sdl.present(fb)
+                }
+                let want_mouse = g.mode == MODE_PLAY && !g.paused && !g.menu_active && !g.msg_active && !g.player.dead
+                if want_mouse != mouse_captured {
+                    mouse_captured = want_mouse
+                    if want_mouse { Sdl.set_mouse(1i32) } else { Sdl.set_mouse(0i32) }
+                }
             }
             next_ms += 28u64
             let now = Sdl.ticks()

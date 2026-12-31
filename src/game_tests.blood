@@ -1049,7 +1049,7 @@ test "vanilla menu flow: episode before skill, nightmare confirm, shareware epis
     assert g.level_tics == lt && g.player.fx == lx
     // Quit prompt: n closes menu and stays in game, y on F10 quits.
     game_update(mut g, test_key(113i32), wad, assets, mut map) // q hotkey selects Quit
-    assert g.menu_sel == 5i32 && !g.msg_active
+    assert g.menu_sel == 6i32 && !g.msg_active
     game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
     assert g.msg_active && g.msg_text.contains("press y to quit")
     game_update(mut g, test_key(110i32), wad, assets, mut map)

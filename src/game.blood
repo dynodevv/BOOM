@@ -3144,7 +3144,7 @@ pub fn message_force(mut g: Game, text: str) {
 }
 
 fn menu_numitems(page: u8) -> i32 {
-    if page == MENU_MAIN { return 6i32 }
+    if page == MENU_MAIN { return 7i32 }
     if page == MENU_EPISODE { return 3i32 }
     if page == MENU_SKILL { return 5i32 }
     if page == MENU_READ1 || page == MENU_READ2 { return 1i32 }
@@ -3173,7 +3173,8 @@ fn menu_alpha(page: u8, idx: i32) -> u8 {
         if idx == 2i32 { return 108u8 } // l
         if idx == 3i32 { return 115u8 } // s
         if idx == 4i32 { return 114u8 } // r
-        if idx == 5i32 { return 113u8 } // q
+        if idx == 5i32 { return 97u8 } // a (autoplay)
+        if idx == 6i32 { return 113u8 } // q
     } else if page == MENU_EPISODE {
         if idx == 0i32 { return 107u8 } // k
         if idx == 1i32 || idx == 2i32 { return 116u8 } // t
@@ -3297,6 +3298,10 @@ fn menu_action(mut g: Game, page: u8, idx: i32, w: Wad, a: Assets, mut m: Map) n
         } else if idx == 4i32 {
             menu_setup(mut g, MENU_READ1)
         } else if idx == 5i32 {
+            menu_clear(mut g)
+            g.attract_seq = 0i32
+            advance_attract(mut g, w, a, mut m)
+        } else if idx == 6i32 {
             let txt = quit_message_text(g)
             menu_start_message(mut g, txt, MSG_R_QUIT, true)
         }

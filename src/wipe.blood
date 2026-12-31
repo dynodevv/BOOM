@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// BOOM - vanilla DOOM 1.10 screen melt (f_wipe.c).
+namespace boom
+
+pub struct WipeState {
+    pub active: bool
+    pub start: Vec<u32>
+    pub end: Vec<u32>
+    pub work: Vec<u32>
+    pub y: Vec<i32>
+}
+
+pub fn wipe_new() -> WipeState {
+    WipeState {
+        active: false,
+        start: Vec.filled(64000u64, 0u32),
+        end: Vec.filled(64000u64, 0u32),
+        work: Vec.filled(64000u64, 0u32),
+        y: Vec.filled(320u64, 0i32),
+    }
+}
+
+fn wipe_m_random(mut g: Game) -> i32 {
+    g.snd.m_rng = (g.snd.m_rng + 1i32) & 255i32
+    RNDTABLE[g.snd.m_rng.to_u64()].to_i32()
+}
+
+pub fn wipe_begin(mut w: WipeState, mut g: Game, start: [u32], end: [u32]) {
+    let i: u64 = 0u64
+    while i < 64000u64 {
+        let sv = start[i]
+        w.start[i] = sv
+        w.work[i] = sv
+        w.end[i] = end[i]
+        i += 1u64
+    }
+    w.y[0u64] = -(wipe_m_random(mut g) % 16i32)
+    let k: u64 = 1u64
+    while k < 320u64 {
+        let r = (wipe_m_random(mut g) % 3i32) - 1i32
+        let mut_y = w.y[k - 1u64] + r
+        if mut_y > 0i32 { mut_y = 0i32 }
+        else if mut_y == -16i32 { mut_y = -15i32 }
+        w.y[k] = mut_y
+        k += 1u64
+    }
+    w.active = true
+}
+
+pub fn wipe_advance(mut w: WipeState, ticks: i32) -> bool {
+    let done = true
+    let mut_t = ticks
+    while mut_t > 0i32 {
+        mut_t -= 1i32
+        let i = 0i32
+        while i < 160i32 {
+            let yi = w.y[i.to_u64()]
+            if yi < 0i32 {
+                w.y[i.to_u64()] = yi + 1i32
+                done = false
+            } else if yi < 200i32 {
+                let dy0 = if yi < 16i32 { yi + 1i32 } else { 8i32 }
+                let dy = if yi + dy0 >= 200i32 { 200i32 - yi } else { dy0 }
+                let mut_row = yi
+                while mut_row < yi + dy {
+                    let src = (mut_row * 320i32 + i * 2i32).to_u64()
+                    w.work[src] = w.end[src]
+                    w.work[src + 1u64] = w.end[src + 1u64]
+                    mut_row += 1i32
+                }
+                let ny = yi + dy
+                w.y[i.to_u64()] = ny
+                let mut_row2 = ny
+                while mut_row2 < 200i32 {
+                    let srcrow = mut_row2 - ny
+                    let src = (srcrow * 320i32 + i * 2i32).to_u64()
+                    let dst = (mut_row2 * 320i32 + i * 2i32).to_u64()
+                    w.work[dst] = w.start[src]
+                    w.work[dst + 1u64] = w.start[src + 1u64]
+                    mut_row2 += 1i32
+                }
+                done = false
+            }
+            i += 1i32
+        }
+    }
+    if done { w.active = false }
+    done
+}
+
+pub fn mode_wipe_state(mode: u8) -> i32 {
+    if mode == MODE_TITLE { return 0i32 }
+    if mode == MODE_PLAY || mode == MODE_DEAD { return 1i32 }
+    if mode == MODE_INTER { return 2i32 }
+    if mode == MODE_VICTORY { return 3i32 }
+    -1i32
+}
+
+pub fn wipe_copy_frame(mut dst: Vec<u32>, src: [u32]) {
+    let i: u64 = 0u64
+    while i < 64000u64 { dst[i] = src[i]; i += 1u64 }
+}

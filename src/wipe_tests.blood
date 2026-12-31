@@ -1,0 +1,47 @@
+namespace boom
+
+test "melt wipe progresses from start frame to end frame and completes" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let g = game_new(wad)
+    let start = Vec.filled(64000u64, 0xFF102030u32)
+    let end = Vec.filled(64000u64, 0xFFA0B0C0u32)
+    let w = wipe_new()
+    let rng_before = g.snd.m_rng
+    wipe_begin(mut w, mut g, start, end)
+    assert w.active
+    assert g.snd.m_rng == ((rng_before + 320i32) & 255i32)
+    let guard: u32 = 0u32
+    while w.active && guard < 200u32 {
+        let _ = wipe_advance(mut w, 1i32)
+        guard += 1u32
+    }
+    assert !w.active
+    let i: u64 = 0u64
+    while i < 64000u64 {
+        assert w.work[i] == 0xFFA0B0C0u32
+        i += 1u64
+    }
+    }
+}
+
+test "main menu autoplay starts the attract demo loop" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.menu_active && g.menu_page == MENU_MAIN
+    game_update(mut g, test_key(97i32), wad, assets, mut map)
+    assert g.menu_sel == 5i32
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.mode == MODE_PLAY
+    assert g.attract_demo
+    assert g.level == "E1M5"
+    }
+}

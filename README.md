@@ -96,7 +96,8 @@ Reference-verified exact in the simulation core:
 - Vanilla front-end systems: `m_menu.c`-style pages, sound-volume sliders, screen/sensitivity
   options, nightmare/episode/quit/end-game prompts, F-key shortcuts, `am_map.c` automap modes,
   save/load slots (six slots plus quicksave/quickload), full cheat sequences, Nightmare fast
-  monsters/corpse respawn, and death/respawn/finale flow.
+  monsters/corpse respawn, death/respawn/finale flow, vanilla `f_wipe.c` melt screen transitions,
+  and a main-menu AUTOPLAY entry that starts the attract demo loop.
 - **Audio:** OPL2 FM MUS playback using DOOM's `GENMIDI` bank with exact ROM/waveform tables,
   channel-sample delay, feedback/envelope/tremolo/vibrato behavior, percussion, looping and
   `D_INTRO` -> `D_INTROA` substitution; vanilla two-layer 8-channel DMX SFX mixer with origin
@@ -129,11 +130,12 @@ Still approximate or missing (not 1:1 yet):
   hitscan weapons, pickups, keys, power-ups, armor, damage and drops.
 - **Software renderer** — vanilla fixed-point BSP/visplane renderer with exact wall/flat/sky
   mapping, sprite rotations/mirroring/fuzz, weapon psprite projection, colormaps and palette shifts.
-- **HUD and screens** — vanilla-style menus, sound options, automap, save/load slots, status bar,
-  messages, help, pause, death/respawn, intermission and episode ending/finale.
+- **HUD and screens** — vanilla-style menus (including AUTOPLAY), sound options, automap,
+  save/load slots, status bar, messages, help, pause, death/respawn, intermission, finale, and
+  vanilla falling-sand melt wipes between gamestates.
 - **Audio** — vanilla two-layer DMX stereo 8-channel SFX mixer with spatial attenuation/panning and
   an OPL2/GENMIDI MUS player for `D_E1M*`, `D_INTRO(A)`, `D_INTER` and `D_VICTOR`.
-- **Automation hooks** — headless simulation, screenshots, fixed camera, demo playback, and 71
+- **Automation hooks** — headless simulation, screenshots, fixed camera, demo playback, and 73
   tests.
 
 | | |
@@ -228,7 +230,7 @@ library is organized.
 ## Tests and checks
 
 ```sh
-blood test        # 71 tests; WAD-backed tests skip automatically when no IWAD is present
+blood test        # 73 tests; WAD-backed tests skip automatically when no IWAD is present
 blood check
 blood lint        # 0 findings
 ```
