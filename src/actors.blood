@@ -1,7 +1,7 @@
 // Monsters, barrels, projectiles and transient effects.
 namespace boom
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Enemy {
     pub alive: bool
     pub hidden: bool
@@ -28,7 +28,7 @@ pub struct Enemy {
     pub ambush: bool
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Projectile {
     pub active: bool
     pub kind: u8
@@ -44,7 +44,7 @@ pub struct Projectile {
     pub seed: u32
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Effect {
     pub active: bool
     pub x: f64

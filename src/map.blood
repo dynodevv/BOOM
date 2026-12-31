@@ -3,7 +3,7 @@ namespace boom
 
 pub const SKY_FLAT: i32 = -2i32
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct SideDef {
     pub sector: i32
     pub texoff: f64
@@ -13,7 +13,7 @@ pub struct SideDef {
     pub bot: i32
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct LineDef {
     pub x1: f64
     pub y1: f64
@@ -29,6 +29,7 @@ pub struct LineDef {
     pub s2: i32
 }
 
+@derive(std.Json)
 pub struct Sector {
     pub floor_h: f64
     pub ceil_h: f64
@@ -47,20 +48,20 @@ pub struct Sector {
     pub sound_y: i64
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Seg {
     pub line: u32
     pub side: u32
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct SubSector {
     pub first: u32
     pub count: u32
     pub sector: i32
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Node {
     pub x: f64
     pub y: f64
@@ -70,7 +71,7 @@ pub struct Node {
     pub c1: u32
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct ThingSpawn {
     pub x: f64
     pub y: f64
@@ -79,6 +80,7 @@ pub struct ThingSpawn {
     pub flags: u32
 }
 
+@derive(std.Json)
 pub struct Map {
     pub name: str
     pub sides: Vec<SideDef>

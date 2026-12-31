@@ -1,0 +1,1296 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// BOOM — save/load game (p_saveg.c + G_SaveGame/G_LoadGame) using vanilla-like
+// doomsav<n>.dsg files with a 24-byte description, 16-byte version header and
+// JSON-encoded full world/player/mobj/thinker snapshot.
+namespace boom
+
+pub const SAVE_VERSION: str = "version 110"
+pub const SAVE_MAGIC: str = "BOOM-SAVE-110"
+
+fn save_arr_to_vec_bool_2(a: [bool; 2]) -> Vec<bool> {
+    let v = Vec.with_capacity<bool>(2u64)
+    let i: u64 = 0u64
+    while i < 2u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_bool_2(v: Vec<bool>) -> [bool; 2] {
+    let a: [bool; 2] = [false; 2]
+    let i: u64 = 0u64
+    while i < 2u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_bool_6(a: [bool; 6]) -> Vec<bool> {
+    let v = Vec.with_capacity<bool>(6u64)
+    let i: u64 = 0u64
+    while i < 6u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_bool_6(v: Vec<bool>) -> [bool; 6] {
+    let a: [bool; 6] = [false; 6]
+    let i: u64 = 0u64
+    while i < 6u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_i32_2(a: [i32; 2]) -> Vec<i32> {
+    let v = Vec.with_capacity<i32>(2u64)
+    let i: u64 = 0u64
+    while i < 2u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_i32_2(v: Vec<i32>) -> [i32; 2] {
+    let a: [i32; 2] = [0i32; 2]
+    let i: u64 = 0u64
+    while i < 2u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_i32_4(a: [i32; 4]) -> Vec<i32> {
+    let v = Vec.with_capacity<i32>(4u64)
+    let i: u64 = 0u64
+    while i < 4u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_i32_4(v: Vec<i32>) -> [i32; 4] {
+    let a: [i32; 4] = [0i32; 4]
+    let i: u64 = 0u64
+    while i < 4u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_i32_6(a: [i32; 6]) -> Vec<i32> {
+    let v = Vec.with_capacity<i32>(6u64)
+    let i: u64 = 0u64
+    while i < 6u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_i32_6(v: Vec<i32>) -> [i32; 6] {
+    let a: [i32; 6] = [0i32; 6]
+    let i: u64 = 0u64
+    while i < 6u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_i32_8(a: [i32; 8]) -> Vec<i32> {
+    let v = Vec.with_capacity<i32>(8u64)
+    let i: u64 = 0u64
+    while i < 8u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_i32_8(v: Vec<i32>) -> [i32; 8] {
+    let a: [i32; 8] = [0i32; 8]
+    let i: u64 = 0u64
+    while i < 8u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_i32_9(a: [i32; 9]) -> Vec<i32> {
+    let v = Vec.with_capacity<i32>(9u64)
+    let i: u64 = 0u64
+    while i < 9u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_i32_9(v: Vec<i32>) -> [i32; 9] {
+    let a: [i32; 9] = [0i32; 9]
+    let i: u64 = 0u64
+    while i < 9u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_i32_10(a: [i32; 10]) -> Vec<i32> {
+    let v = Vec.with_capacity<i32>(10u64)
+    let i: u64 = 0u64
+    while i < 10u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_i32_10(v: Vec<i32>) -> [i32; 10] {
+    let a: [i32; 10] = [0i32; 10]
+    let i: u64 = 0u64
+    while i < 10u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_i32_32(a: [i32; 32]) -> Vec<i32> {
+    let v = Vec.with_capacity<i32>(32u64)
+    let i: u64 = 0u64
+    while i < 32u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_i32_32(v: Vec<i32>) -> [i32; 32] {
+    let a: [i32; 32] = [0i32; 32]
+    let i: u64 = 0u64
+    while i < 32u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_i64_2(a: [i64; 2]) -> Vec<i64> {
+    let v = Vec.with_capacity<i64>(2u64)
+    let i: u64 = 0u64
+    while i < 2u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_i64_2(v: Vec<i64>) -> [i64; 2] {
+    let a: [i64; 2] = [0i64; 2]
+    let i: u64 = 0u64
+    while i < 2u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_i64_10(a: [i64; 10]) -> Vec<i64> {
+    let v = Vec.with_capacity<i64>(10u64)
+    let i: u64 = 0u64
+    while i < 10u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_i64_10(v: Vec<i64>) -> [i64; 10] {
+    let a: [i64; 10] = [0i64; 10]
+    let i: u64 = 0u64
+    while i < 10u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_str_6(a: [str; 6]) -> Vec<str> {
+    let v = Vec.with_capacity<str>(6u64)
+    let i: u64 = 0u64
+    while i < 6u64 {
+        v.push(a[i].clone())
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_str_6(v: Vec<str>) -> [str; 6] {
+    let a: [str; 6] = ["", "", "", "", "", ""]
+    let i: u64 = 0u64
+    while i < 6u64 && i < v.len() {
+        a[i] = v[i].clone()
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_u16_2(a: [u16; 2]) -> Vec<u16> {
+    let v = Vec.with_capacity<u16>(2u64)
+    let i: u64 = 0u64
+    while i < 2u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_u16_2(v: Vec<u16>) -> [u16; 2] {
+    let a: [u16; 2] = [0u16; 2]
+    let i: u64 = 0u64
+    while i < 2u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_u32_32(a: [u32; 32]) -> Vec<u32> {
+    let v = Vec.with_capacity<u32>(32u64)
+    let i: u64 = 0u64
+    while i < 32u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_u32_32(v: Vec<u32>) -> [u32; 32] {
+    let a: [u32; 32] = [0u32; 32]
+    let i: u64 = 0u64
+    while i < 32u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_u8_6(a: [u8; 6]) -> Vec<u8> {
+    let v = Vec.with_capacity<u8>(6u64)
+    let i: u64 = 0u64
+    while i < 6u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_u8_6(v: Vec<u8>) -> [u8; 6] {
+    let a: [u8; 6] = [0u8; 6]
+    let i: u64 = 0u64
+    while i < 6u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+fn save_arr_to_vec_u8_14(a: [u8; 14]) -> Vec<u8> {
+    let v = Vec.with_capacity<u8>(14u64)
+    let i: u64 = 0u64
+    while i < 14u64 {
+        v.push(a[i])
+        i += 1u64
+    }
+    v
+}
+
+fn save_vec_to_arr_u8_14(v: Vec<u8>) -> [u8; 14] {
+    let a: [u8; 14] = [0u8; 14]
+    let i: u64 = 0u64
+    while i < 14u64 && i < v.len() {
+        a[i] = v[i]
+        i += 1u64
+    }
+    a
+}
+
+@derive(std.Json)
+pub struct PlayerSave {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub vx: f64
+    pub vy: f64
+    pub angle: f64
+    pub sector: i32
+    pub health: i32
+    pub armor: i32
+    pub armor_kind: i32
+    pub ammo: Vec<i32>
+    pub max_ammo: Vec<i32>
+    pub weapons: u32
+    pub weapon: i32
+    pub pending_weapon: i32
+    pub weapon_cd: i32
+    pub weapon_anim: i32
+    pub weapon_flash: i32
+    pub keys: i32
+    pub backpack: bool
+    pub invuln: i32
+    pub light_amp: i32
+    pub berserk: bool
+    pub comp_map: bool
+    pub damage_flash: i32
+    pub pickup_flash: i32
+    pub bonus_flash: i32
+    pub view_z: f64
+    pub vz: f64
+    pub fx: i64
+    pub fy: i64
+    pub fz: i64
+    pub fmx: i64
+    pub fmy: i64
+    pub fmz: i64
+    pub bang: u32
+    pub view_height: i64
+    pub view_delta: i64
+    pub floor_z: f64
+    pub ceil_z: f64
+    pub bob_phase: f64
+    pub bob_amt: f64
+    pub mo_idx: i32
+    pub psp_state: Vec<u16>
+    pub psp_tics: Vec<i32>
+    pub psp_sx: Vec<i64>
+    pub psp_sy: Vec<i64>
+    pub psp_active: Vec<bool>
+    pub refire: i32
+    pub attackdown: bool
+    pub usedown: bool
+    pub extralight: i32
+    pub player_state: u8
+    pub powers: Vec<i32>
+    pub cards: Vec<bool>
+    pub bob: i64
+    pub cmd_buttons: u32
+    pub cmd_fwd: i32
+    pub cmd_side: i32
+    pub face_attack: i32
+    pub face_pain: i32
+    pub face_evil: i32
+    pub attacker: i32
+    pub god: bool
+    pub noclip: bool
+    pub dead: bool
+}
+
+@derive(std.Json)
+pub struct GameSave {
+    pub mode: u8
+    pub paused: bool
+    pub menu_sel: i32
+    pub menu_page: u8
+    pub menu_msg: str
+    pub menu_active: bool
+    pub msg_active: bool
+    pub msg_text: str
+    pub msg_needs_input: bool
+    pub msg_routine: u8
+    pub menu_epi: i32
+    pub menu_last: Vec<i32>
+    pub menu_skull_count: i32
+    pub menu_which_skull: i32
+    pub save_strings: Vec<str>
+    pub load_status: Vec<u8>
+    pub save_string_enter: bool
+    pub save_slot: i32
+    pub save_char_index: i32
+    pub save_old_string: str
+    pub quick_save_slot: i32
+    pub gamma: i32
+    pub sfx_volume: i32
+    pub music_volume: i32
+    pub help_page: u8
+    pub show_messages: bool
+    pub sensitivity: i32
+    pub detail_level: u8
+    pub screen_size: i32
+    pub pause_sel: i32
+    pub dead_sel: i32
+    pub dead_tics: i32
+    pub difficulty: i32
+    pub level: str
+    pub level_index: u8
+    pub episode: i32
+    pub mapnum: i32
+    pub next_map: str
+    pub help_return: u8
+    pub player: PlayerSave
+    pub enemies: Vec<Enemy>
+    pub pickups: Vec<Pickup>
+    pub props: Vec<Prop>
+    pub projectiles: Vec<Projectile>
+    pub effects: Vec<Effect>
+    pub movers: Vec<Mover>
+    pub message: str
+    pub message_tics: i32
+    pub message_fresh: bool
+    pub tic: u32
+    pub level_tics: u32
+    pub kills: i32
+    pub total_kills: i32
+    pub items: i32
+    pub total_items: i32
+    pub secrets: i32
+    pub total_secrets: i32
+    pub exit_requested: bool
+    pub exit_delay: i32
+    pub secret_exit: bool
+    pub inter_tics: i32
+    pub victory_tics: i32
+    pub automap: bool
+    pub am_initialized: bool
+    pub am_scale: i64
+    pub am_scale_ftom: i64
+    pub am_min_scale: i64
+    pub am_max_scale: i64
+    pub am_bound_min_x: i64
+    pub am_bound_max_x: i64
+    pub am_bound_min_y: i64
+    pub am_bound_max_y: i64
+    pub am_m_x: i64
+    pub am_m_y: i64
+    pub am_m_w: i64
+    pub am_m_h: i64
+    pub am_m_x2: i64
+    pub am_m_y2: i64
+    pub am_old_m_x: i64
+    pub am_old_m_y: i64
+    pub am_old_m_w: i64
+    pub am_old_m_h: i64
+    pub am_pan_x: i64
+    pub am_pan_y: i64
+    pub am_mtof_zoom: i64
+    pub am_ftom_zoom: i64
+    pub am_follow: bool
+    pub am_grid: bool
+    pub am_cheat: i32
+    pub am_f_oldx: i64
+    pub am_f_oldy: i64
+    pub am_clock: i32
+    pub am_lightlev: i32
+    pub am_nexttic: i32
+    pub am_lls_cnt: i32
+    pub am_bigstate: bool
+    pub am_mark_x: Vec<i64>
+    pub am_mark_y: Vec<i64>
+    pub am_marknum: i32
+    pub am_iddt_buf: str
+    pub rng: u64
+    pub cheat_buf: str
+    pub cheat_pos: Vec<u8>
+    pub quit_app: bool
+    pub muted: bool
+    pub demo_active: bool
+    pub attract_demo: bool
+    pub attract_seq: i32
+    pub attract_page: u8
+    pub page_tic: i32
+    pub demo_data: Vec<u8>
+    pub demo_pos: u64
+    pub demo_lump: str
+    pub mobjs: Vec<Mobj>
+    pub soundtarget: Vec<i32>
+    pub sound_stamp: Vec<u32>
+    pub sound_traversed: Vec<i32>
+    pub sound_valid: u32
+    pub psprite_ready: bool
+    pub tmv_floorz: i64
+    pub tmv_ceilz: i64
+    pub tmv_dropoffz: i64
+    pub tmv_floatok: bool
+    pub tmv_ceilingline: i32
+    pub tmv_nspec: u32
+    pub tmv_spec: Vec<i32>
+    pub shootthing: i32
+    pub shootz: i64
+    pub la_damage: i32
+    pub attackrange: i64
+    pub aimslope: i64
+    pub topslope: i64
+    pub bottomslope: i64
+    pub linetarget: i32
+    pub shoot_trace_x: i64
+    pub shoot_trace_y: i64
+    pub shoot_trace_dx: i64
+    pub shoot_trace_dy: i64
+    pub bulletslope: i64
+    pub lights: Vec<LightThinker>
+    pub think_mob_count: u64
+    pub pending_cross_n: u32
+    pub pending_cross_line: Vec<i32>
+    pub pending_cross_side: Vec<u32>
+    pub block_head: Vec<i32>
+    pub block_next: Vec<i32>
+    pub block_prev: Vec<i32>
+    pub line_valid: Vec<u32>
+    pub validcount: u32
+    pub thinkers: Vec<Thinker>
+    pub doors: Vec<VlDoor>
+    pub plats: Vec<PlatState>
+    pub floors: Vec<FloorMove>
+    pub ceilings: Vec<CeilMove>
+    pub buttons: Vec<Button>
+    pub line_specials: Vec<u32>
+    pub sight_x: i64
+    pub sight_y: i64
+    pub sight_dx: i64
+    pub sight_dy: i64
+    pub sight_z: i64
+    pub sight_top: i64
+    pub sight_bot: i64
+    pub sight_t2x: i64
+    pub sight_t2y: i64
+    pub brain_targets: Vec<i32>
+    pub brain_target_on: i32
+    pub brain_easy: i32
+    pub finale_stage: u8
+    pub inter_state: i32
+    pub inter_bcnt: i32
+    pub inter_accel: bool
+    pub inter_use_prev: bool
+    pub inter_fire_prev: bool
+    pub inter_sp_state: i32
+    pub inter_cnt_kills: i32
+    pub inter_cnt_items: i32
+    pub inter_cnt_secret: i32
+    pub inter_cnt_time: i32
+    pub inter_cnt_par: i32
+    pub inter_cnt_pause: i32
+    pub inter_anim_ctr: Vec<i32>
+    pub inter_anim_next: Vec<i32>
+    pub inter_rng: i32
+    pub w_epsd: i32
+    pub w_last: i32
+    pub w_next: i32
+    pub w_secretexit: bool
+    pub w_didsecret: bool
+    pub w_maxkills: i32
+    pub w_maxitems: i32
+    pub w_maxsecret: i32
+    pub w_partime: i32
+    pub w_skills: i32
+    pub w_sitems: i32
+    pub w_ssecret: i32
+    pub w_stime: i32
+    pub w_snl_pointeron: bool
+    pub didsecret: bool
+    pub m_rng: i32
+    pub st_faceindex: i32
+    pub st_facecount: i32
+    pub st_priority: i32
+    pub st_randomnumber: i32
+    pub st_oldhealth: i32
+    pub st_lastattackdown: i32
+    pub st_oldweapons: u32
+}
+
+
+@derive(std.Json)
+pub struct SaveSnapshot {
+    pub magic: str
+    pub game: GameSave
+    pub map: Map
+}
+
+fn player_to_save(p: Player) -> PlayerSave {
+    PlayerSave {
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        vx: p.vx,
+        vy: p.vy,
+        angle: p.angle,
+        sector: p.sector,
+        health: p.health,
+        armor: p.armor,
+        armor_kind: p.armor_kind,
+        ammo: save_arr_to_vec_i32_4(p.ammo),
+        max_ammo: save_arr_to_vec_i32_4(p.max_ammo),
+        weapons: p.weapons,
+        weapon: p.weapon,
+        pending_weapon: p.pending_weapon,
+        weapon_cd: p.weapon_cd,
+        weapon_anim: p.weapon_anim,
+        weapon_flash: p.weapon_flash,
+        keys: p.keys,
+        backpack: p.backpack,
+        invuln: p.invuln,
+        light_amp: p.light_amp,
+        berserk: p.berserk,
+        comp_map: p.comp_map,
+        damage_flash: p.damage_flash,
+        pickup_flash: p.pickup_flash,
+        bonus_flash: p.bonus_flash,
+        view_z: p.view_z,
+        vz: p.vz,
+        fx: p.fx,
+        fy: p.fy,
+        fz: p.fz,
+        fmx: p.fmx,
+        fmy: p.fmy,
+        fmz: p.fmz,
+        bang: p.bang,
+        view_height: p.view_height,
+        view_delta: p.view_delta,
+        floor_z: p.floor_z,
+        ceil_z: p.ceil_z,
+        bob_phase: p.bob_phase,
+        bob_amt: p.bob_amt,
+        mo_idx: p.mo_idx,
+        psp_state: save_arr_to_vec_u16_2(p.psp_state),
+        psp_tics: save_arr_to_vec_i32_2(p.psp_tics),
+        psp_sx: save_arr_to_vec_i64_2(p.psp_sx),
+        psp_sy: save_arr_to_vec_i64_2(p.psp_sy),
+        psp_active: save_arr_to_vec_bool_2(p.psp_active),
+        refire: p.refire,
+        attackdown: p.attackdown,
+        usedown: p.usedown,
+        extralight: p.extralight,
+        player_state: p.player_state,
+        powers: save_arr_to_vec_i32_6(p.powers),
+        cards: save_arr_to_vec_bool_6(p.cards),
+        bob: p.bob,
+        cmd_buttons: p.cmd_buttons,
+        cmd_fwd: p.cmd_fwd,
+        cmd_side: p.cmd_side,
+        face_attack: p.face_attack,
+        face_pain: p.face_pain,
+        face_evil: p.face_evil,
+        attacker: p.attacker,
+        god: p.god,
+        noclip: p.noclip,
+        dead: p.dead,
+    }
+}
+
+fn player_from_save(s: PlayerSave) -> Player {
+    Player {
+        x: s.x,
+        y: s.y,
+        z: s.z,
+        vx: s.vx,
+        vy: s.vy,
+        angle: s.angle,
+        sector: s.sector,
+        health: s.health,
+        armor: s.armor,
+        armor_kind: s.armor_kind,
+        ammo: save_vec_to_arr_i32_4(s.ammo),
+        max_ammo: save_vec_to_arr_i32_4(s.max_ammo),
+        weapons: s.weapons,
+        weapon: s.weapon,
+        pending_weapon: s.pending_weapon,
+        weapon_cd: s.weapon_cd,
+        weapon_anim: s.weapon_anim,
+        weapon_flash: s.weapon_flash,
+        keys: s.keys,
+        backpack: s.backpack,
+        invuln: s.invuln,
+        light_amp: s.light_amp,
+        berserk: s.berserk,
+        comp_map: s.comp_map,
+        damage_flash: s.damage_flash,
+        pickup_flash: s.pickup_flash,
+        bonus_flash: s.bonus_flash,
+        view_z: s.view_z,
+        vz: s.vz,
+        fx: s.fx,
+        fy: s.fy,
+        fz: s.fz,
+        fmx: s.fmx,
+        fmy: s.fmy,
+        fmz: s.fmz,
+        bang: s.bang,
+        view_height: s.view_height,
+        view_delta: s.view_delta,
+        floor_z: s.floor_z,
+        ceil_z: s.ceil_z,
+        bob_phase: s.bob_phase,
+        bob_amt: s.bob_amt,
+        mo_idx: s.mo_idx,
+        psp_state: save_vec_to_arr_u16_2(s.psp_state),
+        psp_tics: save_vec_to_arr_i32_2(s.psp_tics),
+        psp_sx: save_vec_to_arr_i64_2(s.psp_sx),
+        psp_sy: save_vec_to_arr_i64_2(s.psp_sy),
+        psp_active: save_vec_to_arr_bool_2(s.psp_active),
+        refire: s.refire,
+        attackdown: s.attackdown,
+        usedown: s.usedown,
+        extralight: s.extralight,
+        player_state: s.player_state,
+        powers: save_vec_to_arr_i32_6(s.powers),
+        cards: save_vec_to_arr_bool_6(s.cards),
+        bob: s.bob,
+        cmd_buttons: s.cmd_buttons,
+        cmd_fwd: s.cmd_fwd,
+        cmd_side: s.cmd_side,
+        face_attack: s.face_attack,
+        face_pain: s.face_pain,
+        face_evil: s.face_evil,
+        attacker: s.attacker,
+        god: s.god,
+        noclip: s.noclip,
+        dead: s.dead,
+    }
+}
+
+fn game_to_save(g: Game) -> GameSave {
+    GameSave {
+        mode: g.mode,
+        paused: g.paused,
+        menu_sel: g.menu_sel,
+        menu_page: g.menu_page,
+        menu_msg: g.menu_msg.clone(),
+        menu_active: g.menu_active,
+        msg_active: g.msg_active,
+        msg_text: g.msg_text.clone(),
+        msg_needs_input: g.msg_needs_input,
+        msg_routine: g.msg_routine,
+        menu_epi: g.menu_epi,
+        menu_last: save_arr_to_vec_i32_9(g.menu_last),
+        menu_skull_count: g.menu_skull_count,
+        menu_which_skull: g.menu_which_skull,
+        save_strings: save_arr_to_vec_str_6(g.save_strings),
+        load_status: save_arr_to_vec_u8_6(g.load_status),
+        save_string_enter: g.save_string_enter,
+        save_slot: g.save_slot,
+        save_char_index: g.save_char_index,
+        save_old_string: g.save_old_string.clone(),
+        quick_save_slot: g.quick_save_slot,
+        gamma: g.gamma,
+        sfx_volume: g.sfx_volume,
+        music_volume: g.music_volume,
+        help_page: g.help_page,
+        show_messages: g.show_messages,
+        sensitivity: g.sensitivity,
+        detail_level: g.detail_level,
+        screen_size: g.screen_size,
+        pause_sel: g.pause_sel,
+        dead_sel: g.dead_sel,
+        dead_tics: g.dead_tics,
+        difficulty: g.difficulty,
+        level: g.level.clone(),
+        level_index: g.level_index,
+        episode: g.episode,
+        mapnum: g.mapnum,
+        next_map: g.next_map.clone(),
+        help_return: g.help_return,
+        player: player_to_save(g.player),
+        enemies: g.enemies.clone(),
+        pickups: g.pickups.clone(),
+        props: g.props.clone(),
+        projectiles: g.projectiles.clone(),
+        effects: g.effects.clone(),
+        movers: g.movers.clone(),
+        message: g.message.clone(),
+        message_tics: g.message_tics,
+        message_fresh: g.message_fresh,
+        tic: g.tic,
+        level_tics: g.level_tics,
+        kills: g.kills,
+        total_kills: g.total_kills,
+        items: g.items,
+        total_items: g.total_items,
+        secrets: g.secrets,
+        total_secrets: g.total_secrets,
+        exit_requested: g.exit_requested,
+        exit_delay: g.exit_delay,
+        secret_exit: g.secret_exit,
+        inter_tics: g.inter_tics,
+        victory_tics: g.victory_tics,
+        automap: g.automap,
+        am_initialized: g.am_initialized,
+        am_scale: g.am_scale,
+        am_scale_ftom: g.am_scale_ftom,
+        am_min_scale: g.am_min_scale,
+        am_max_scale: g.am_max_scale,
+        am_bound_min_x: g.am_bound_min_x,
+        am_bound_max_x: g.am_bound_max_x,
+        am_bound_min_y: g.am_bound_min_y,
+        am_bound_max_y: g.am_bound_max_y,
+        am_m_x: g.am_m_x,
+        am_m_y: g.am_m_y,
+        am_m_w: g.am_m_w,
+        am_m_h: g.am_m_h,
+        am_m_x2: g.am_m_x2,
+        am_m_y2: g.am_m_y2,
+        am_old_m_x: g.am_old_m_x,
+        am_old_m_y: g.am_old_m_y,
+        am_old_m_w: g.am_old_m_w,
+        am_old_m_h: g.am_old_m_h,
+        am_pan_x: g.am_pan_x,
+        am_pan_y: g.am_pan_y,
+        am_mtof_zoom: g.am_mtof_zoom,
+        am_ftom_zoom: g.am_ftom_zoom,
+        am_follow: g.am_follow,
+        am_grid: g.am_grid,
+        am_cheat: g.am_cheat,
+        am_f_oldx: g.am_f_oldx,
+        am_f_oldy: g.am_f_oldy,
+        am_clock: g.am_clock,
+        am_lightlev: g.am_lightlev,
+        am_nexttic: g.am_nexttic,
+        am_lls_cnt: g.am_lls_cnt,
+        am_bigstate: g.am_bigstate,
+        am_mark_x: save_arr_to_vec_i64_10(g.am_mark_x),
+        am_mark_y: save_arr_to_vec_i64_10(g.am_mark_y),
+        am_marknum: g.am_marknum,
+        am_iddt_buf: g.am_iddt_buf.clone(),
+        rng: g.rng,
+        cheat_buf: g.cheat_buf.clone(),
+        cheat_pos: save_arr_to_vec_u8_14(g.cheat_pos),
+        quit_app: g.quit_app,
+        muted: g.muted,
+        demo_active: g.demo_active,
+        attract_demo: g.attract_demo,
+        attract_seq: g.attract_seq,
+        attract_page: g.attract_page,
+        page_tic: g.page_tic,
+        demo_data: g.demo_data.clone(),
+        demo_pos: g.demo_pos,
+        demo_lump: g.demo_lump.clone(),
+        mobjs: g.mobjs.clone(),
+        soundtarget: g.soundtarget.clone(),
+        sound_stamp: g.sound_stamp.clone(),
+        sound_traversed: g.sound_traversed.clone(),
+        sound_valid: g.sound_valid,
+        psprite_ready: g.psprite_ready,
+        tmv_floorz: g.tmv_floorz,
+        tmv_ceilz: g.tmv_ceilz,
+        tmv_dropoffz: g.tmv_dropoffz,
+        tmv_floatok: g.tmv_floatok,
+        tmv_ceilingline: g.tmv_ceilingline,
+        tmv_nspec: g.tmv_nspec,
+        tmv_spec: save_arr_to_vec_i32_8(g.tmv_spec),
+        shootthing: g.shootthing,
+        shootz: g.shootz,
+        la_damage: g.la_damage,
+        attackrange: g.attackrange,
+        aimslope: g.aimslope,
+        topslope: g.topslope,
+        bottomslope: g.bottomslope,
+        linetarget: g.linetarget,
+        shoot_trace_x: g.shoot_trace_x,
+        shoot_trace_y: g.shoot_trace_y,
+        shoot_trace_dx: g.shoot_trace_dx,
+        shoot_trace_dy: g.shoot_trace_dy,
+        bulletslope: g.bulletslope,
+        lights: g.lights.clone(),
+        think_mob_count: g.think_mob_count,
+        pending_cross_n: g.pending_cross_n,
+        pending_cross_line: save_arr_to_vec_i32_32(g.pending_cross_line),
+        pending_cross_side: save_arr_to_vec_u32_32(g.pending_cross_side),
+        block_head: g.block_head.clone(),
+        block_next: g.block_next.clone(),
+        block_prev: g.block_prev.clone(),
+        line_valid: g.line_valid.clone(),
+        validcount: g.validcount,
+        thinkers: g.thinkers.clone(),
+        doors: g.doors.clone(),
+        plats: g.plats.clone(),
+        floors: g.floors.clone(),
+        ceilings: g.ceilings.clone(),
+        buttons: g.buttons.clone(),
+        line_specials: g.line_specials.clone(),
+        sight_x: g.sight_x,
+        sight_y: g.sight_y,
+        sight_dx: g.sight_dx,
+        sight_dy: g.sight_dy,
+        sight_z: g.sight_z,
+        sight_top: g.sight_top,
+        sight_bot: g.sight_bot,
+        sight_t2x: g.sight_t2x,
+        sight_t2y: g.sight_t2y,
+        brain_targets: g.brain_targets.clone(),
+        brain_target_on: g.brain_target_on,
+        brain_easy: g.brain_easy,
+        finale_stage: g.finale_stage,
+        inter_state: g.inter_state,
+        inter_bcnt: g.inter_bcnt,
+        inter_accel: g.inter_accel,
+        inter_use_prev: g.inter_use_prev,
+        inter_fire_prev: g.inter_fire_prev,
+        inter_sp_state: g.inter_sp_state,
+        inter_cnt_kills: g.inter_cnt_kills,
+        inter_cnt_items: g.inter_cnt_items,
+        inter_cnt_secret: g.inter_cnt_secret,
+        inter_cnt_time: g.inter_cnt_time,
+        inter_cnt_par: g.inter_cnt_par,
+        inter_cnt_pause: g.inter_cnt_pause,
+        inter_anim_ctr: save_arr_to_vec_i32_10(g.inter_anim_ctr),
+        inter_anim_next: save_arr_to_vec_i32_10(g.inter_anim_next),
+        inter_rng: g.inter_rng,
+        w_epsd: g.w_epsd,
+        w_last: g.w_last,
+        w_next: g.w_next,
+        w_secretexit: g.w_secretexit,
+        w_didsecret: g.w_didsecret,
+        w_maxkills: g.w_maxkills,
+        w_maxitems: g.w_maxitems,
+        w_maxsecret: g.w_maxsecret,
+        w_partime: g.w_partime,
+        w_skills: g.w_skills,
+        w_sitems: g.w_sitems,
+        w_ssecret: g.w_ssecret,
+        w_stime: g.w_stime,
+        w_snl_pointeron: g.w_snl_pointeron,
+        didsecret: g.didsecret,
+        m_rng: g.m_rng,
+        st_faceindex: g.st_faceindex,
+        st_facecount: g.st_facecount,
+        st_priority: g.st_priority,
+        st_randomnumber: g.st_randomnumber,
+        st_oldhealth: g.st_oldhealth,
+        st_lastattackdown: g.st_lastattackdown,
+        st_oldweapons: g.st_oldweapons,
+    }
+}
+
+fn game_from_save(s: GameSave, mut g: Game) {
+    g.mode = s.mode
+    g.paused = s.paused
+    g.menu_sel = s.menu_sel
+    g.menu_page = s.menu_page
+    g.menu_msg = s.menu_msg.clone()
+    g.menu_active = s.menu_active
+    g.msg_active = s.msg_active
+    g.msg_text = s.msg_text.clone()
+    g.msg_needs_input = s.msg_needs_input
+    g.msg_routine = s.msg_routine
+    g.menu_epi = s.menu_epi
+    g.menu_last = save_vec_to_arr_i32_9(s.menu_last)
+    g.menu_skull_count = s.menu_skull_count
+    g.menu_which_skull = s.menu_which_skull
+    g.save_strings = save_vec_to_arr_str_6(s.save_strings)
+    g.load_status = save_vec_to_arr_u8_6(s.load_status)
+    g.save_string_enter = s.save_string_enter
+    g.save_slot = s.save_slot
+    g.save_char_index = s.save_char_index
+    g.save_old_string = s.save_old_string.clone()
+    g.quick_save_slot = s.quick_save_slot
+    g.gamma = s.gamma
+    g.sfx_volume = s.sfx_volume
+    g.music_volume = s.music_volume
+    g.help_page = s.help_page
+    g.show_messages = s.show_messages
+    g.sensitivity = s.sensitivity
+    g.detail_level = s.detail_level
+    g.screen_size = s.screen_size
+    g.pause_sel = s.pause_sel
+    g.dead_sel = s.dead_sel
+    g.dead_tics = s.dead_tics
+    g.difficulty = s.difficulty
+    g.level = s.level.clone()
+    g.level_index = s.level_index
+    g.episode = s.episode
+    g.mapnum = s.mapnum
+    g.next_map = s.next_map.clone()
+    g.help_return = s.help_return
+    g.player = player_from_save(s.player)
+    g.enemies = s.enemies.clone()
+    g.pickups = s.pickups.clone()
+    g.props = s.props.clone()
+    g.projectiles = s.projectiles.clone()
+    g.effects = s.effects.clone()
+    g.movers = s.movers.clone()
+    g.message = s.message.clone()
+    g.message_tics = s.message_tics
+    g.message_fresh = s.message_fresh
+    g.tic = s.tic
+    g.level_tics = s.level_tics
+    g.kills = s.kills
+    g.total_kills = s.total_kills
+    g.items = s.items
+    g.total_items = s.total_items
+    g.secrets = s.secrets
+    g.total_secrets = s.total_secrets
+    g.exit_requested = s.exit_requested
+    g.exit_delay = s.exit_delay
+    g.secret_exit = s.secret_exit
+    g.inter_tics = s.inter_tics
+    g.victory_tics = s.victory_tics
+    g.automap = s.automap
+    g.am_initialized = s.am_initialized
+    g.am_scale = s.am_scale
+    g.am_scale_ftom = s.am_scale_ftom
+    g.am_min_scale = s.am_min_scale
+    g.am_max_scale = s.am_max_scale
+    g.am_bound_min_x = s.am_bound_min_x
+    g.am_bound_max_x = s.am_bound_max_x
+    g.am_bound_min_y = s.am_bound_min_y
+    g.am_bound_max_y = s.am_bound_max_y
+    g.am_m_x = s.am_m_x
+    g.am_m_y = s.am_m_y
+    g.am_m_w = s.am_m_w
+    g.am_m_h = s.am_m_h
+    g.am_m_x2 = s.am_m_x2
+    g.am_m_y2 = s.am_m_y2
+    g.am_old_m_x = s.am_old_m_x
+    g.am_old_m_y = s.am_old_m_y
+    g.am_old_m_w = s.am_old_m_w
+    g.am_old_m_h = s.am_old_m_h
+    g.am_pan_x = s.am_pan_x
+    g.am_pan_y = s.am_pan_y
+    g.am_mtof_zoom = s.am_mtof_zoom
+    g.am_ftom_zoom = s.am_ftom_zoom
+    g.am_follow = s.am_follow
+    g.am_grid = s.am_grid
+    g.am_cheat = s.am_cheat
+    g.am_f_oldx = s.am_f_oldx
+    g.am_f_oldy = s.am_f_oldy
+    g.am_clock = s.am_clock
+    g.am_lightlev = s.am_lightlev
+    g.am_nexttic = s.am_nexttic
+    g.am_lls_cnt = s.am_lls_cnt
+    g.am_bigstate = s.am_bigstate
+    g.am_mark_x = save_vec_to_arr_i64_10(s.am_mark_x)
+    g.am_mark_y = save_vec_to_arr_i64_10(s.am_mark_y)
+    g.am_marknum = s.am_marknum
+    g.am_iddt_buf = s.am_iddt_buf.clone()
+    g.rng = s.rng
+    g.cheat_buf = s.cheat_buf.clone()
+    g.cheat_pos = save_vec_to_arr_u8_14(s.cheat_pos)
+    g.quit_app = s.quit_app
+    g.muted = s.muted
+    g.demo_active = s.demo_active
+    g.attract_demo = s.attract_demo
+    g.attract_seq = s.attract_seq
+    g.attract_page = s.attract_page
+    g.page_tic = s.page_tic
+    g.demo_data = s.demo_data.clone()
+    g.demo_pos = s.demo_pos
+    g.demo_lump = s.demo_lump.clone()
+    g.mobjs = s.mobjs.clone()
+    g.soundtarget = s.soundtarget.clone()
+    g.sound_stamp = s.sound_stamp.clone()
+    g.sound_traversed = s.sound_traversed.clone()
+    g.sound_valid = s.sound_valid
+    g.psprite_ready = s.psprite_ready
+    g.tmv_floorz = s.tmv_floorz
+    g.tmv_ceilz = s.tmv_ceilz
+    g.tmv_dropoffz = s.tmv_dropoffz
+    g.tmv_floatok = s.tmv_floatok
+    g.tmv_ceilingline = s.tmv_ceilingline
+    g.tmv_nspec = s.tmv_nspec
+    g.tmv_spec = save_vec_to_arr_i32_8(s.tmv_spec)
+    g.shootthing = s.shootthing
+    g.shootz = s.shootz
+    g.la_damage = s.la_damage
+    g.attackrange = s.attackrange
+    g.aimslope = s.aimslope
+    g.topslope = s.topslope
+    g.bottomslope = s.bottomslope
+    g.linetarget = s.linetarget
+    g.shoot_trace_x = s.shoot_trace_x
+    g.shoot_trace_y = s.shoot_trace_y
+    g.shoot_trace_dx = s.shoot_trace_dx
+    g.shoot_trace_dy = s.shoot_trace_dy
+    g.bulletslope = s.bulletslope
+    g.lights = s.lights.clone()
+    g.think_mob_count = s.think_mob_count
+    g.pending_cross_n = s.pending_cross_n
+    g.pending_cross_line = save_vec_to_arr_i32_32(s.pending_cross_line)
+    g.pending_cross_side = save_vec_to_arr_u32_32(s.pending_cross_side)
+    g.block_head = s.block_head.clone()
+    g.block_next = s.block_next.clone()
+    g.block_prev = s.block_prev.clone()
+    g.line_valid = s.line_valid.clone()
+    g.validcount = s.validcount
+    g.thinkers = s.thinkers.clone()
+    g.doors = s.doors.clone()
+    g.plats = s.plats.clone()
+    g.floors = s.floors.clone()
+    g.ceilings = s.ceilings.clone()
+    g.buttons = s.buttons.clone()
+    g.line_specials = s.line_specials.clone()
+    g.sight_x = s.sight_x
+    g.sight_y = s.sight_y
+    g.sight_dx = s.sight_dx
+    g.sight_dy = s.sight_dy
+    g.sight_z = s.sight_z
+    g.sight_top = s.sight_top
+    g.sight_bot = s.sight_bot
+    g.sight_t2x = s.sight_t2x
+    g.sight_t2y = s.sight_t2y
+    g.brain_targets = s.brain_targets.clone()
+    g.brain_target_on = s.brain_target_on
+    g.brain_easy = s.brain_easy
+    g.finale_stage = s.finale_stage
+    g.inter_state = s.inter_state
+    g.inter_bcnt = s.inter_bcnt
+    g.inter_accel = s.inter_accel
+    g.inter_use_prev = s.inter_use_prev
+    g.inter_fire_prev = s.inter_fire_prev
+    g.inter_sp_state = s.inter_sp_state
+    g.inter_cnt_kills = s.inter_cnt_kills
+    g.inter_cnt_items = s.inter_cnt_items
+    g.inter_cnt_secret = s.inter_cnt_secret
+    g.inter_cnt_time = s.inter_cnt_time
+    g.inter_cnt_par = s.inter_cnt_par
+    g.inter_cnt_pause = s.inter_cnt_pause
+    g.inter_anim_ctr = save_vec_to_arr_i32_10(s.inter_anim_ctr)
+    g.inter_anim_next = save_vec_to_arr_i32_10(s.inter_anim_next)
+    g.inter_rng = s.inter_rng
+    g.w_epsd = s.w_epsd
+    g.w_last = s.w_last
+    g.w_next = s.w_next
+    g.w_secretexit = s.w_secretexit
+    g.w_didsecret = s.w_didsecret
+    g.w_maxkills = s.w_maxkills
+    g.w_maxitems = s.w_maxitems
+    g.w_maxsecret = s.w_maxsecret
+    g.w_partime = s.w_partime
+    g.w_skills = s.w_skills
+    g.w_sitems = s.w_sitems
+    g.w_ssecret = s.w_ssecret
+    g.w_stime = s.w_stime
+    g.w_snl_pointeron = s.w_snl_pointeron
+    g.didsecret = s.didsecret
+    g.m_rng = s.m_rng
+    g.st_faceindex = s.st_faceindex
+    g.st_facecount = s.st_facecount
+    g.st_priority = s.st_priority
+    g.st_randomnumber = s.st_randomnumber
+    g.st_oldhealth = s.st_oldhealth
+    g.st_lastattackdown = s.st_lastattackdown
+    g.st_oldweapons = s.st_oldweapons
+}
+
+fn save_slot_path(slot: i32) -> str {
+    "doomsav${slot}.dsg"
+}
+
+fn save_put_field(mut b: std.bytes.Bytes, s: str, width: u64) {
+    let i: u64 = 0u64
+    while i < width {
+        if i < s.len() { b.push_byte(s.byte(i)) } else { b.push_byte(0u8) }
+        i += 1u64
+    }
+}
+
+/// M_ReadSaveStrings: fills descriptions and load slot validity from disk.
+pub fn save_read_strings(mut g: Game) needs { std.sys.Fs } {
+    let i: i32 = 0i32
+    while i < 6i32 {
+        let path = save_slot_path(i)
+        let exists = std.sys.Fs.exists(path) ?? false
+        if exists {
+            let data_err = false
+            let tmp = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => { data_err = true; Vec.with_capacity<u8>(0u64) } }
+            if !data_err && tmp.len() >= 24u64 {
+                let n = if tmp.len() < 24u64 { tmp.len() } else { 24u64 }
+                g.save_strings[i.to_u64()] = ascii_name(tmp, 0u64, n)
+                g.load_status[i.to_u64()] = 1u8
+            } else {
+                g.save_strings[i.to_u64()] = "empty slot"
+                g.load_status[i.to_u64()] = 0u8
+            }
+        } else {
+            g.save_strings[i.to_u64()] = "empty slot"
+            g.load_status[i.to_u64()] = 0u8
+        }
+        i += 1i32
+    }
+}
+
+/// G_SaveGame / G_DoSaveGame.
+pub fn save_slot_game(mut g: Game, m: Map, w: Wad, slot: i32) -> bool needs { std.sys.Fs } {
+    let _ = w
+    if slot < 0i32 || slot >= 6i32 { return false }
+    let desc = g.save_strings[slot.to_u64()].clone()
+    let snap = SaveSnapshot {
+        magic: SAVE_MAGIC,
+        game: game_to_save(g),
+        map: m.clone(),
+    }
+    let js = std.json.encode(snap)
+    let b = std.bytes.Bytes.with_capacity(64u64 + js.len())
+    save_put_field(mut b, desc, 24u64)
+    save_put_field(mut b, SAVE_VERSION, 16u64)
+    b.push_str(js)
+    let bytes = std.bytes.Bytes.into_vec(move b)
+    let ok = true
+    try {
+        std.sys.Fs.write(save_slot_path(slot), bytes)?
+    } catch {
+        std.sys.IoError { .. } => { ok = false }
+    }
+    if ok {
+        message(mut g, "game saved.")
+    }
+    ok
+}
+
+/// G_LoadGame / G_DoLoadGame. Returns true when the level was restored.
+pub fn load_slot_game(mut g: Game, mut m: Map, w: Wad, a: Assets, slot: i32) -> bool needs { std.sys.Fs } {
+    let _ = a
+    if slot < 0i32 || slot >= 6i32 { return false }
+    let data = try { std.sys.Fs.read(save_slot_path(slot))? } catch { std.sys.IoError { .. } => { return false } }
+    if data.len() < 40u64 { return false }
+    if ascii_name(data, 24u64, 16u64) != SAVE_VERSION { return false }
+    let tail = Vec.with_capacity<u8>(data.len() - 40u64)
+    let i: u64 = 40u64
+    while i < data.len() {
+        tail.push(data[i])
+        i += 1u64
+    }
+    let js = try { std.text.from_utf8(tail)? } catch { std.Malformed { .. } => { return false } }
+    let snap = try { std.json.decode<SaveSnapshot>(js)? } catch { std.json.Bad { .. } => { return false } }
+    if snap.magic != SAVE_MAGIC { return false }
+    game_from_save(snap.game.clone(), mut g)
+    m = snap.map.clone()
+    g.mode = MODE_PLAY
+    g.paused = false
+    g.menu_active = false
+    g.msg_active = false
+    g.save_string_enter = false
+    g.save_strings = ["", "", "", "", "", ""]
+    g.load_status = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    g.demo_active = false
+    g.attract_demo = false
+    g.automap = false
+    g.am_initialized = false
+    g.am_cheat = 0i32
+    g.am_follow = true
+    g.am_grid = false
+    g.am_marknum = 0i32
+    g.am_iddt_buf = ""
+    g.cheat_buf = ""
+    g.help_page = 0u8
+    g.message = ""
+    g.message_tics = 0i32
+    g.message_fresh = false
+    g.message_fresh = false
+    g.snd.sfx_volume = g.sfx_volume * 8i32
+    g.snd.music_volume = g.music_volume * 8i32
+    g.snd.music.cur_music_volume = g.music_volume * 8i32
+    music_stop(mut g.snd)
+    let song = "D_${g.level}"
+    music_start(mut g.snd, w, song)
+    st_start(mut g)
+    true
+}

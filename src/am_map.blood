@@ -1,0 +1,803 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// BOOM — vanilla DOOM 1.10 automap (am_map.c): fixed-point map window,
+// zoom/pan/follow/grid/marks, iddt cheat modes, line discovery and drawing.
+namespace boom
+
+pub const AM_FW: i64 = 320i64
+pub const AM_FH: i64 = 168i64
+const AM_BLOCK: i64 = 128i64 * 65536i64
+const AM_MAXINT: i64 = 2147483647i64
+const AM_REDS: i32 = 176i32
+const AM_BLUES: i32 = 200i32
+const AM_GREENS: i32 = 112i32
+const AM_GRAYS: i32 = 96i32
+const AM_BROWNS: i32 = 64i32
+const AM_YELLOWS: i32 = 231i32
+const AM_WHITE: i32 = 209i32
+const AM_GRIDCOLORS: i32 = 104i32
+
+fn am_fmul(a: i64, b: i64) -> i64 {
+    (a * b) >> 16
+}
+
+fn am_fdiv(a: i64, b: i64) -> i64 {
+    if b == 0i64 { return 0i64 }
+    let aa = if a < 0i64 { -a } else { a }
+    let bb = if b < 0i64 { -b } else { b }
+    if (aa >> 14) >= bb {
+        if (a ^ b) < 0i64 { return -2147483648i64 }
+        return 2147483647i64
+    }
+    (a << 16) / b
+}
+
+fn am_ftom(g: Game, x: i64) -> i64 {
+    am_fmul(x << 16, g.am_scale_ftom)
+}
+
+fn am_mtof(g: Game, x: i64) -> i64 {
+    am_fmul(x, g.am_scale) >> 16
+}
+
+fn am_cxmtof(g: Game, x: i64) -> i64 {
+    am_mtof(g, x - g.am_m_x)
+}
+
+fn am_cymtoy(g: Game, y: i64) -> i64 {
+    AM_FH - am_mtof(g, y - g.am_m_y)
+}
+
+fn am_cmod(a: i64, b: i64) -> i64 {
+    a - (a / b) * b
+}
+
+fn am_clear_marks(mut g: Game) {
+    let i: u64 = 0u64
+    while i < 10u64 {
+        g.am_mark_x[i] = -1i64
+        g.am_mark_y[i] = -1i64
+        i += 1u64
+    }
+    g.am_marknum = 0i32
+}
+
+fn am_add_mark(mut g: Game) {
+    let i = g.am_marknum.to_u64()
+    if i < 10u64 {
+        g.am_mark_x[i] = g.am_m_x + g.am_m_w / 2i64
+        g.am_mark_y[i] = g.am_m_y + g.am_m_h / 2i64
+    }
+    g.am_marknum = (g.am_marknum + 1i32) % 10i32
+}
+
+fn am_init_variables(mut g: Game) {
+    g.am_clock = 0i32
+    g.am_lightlev = 0i32
+    g.am_nexttic = 0i32
+    g.am_lls_cnt = 0i32
+    g.am_pan_x = 0i64
+    g.am_pan_y = 0i64
+    g.am_mtof_zoom = 65536i64
+    g.am_ftom_zoom = 65536i64
+    g.am_f_oldx = AM_MAXINT
+    g.am_f_oldy = AM_MAXINT
+    g.am_m_w = am_ftom(g, AM_FW)
+    g.am_m_h = am_ftom(g, AM_FH)
+    let px = g.player.fx
+    let py = g.player.fy
+    g.am_m_x = px - g.am_m_w / 2i64
+    g.am_m_y = py - g.am_m_h / 2i64
+    am_change_window_loc(mut g)
+    g.am_old_m_x = g.am_m_x
+    g.am_old_m_y = g.am_m_y
+    g.am_old_m_w = g.am_m_w
+    g.am_old_m_h = g.am_m_h
+}
+
+/// AM_LevelInit: world bounds, scale limits and initial scale; clears marks.
+pub fn am_level_init(mut g: Game, m: Map) {
+    g.am_initialized = true
+    g.am_bigstate = false
+    am_clear_marks(mut g)
+    let min_x = to_fixed(m.min_x)
+    let max_x = to_fixed(m.max_x)
+    let min_y = to_fixed(m.min_y)
+    let max_y = to_fixed(m.max_y)
+    g.am_bound_min_x = min_x
+    g.am_bound_max_x = max_x
+    g.am_bound_min_y = min_y
+    g.am_bound_max_y = max_y
+    let max_w = max_x - min_x
+    let max_h = max_y - min_y
+    let playradius = 16i64 * 65536i64
+    let min_w = 2i64 * playradius
+    let min_h = 2i64 * playradius
+    let a = if max_w > 0i64 { am_fdiv(AM_FW << 16, max_w) } else { AM_MAXINT }
+    let b = if max_h > 0i64 { am_fdiv(AM_FH << 16, max_h) } else { AM_MAXINT }
+    let minscale = if a < b { a } else { b }
+    let maxscale = am_fdiv(AM_FH << 16, min_h)
+    let _ = min_w
+    g.am_min_scale = minscale
+    g.am_max_scale = maxscale
+    let muts = am_fdiv(minscale, 45875i64)
+    if muts > maxscale { muts = minscale }
+    g.am_scale = muts
+    g.am_scale_ftom = am_fdiv(65536i64, muts)
+}
+
+/// AM_Start. The caller sets g.automap = true.
+pub fn am_start(mut g: Game, m: Map) {
+    if !g.am_initialized { am_level_init(mut g, m) }
+    g.automap = true
+    am_init_variables(mut g)
+}
+
+fn am_change_window_loc(mut g: Game) {
+    if g.am_pan_x != 0i64 || g.am_pan_y != 0i64 {
+        g.am_follow = false
+        g.am_f_oldx = AM_MAXINT
+    }
+    g.am_m_x += g.am_pan_x
+    g.am_m_y += g.am_pan_y
+    if g.am_m_x + g.am_m_w / 2i64 > g.am_bound_max_x {
+        g.am_m_x = g.am_bound_max_x - g.am_m_w / 2i64
+    } else if g.am_m_x + g.am_m_w / 2i64 < g.am_bound_min_x {
+        g.am_m_x = g.am_bound_min_x - g.am_m_w / 2i64
+    }
+    if g.am_m_y + g.am_m_h / 2i64 > g.am_bound_max_y {
+        g.am_m_y = g.am_bound_max_y - g.am_m_h / 2i64
+    } else if g.am_m_y + g.am_m_h / 2i64 < g.am_bound_min_y {
+        g.am_m_y = g.am_bound_min_y - g.am_m_h / 2i64
+    }
+    g.am_m_x2 = g.am_m_x + g.am_m_w
+    g.am_m_y2 = g.am_m_y + g.am_m_h
+}
+
+fn am_activate_new_scale(mut g: Game) {
+    g.am_m_x += g.am_m_w / 2i64
+    g.am_m_y += g.am_m_h / 2i64
+    g.am_m_w = am_ftom(g, AM_FW)
+    g.am_m_h = am_ftom(g, AM_FH)
+    g.am_m_x -= g.am_m_w / 2i64
+    g.am_m_y -= g.am_m_h / 2i64
+    g.am_m_x2 = g.am_m_x + g.am_m_w
+    g.am_m_y2 = g.am_m_y + g.am_m_h
+}
+
+fn am_save_scale(g: Game) {
+    let _ = g
+}
+
+pub fn am_stop(mut g: Game) {
+    g.automap = false
+}
+
+fn am_do_follow_player(mut g: Game) {
+    let px = g.player.fx
+    let py = g.player.fy
+    if g.am_f_oldx != px || g.am_f_oldy != py {
+        g.am_m_x = am_ftom(g, am_mtof(g, px)) - g.am_m_w / 2i64
+        g.am_m_y = am_ftom(g, am_mtof(g, py)) - g.am_m_h / 2i64
+        g.am_m_x2 = g.am_m_x + g.am_m_w
+        g.am_m_y2 = g.am_m_y + g.am_m_h
+        g.am_f_oldx = px
+        g.am_f_oldy = py
+    }
+}
+
+fn am_change_window_scale(mut g: Game) {
+    g.am_scale = am_fmul(g.am_scale, g.am_mtof_zoom)
+    g.am_scale_ftom = am_fdiv(65536i64, g.am_scale)
+    if g.am_scale < g.am_min_scale {
+        g.am_scale = g.am_min_scale
+        g.am_scale_ftom = am_fdiv(65536i64, g.am_scale)
+        am_activate_new_scale(mut g)
+    } else if g.am_scale > g.am_max_scale {
+        g.am_scale = g.am_max_scale
+        g.am_scale_ftom = am_fdiv(65536i64, g.am_scale)
+        am_activate_new_scale(mut g)
+    } else {
+        am_activate_new_scale(mut g)
+    }
+}
+
+fn am_zoom_in(mut g: Game) {
+    g.am_scale = am_fmul(g.am_scale, 66846i64)
+    g.am_scale_ftom = am_fdiv(65536i64, g.am_scale)
+    if g.am_scale > g.am_max_scale {
+        g.am_scale = g.am_max_scale
+        g.am_scale_ftom = am_fdiv(65536i64, g.am_scale)
+    }
+    am_activate_new_scale(mut g)
+}
+
+fn am_zoom_out(mut g: Game) {
+    g.am_scale = am_fmul(g.am_scale, 64250i64)
+    g.am_scale_ftom = am_fdiv(65536i64, g.am_scale)
+    if g.am_scale < g.am_min_scale {
+        g.am_scale = g.am_min_scale
+        g.am_scale_ftom = am_fdiv(65536i64, g.am_scale)
+    }
+    am_activate_new_scale(mut g)
+}
+
+/// AM_Ticker.
+pub fn am_ticker(mut g: Game) {
+    if !g.automap { return }
+    g.am_clock += 1i32
+    if g.am_follow { am_do_follow_player(mut g) }
+    if g.am_ftom_zoom != 65536i64 { am_change_window_scale(mut g) }
+    if g.am_pan_x != 0i64 || g.am_pan_y != 0i64 { am_change_window_loc(mut g) }
+}
+
+fn am_bounds_clamp(mut g: Game, min_x: i64, max_x: i64, min_y: i64, max_y: i64) {
+    if g.am_m_x + g.am_m_w / 2i64 > max_x {
+        g.am_m_x = max_x - g.am_m_w / 2i64
+    } else if g.am_m_x + g.am_m_w / 2i64 < min_x {
+        g.am_m_x = min_x - g.am_m_w / 2i64
+    }
+    if g.am_m_y + g.am_m_h / 2i64 > max_y {
+        g.am_m_y = max_y - g.am_m_h / 2i64
+    } else if g.am_m_y + g.am_m_h / 2i64 < min_y {
+        g.am_m_y = min_y - g.am_m_h / 2i64
+    }
+    g.am_m_x2 = g.am_m_x + g.am_m_w
+    g.am_m_y2 = g.am_m_y + g.am_m_h
+}
+
+/// Pans the map window with bounds from the supplied map (used by responder).
+fn am_pan_step(mut g: Game, m: Map, dx: i64, dy: i64) {
+    g.am_follow = false
+    g.am_f_oldx = AM_MAXINT
+    g.am_m_x += dx
+    g.am_m_y += dy
+    let _ = m
+    am_bounds_clamp(mut g, g.am_bound_min_x, g.am_bound_max_x, g.am_bound_min_y, g.am_bound_max_y)
+}
+
+fn am_is_arrow_key(k: i32) -> bool {
+    k == KEY_LEFT || k == KEY_RIGHT || k == KEY_UP || k == KEY_DOWN
+}
+
+fn am_chevron_key(mut g: Game, ch: u8) {
+    let _ = ch
+    let _ = g
+}
+
+/// AM_Responder for a single keydown while the automap is active.
+/// `held_arrows` mirrors SDL held arrow state so held keys pan continuously.
+pub fn am_responder_key(mut g: Game, m: Map, k: i32, held_arrows: u32, zoom_in_held: bool, zoom_out_held: bool) -> bool {
+    if !g.automap { return false }
+    // iddt cheat sequence tracking (AM_Responder calls cht_CheckCheat for every key).
+    let mut_ch = -1i32
+    if k >= 65i32 && k <= 90i32 { mut_ch = k + 32i32 }
+    else if k >= 97i32 && k <= 122i32 { mut_ch = k }
+    if mut_ch >= 0i32 {
+        std.text.push_byte(mut g.am_iddt_buf, (mut_ch & 127i32).to_u8())
+        if g.am_iddt_buf.len() > 16u64 { g.am_iddt_buf = g.am_iddt_buf[g.am_iddt_buf.len() - 8u64..].clone() }
+        if g.am_iddt_buf.ends_with("iddt") {
+            g.am_cheat = (g.am_cheat + 1i32) % 3i32
+            g.am_iddt_buf = ""
+        }
+    }
+    if k == KEY_TAB {
+        am_stop(mut g)
+        return true
+    }
+    if k == KEY_EQUALS {
+        am_zoom_in(mut g)
+        return true
+    }
+    if k == KEY_MINUS {
+        am_zoom_out(mut g)
+        return true
+    }
+    if k == 48i32 { // '0'
+        g.am_bigstate = !g.am_bigstate
+        if g.am_bigstate {
+            g.am_old_m_x = g.am_m_x
+            g.am_old_m_y = g.am_m_y
+            g.am_old_m_w = g.am_m_w
+            g.am_old_m_h = g.am_m_h
+            g.am_scale = g.am_min_scale
+            g.am_scale_ftom = am_fdiv(65536i64, g.am_scale)
+            am_activate_new_scale(mut g)
+        } else {
+            g.am_m_w = g.am_old_m_w
+            g.am_m_h = g.am_old_m_h
+            if !g.am_follow {
+                g.am_m_x = g.am_old_m_x
+                g.am_m_y = g.am_old_m_y
+            } else {
+                g.am_m_x = g.player.fx - g.am_m_w / 2i64
+                g.am_m_y = g.player.fy - g.am_m_h / 2i64
+            }
+            g.am_m_x2 = g.am_m_x + g.am_m_w
+            g.am_m_y2 = g.am_m_y + g.am_m_h
+            g.am_scale = am_fdiv(AM_FW << 16, g.am_m_w)
+            g.am_scale_ftom = am_fdiv(65536i64, g.am_scale)
+        }
+        return true
+    }
+    if k == 102i32 || k == 70i32 { // f/F
+        g.am_follow = !g.am_follow
+        g.am_f_oldx = AM_MAXINT
+        message(mut g, if g.am_follow { "Follow Mode ON" } else { "Follow Mode OFF" })
+        return true
+    }
+    if k == 103i32 || k == 71i32 { // g/G
+        g.am_grid = !g.am_grid
+        message(mut g, if g.am_grid { "Grid ON" } else { "Grid OFF" })
+        return true
+    }
+    if k == 109i32 || k == 77i32 { // m/M
+        let idx = g.am_marknum
+        let txt = "Marked Spot ${idx}"
+        message(mut g, txt)
+        am_add_mark(mut g)
+        return true
+    }
+    if k == 99i32 || k == 67i32 { // c/C
+        am_clear_marks(mut g)
+        message(mut g, "All Marks Cleared")
+        return true
+    }
+    if am_is_arrow_key(k) {
+        if !g.am_follow {
+            let pan = am_ftom(g, 4i64)
+            if held_arrows != 0u32 {
+                g.am_pan_x = 0i64
+                g.am_pan_y = 0i64
+                if (held_arrows & 8u32) != 0u32 { g.am_pan_x = pan }
+                if (held_arrows & 4u32) != 0u32 { g.am_pan_x = -pan }
+                if (held_arrows & 1u32) != 0u32 { g.am_pan_y = pan }
+                if (held_arrows & 2u32) != 0u32 { g.am_pan_y = -pan }
+            } else {
+                let mut_dx = 0i64
+                let mut_dy = 0i64
+                if k == KEY_RIGHT { mut_dx = pan }
+                else if k == KEY_LEFT { mut_dx = -pan }
+                else if k == KEY_UP { mut_dy = pan }
+                else if k == KEY_DOWN { mut_dy = -pan }
+                am_pan_step(mut g, m, mut_dx, mut_dy)
+            }
+        }
+        return !g.am_follow
+    }
+    let _ = zoom_in_held
+    let _ = zoom_out_held
+    false
+}
+
+// ---------------------------------------------------------------------------
+// Line discovery (ML_MAPPED), approximating R_AddLine visibility.
+// ---------------------------------------------------------------------------
+
+fn am_point_in_fov(g: Game, x: i64, y: i64) -> bool {
+    let px = g.player.fx
+    let py = g.player.fy
+    let dx = x - px
+    let dy = y - py
+    if dx == 0i64 && dy == 0i64 { return true }
+    // 90-degree FOV: dot >= |perp| and dot > 0.
+    let a = g.player.bang >> 19u32
+    let cs = doom_finecosine(a).to_i64()
+    let sn = doom_finesine(a).to_i64()
+    let dot = dx * cs + dy * sn
+    if dot <= 0i64 { return false }
+    let mut_perp = dy * cs - dx * sn
+    if mut_perp < 0i64 { mut_perp = -mut_perp }
+    mut_perp <= dot
+}
+
+fn am_seg_intersect(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64, dy: f64) -> f64 {
+    // Returns parameter t along segment a->b of an intersection with c->d, or -1.
+    let r_x = bx - ax
+    let r_y = by - ay
+    let s_x = dx - cx
+    let s_y = dy - cy
+    let den = r_x * s_y - r_y * s_x
+    if den > -0.0000001 && den < 0.0000001 { return -1.0 }
+    let q_x = cx - ax
+    let q_y = cy - ay
+    let t = (q_x * s_y - q_y * s_x) / den
+    let u = (q_x * r_y - q_y * r_x) / den
+    if t > 0.0001 && t < 0.985 && u >= -0.0001 && u <= 1.0001 { return t }
+    -1.0
+}
+
+fn am_line_blocks_sight(g: Game, m: Map, li: u64) -> bool {
+    let l = m.lines[li]
+    if l.s2 < 0i32 { return true }
+    let fs = if l.s1 >= 0i32 && l.s1.to_u64() < m.sides.len() { m.sides[l.s1.to_u64()].sector } else { -1i32 }
+    let bs = if l.s2 >= 0i32 && l.s2.to_u64() < m.sides.len() { m.sides[l.s2.to_u64()].sector } else { -1i32 }
+    if fs < 0i32 || bs < 0i32 { return true }
+    if fs.to_u64() >= m.sectors.len() || bs.to_u64() >= m.sectors.len() { return true }
+    let f = m.sectors[fs.to_u64()]
+    let b = m.sectors[bs.to_u64()]
+    let opentop = if f.ceil_now < b.ceil_now { f.ceil_now } else { b.ceil_now }
+    let openbottom = if f.floor_now > b.floor_now { f.floor_now } else { b.floor_now }
+    let _ = g
+    opentop - openbottom <= 0.0
+}
+
+/// Marks linedefs visible from the player's current position as ML_MAPPED.
+pub fn am_mark_visible(mut g: Game, mut m: Map) {
+    let px = ftox(g.player.fx)
+    let py = ftox(g.player.fy)
+    let mut_li: u64 = 0u64
+    while mut_li < m.lines.len() {
+        let l = m.lines[mut_li]
+        if (l.flags & ML_MAPPED) == 0u32 {
+            let mx = (l.x1 + l.x2) * 0.5
+            let my = (l.y1 + l.y2) * 0.5
+            let dx = mx - px
+            let dy = my - py
+            let dist2 = dx * dx + dy * dy
+            if dist2 < 1600.0 * 1600.0 {
+                let visible = false
+                if l.s2 < 0i32 {
+                    if point_on_side(px, py, l.x1, l.y1, l.dx, l.dy) == 0u32 {
+                        visible = am_point_in_fov(g, to_fixed(mx), to_fixed(my))
+                    }
+                } else {
+                    visible = am_point_in_fov(g, to_fixed(mx), to_fixed(my)) ||
+                        am_point_in_fov(g, to_fixed(l.x1), to_fixed(l.y1)) ||
+                        am_point_in_fov(g, to_fixed(l.x2), to_fixed(l.y2))
+                }
+                if visible {
+                    let mut_blocked = false
+                    let oi: u64 = 0u64
+                    while oi < m.lines.len() && !mut_blocked {
+                        if oi != mut_li && am_line_blocks_sight(g, m, oi) {
+                            let ol = m.lines[oi]
+                            if am_seg_intersect(px, py, mx, my, ol.x1, ol.y1, ol.x2, ol.y2) > 0.0 {
+                                mut_blocked = true
+                            }
+                        }
+                        oi += 1u64
+                    }
+                    if !mut_blocked {
+                        m.lines[mut_li].flags |= ML_MAPPED
+                    }
+                }
+            }
+        }
+        mut_li += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+@derive(Copy)
+struct FLine {
+    ax: i64
+    ay: i64
+    bx: i64
+    by: i64
+}
+
+fn am_clear_fb(mut fb: Vec<u32>) {
+    let i: u64 = 0u64
+    let n = (AM_FW * AM_FH).to_u64()
+    while i < n {
+        fb[i] = 4278190080u32
+        i += 1u64
+    }
+}
+
+fn am_draw_fline(mut fb: Vec<u32>, fl: FLine, color: u32) {
+    if fl.ax < 0i64 || fl.ax >= AM_FW || fl.ay < 0i64 || fl.ay >= AM_FH ||
+       fl.bx < 0i64 || fl.bx >= AM_FW || fl.by < 0i64 || fl.by >= AM_FH { return }
+    let mut_dx = fl.bx - fl.ax
+    let ax2 = 2i64 * (if mut_dx < 0i64 { -mut_dx } else { mut_dx })
+    let sx = if mut_dx < 0i64 { -1i64 } else { 1i64 }
+    let mut_dy = fl.by - fl.ay
+    let ay2 = 2i64 * (if mut_dy < 0i64 { -mut_dy } else { mut_dy })
+    let sy = if mut_dy < 0i64 { -1i64 } else { 1i64 }
+    let mut_x = fl.ax
+    let mut_y = fl.ay
+    if ax2 > ay2 {
+        let mut_d = ay2 - ax2 / 2i64
+        let guard: u32 = 0u32
+        let mut_g = guard
+        while mut_g < 4096u32 {
+            mut_g += 1u32
+            if mut_x >= 0i64 && mut_x < AM_FW && mut_y >= 0i64 && mut_y < AM_FH {
+                fb[(mut_y * AM_FW + mut_x).to_u64()] = color
+            }
+            if mut_x == fl.bx { return }
+            if mut_d >= 0i64 { mut_y += sy; mut_d -= ax2 }
+            mut_x += sx
+            mut_d += ay2
+        }
+    } else {
+        let mut_d = ax2 - ay2 / 2i64
+        let mut_g: u32 = 0u32
+        while mut_g < 4096u32 {
+            mut_g += 1u32
+            if mut_x >= 0i64 && mut_x < AM_FW && mut_y >= 0i64 && mut_y < AM_FH {
+                fb[(mut_y * AM_FW + mut_x).to_u64()] = color
+            }
+            if mut_y == fl.by { return }
+            if mut_d >= 0i64 { mut_x += sx; mut_d -= ay2 }
+            mut_y += sy
+            mut_d += ax2
+        }
+    }
+}
+
+fn am_outcode(g: Game, mx: i64, my: i64) -> i32 {
+    let _ = g
+    let _ = mx
+    let _ = my
+    0i32
+}
+
+fn am_clip_mline(g: Game, ax: i64, ay: i64, bx: i64, by: i64) -> (bool, FLine) {
+    let mut_oc1: i32 = 0i32
+    let mut_oc2: i32 = 0i32
+    if ay > g.am_m_y2 { mut_oc1 = 8i32 }
+    else if ay < g.am_m_y { mut_oc1 = 4i32 }
+    if by > g.am_m_y2 { mut_oc2 = 8i32 }
+    else if by < g.am_m_y { mut_oc2 = 4i32 }
+    if (mut_oc1 & mut_oc2) != 0i32 { return (false, FLine { ax: 0i64, ay: 0i64, bx: 0i64, by: 0i64 }) }
+    if ax < g.am_m_x { mut_oc1 |= 1i32 }
+    else if ax > g.am_m_x2 { mut_oc1 |= 2i32 }
+    if bx < g.am_m_x { mut_oc2 |= 1i32 }
+    else if bx > g.am_m_x2 { mut_oc2 |= 2i32 }
+    if (mut_oc1 & mut_oc2) != 0i32 { return (false, FLine { ax: 0i64, ay: 0i64, bx: 0i64, by: 0i64 }) }
+    let mut_fax = am_cxmtof(g, ax)
+    let mut_fay = am_cymtoy(g, ay)
+    let mut_fbx = am_cxmtof(g, bx)
+    let mut_fby = am_cymtoy(g, by)
+    mut_oc1 = 0i32
+    mut_oc2 = 0i32
+    if mut_fay < 0i64 { mut_oc1 |= 8i32 } else if mut_fay >= AM_FH { mut_oc1 |= 4i32 }
+    if mut_fax < 0i64 { mut_oc1 |= 1i32 } else if mut_fax >= AM_FW { mut_oc1 |= 2i32 }
+    if mut_fby < 0i64 { mut_oc2 |= 8i32 } else if mut_fby >= AM_FH { mut_oc2 |= 4i32 }
+    if mut_fbx < 0i64 { mut_oc2 |= 1i32 } else if mut_fbx >= AM_FW { mut_oc2 |= 2i32 }
+    if (mut_oc1 & mut_oc2) != 0i32 { return (false, FLine { ax: 0i64, ay: 0i64, bx: 0i64, by: 0i64 }) }
+    let guard: u32 = 0u32
+    let mut_g = guard
+    while ((mut_oc1 | mut_oc2) != 0i32) && mut_g < 8u32 {
+        mut_g += 1u32
+        let mut_out = if mut_oc1 != 0i32 { mut_oc1 } else { mut_oc2 }
+        let mut_tx = 0i64
+        let mut_ty = 0i64
+        if (mut_out & 8i32) != 0i32 {
+            let dy = mut_fay - mut_fby
+            let dx = mut_fbx - mut_fax
+            if dy != 0i64 { mut_tx = mut_fax + (dx * mut_fay) / dy }
+            mut_ty = 0i64
+        } else if (mut_out & 4i32) != 0i32 {
+            let dy = mut_fay - mut_fby
+            let dx = mut_fbx - mut_fax
+            if dy != 0i64 { mut_tx = mut_fax + (dx * (mut_fay - AM_FH)) / dy }
+            mut_ty = AM_FH - 1i64
+        } else if (mut_out & 2i32) != 0i32 {
+            let dy = mut_fby - mut_fay
+            let dx = mut_fbx - mut_fax
+            if dx != 0i64 { mut_ty = mut_fay + (dy * (AM_FW - 1i64 - mut_fax)) / dx }
+            mut_tx = AM_FW - 1i64
+        } else {
+            let dy = mut_fby - mut_fay
+            let dx = mut_fbx - mut_fax
+            if dx != 0i64 { mut_ty = mut_fay + (dy * (-mut_fax)) / dx }
+            mut_tx = 0i64
+        }
+        if mut_out == mut_oc1 {
+            mut_fax = mut_tx
+            mut_fay = mut_ty
+            mut_oc1 = 0i32
+            if mut_fay < 0i64 { mut_oc1 |= 8i32 } else if mut_fay >= AM_FH { mut_oc1 |= 4i32 }
+            if mut_fax < 0i64 { mut_oc1 |= 1i32 } else if mut_fax >= AM_FW { mut_oc1 |= 2i32 }
+        } else {
+            mut_fbx = mut_tx
+            mut_fby = mut_ty
+            mut_oc2 = 0i32
+            if mut_fby < 0i64 { mut_oc2 |= 8i32 } else if mut_fby >= AM_FH { mut_oc2 |= 4i32 }
+            if mut_fbx < 0i64 { mut_oc2 |= 1i32 } else if mut_fbx >= AM_FW { mut_oc2 |= 2i32 }
+        }
+        if (mut_oc1 & mut_oc2) != 0i32 { return (false, FLine { ax: 0i64, ay: 0i64, bx: 0i64, by: 0i64 }) }
+    }
+    (true, FLine { ax: mut_fax, ay: mut_fay, bx: mut_fbx, by: mut_fby })
+}
+
+fn am_pal(a: Assets, color: i32) -> u32 {
+    let c = if color < 0i32 { 0i32 } else if color > 255i32 { 255i32 } else { color }
+    a.pal[c.to_u64()]
+}
+
+fn am_draw_mline(mut fb: Vec<u32>, g: Game, a: Assets, ax: i64, ay: i64, bx: i64, by: i64, color: i32) {
+    let r = am_clip_mline(g, ax, ay, bx, by)
+    if r.0 { am_draw_fline(mut fb, r.1, am_pal(a, color)) }
+}
+
+fn am_draw_grid(mut fb: Vec<u32>, g: Game, a: Assets, m: Map) {
+    let color = AM_GRIDCOLORS
+    let orgx = to_fixed(m.bmap_x.to_f64())
+    let orgy = to_fixed(m.bmap_y.to_f64())
+    let mut_start = g.am_m_x
+    let remx = am_cmod(mut_start - orgx, AM_BLOCK)
+    if remx != 0i64 { mut_start += AM_BLOCK - remx }
+    let endx = g.am_m_x + g.am_m_w
+    let mut_x = mut_start
+    while mut_x < endx {
+        am_draw_mline(mut fb, g, a, mut_x, g.am_m_y, mut_x, g.am_m_y + g.am_m_h, color)
+        mut_x += AM_BLOCK
+    }
+    let mut_starty = g.am_m_y
+    let remy = am_cmod(mut_starty - orgy, AM_BLOCK)
+    if remy != 0i64 { mut_starty += AM_BLOCK - remy }
+    let endy = g.am_m_y + g.am_m_h
+    let mut_y = mut_starty
+    while mut_y < endy {
+        am_draw_mline(mut fb, g, a, g.am_m_x, mut_y, g.am_m_x + g.am_m_w, mut_y, color)
+        mut_y += AM_BLOCK
+    }
+}
+
+fn am_sector_height(m: Map, si: i32, floor_mode: bool) -> f64 {
+    if si < 0i32 || si.to_u64() >= m.sectors.len() { return 0.0 }
+    if floor_mode { m.sectors[si.to_u64()].floor_now } else { m.sectors[si.to_u64()].ceil_now }
+}
+
+fn am_draw_walls(mut fb: Vec<u32>, g: Game, a: Assets, m: Map) {
+    let li: u64 = 0u64
+    let cheating = g.am_cheat != 0i32
+    let allmap = g.player.powers[4u64] != 0i32
+    while li < m.lines.len() {
+        let l = m.lines[li]
+        let ax = to_fixed(l.x1); let ay = to_fixed(l.y1)
+        let bx = to_fixed(l.x2); let by = to_fixed(l.y2)
+        if cheating || (l.flags & ML_MAPPED) != 0u32 {
+            if (l.flags & ML_DONTDRAW) == 0u32 || cheating {
+                if l.s2 < 0i32 {
+                    am_draw_mline(mut fb, g, a, ax, ay, bx, by, AM_REDS + g.am_lightlev)
+                } else {
+                    let fs = if l.s1 >= 0i32 && l.s1.to_u64() < m.sides.len() { m.sides[l.s1.to_u64()].sector } else { -1i32 }
+                    let bs = if l.s2 >= 0i32 && l.s2.to_u64() < m.sides.len() { m.sides[l.s2.to_u64()].sector } else { -1i32 }
+                    if l.special == 39i32 {
+                        am_draw_mline(mut fb, g, a, ax, ay, bx, by, AM_REDS + 8i32)
+                    } else if (l.flags & ML_SECRET) != 0u32 {
+                        if cheating { am_draw_mline(mut fb, g, a, ax, ay, bx, by, AM_REDS + g.am_lightlev) }
+                        else { am_draw_mline(mut fb, g, a, ax, ay, bx, by, AM_REDS + g.am_lightlev) }
+                    } else if am_sector_height(m, bs, true) != am_sector_height(m, fs, true) {
+                        am_draw_mline(mut fb, g, a, ax, ay, bx, by, AM_BROWNS + g.am_lightlev)
+                    } else if am_sector_height(m, bs, false) != am_sector_height(m, fs, false) {
+                        am_draw_mline(mut fb, g, a, ax, ay, bx, by, AM_YELLOWS + g.am_lightlev)
+                    } else if cheating {
+                        am_draw_mline(mut fb, g, a, ax, ay, bx, by, AM_GRAYS + g.am_lightlev)
+                    }
+                }
+            }
+        } else if allmap {
+            if (l.flags & ML_DONTDRAW) == 0u32 {
+                am_draw_mline(mut fb, g, a, ax, ay, bx, by, AM_GRAYS + 3i32)
+            }
+        }
+        li += 1u64
+    }
+}
+
+fn am_draw_line_char(mut fb: Vec<u32>, g: Game, a: Assets, x0: i64, y0: i64, x1: i64, y1: i64, scale: i64, angle: u32, color: i32, px: i64, py: i64) {
+    let mut_ax = x0
+    let mut_ay = y0
+    let mut_bx = x1
+    let mut_by = y1
+    if scale != 0i64 {
+        mut_ax = am_fmul(scale, mut_ax)
+        mut_ay = am_fmul(scale, mut_ay)
+        mut_bx = am_fmul(scale, mut_bx)
+        mut_by = am_fmul(scale, mut_by)
+    }
+    if angle != 0u32 {
+        let la = angle >> 19u32
+        let cs = doom_finecosine(la).to_i64()
+        let sn = doom_finesine(la).to_i64()
+        let tax = am_fmul(mut_ax, cs) - am_fmul(mut_ay, sn)
+        let tay = am_fmul(mut_ax, sn) + am_fmul(mut_ay, cs)
+        let tbx = am_fmul(mut_bx, cs) - am_fmul(mut_by, sn)
+        let tby = am_fmul(mut_bx, sn) + am_fmul(mut_by, cs)
+        mut_ax = tax; mut_ay = tay; mut_bx = tbx; mut_by = tby
+    }
+    mut_ax += px; mut_ay += py
+    mut_bx += px; mut_by += py
+    am_draw_mline(mut fb, g, a, mut_ax, mut_ay, mut_bx, mut_by, color)
+}
+
+fn am_draw_player(mut fb: Vec<u32>, g: Game, a: Assets) {
+    let r = (8i64 * 1048576i64) / 7i64
+    let px = g.player.fx
+    let py = g.player.fy
+    let ang = g.player.bang
+    if g.am_cheat != 0i32 {
+        let r8 = r / 8i64
+        let r2 = r / 2i64
+        let r4 = r / 4i64
+        let r6 = r / 6i64
+        let r7 = r / 7i64
+        let r32 = r / 32i64
+        let r10 = r / 10i64
+        let c0 = 1i32
+        let _ = c0
+        let ax: [i64; 16] = [-r + r8, r, r, -r + r8, -r + r8, -r + (3i64 * r) / 8i64, -r + (3i64 * r) / 8i64, -r2, -r2, -r2 + r6, -r6, -r6, 0i64, r6, r6, r6 + r32]
+        let ay: [i64; 16] = [0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, -r6, -r6, 0i64, -r6, -r6, r4, -r7, -r7 - r32]
+        let bx: [i64; 16] = [r, r - r2, r - r2, -r - r8, -r - r8, -r + r8, -r + r8, -r2, -r2 + r6, -r2 + r6, -r6, 0i64, 0i64, r6, r6 + r32, r6 + r10]
+        let by: [i64; 16] = [0i64, r6, -r6, r6, -r6, r6, -r6, -r6, -r6, r4, -r6, -r6, r4, -r7, -r7 - r32, -r7]
+        let i: u64 = 0u64
+        while i < 16u64 {
+            am_draw_line_char(mut fb, g, a, ax[i], ay[i], bx[i], by[i], 0i64, ang, AM_WHITE, px, py)
+            i += 1u64
+        }
+        return
+    }
+    let r8 = r / 8i64
+    let r2 = r / 2i64
+    let r4 = r / 4i64
+    let r38 = (3i64 * r) / 8i64
+    // player_arrow: 7 segments
+    am_draw_line_char(mut fb, g, a, -r + r8, 0i64, r, 0i64, 0i64, ang, AM_WHITE, px, py)
+    am_draw_line_char(mut fb, g, a, r, 0i64, r - r2, r4, 0i64, ang, AM_WHITE, px, py)
+    am_draw_line_char(mut fb, g, a, r, 0i64, r - r2, -r4, 0i64, ang, AM_WHITE, px, py)
+    am_draw_line_char(mut fb, g, a, -r + r8, 0i64, -r - r8, r4, 0i64, ang, AM_WHITE, px, py)
+    am_draw_line_char(mut fb, g, a, -r + r8, 0i64, -r - r8, -r4, 0i64, ang, AM_WHITE, px, py)
+    am_draw_line_char(mut fb, g, a, -r + r38, 0i64, -r + r8, r4, 0i64, ang, AM_WHITE, px, py)
+    am_draw_line_char(mut fb, g, a, -r + r38, 0i64, -r + r8, -r4, 0i64, ang, AM_WHITE, px, py)
+}
+
+fn am_draw_things(mut fb: Vec<u32>, g: Game, a: Assets) {
+    let angle_zero = 0u32
+    let scale = 16i64 * 65536i64
+    let left_x = (-0.5f64 * 65536.0).to_i64()
+    let left_y = (-0.7f64 * 65536.0).to_i64()
+    let right_x = 65536i64
+    let mid_y = (0.7f64 * 65536.0).to_i64()
+    let i: u64 = 0u64
+    let color = AM_GREENS + g.am_lightlev
+    while i < g.mobjs.len() {
+        let mo = g.mobjs[i]
+        if mo.exists && (mo.flags & MF_NOSECTOR) == 0u32 {
+            let ang = mo.angle
+            am_draw_line_char(mut fb, g, a, left_x, left_y, right_x, 0i64, scale, ang, color, mo.x, mo.y)
+            am_draw_line_char(mut fb, g, a, right_x, 0i64, left_x, mid_y, scale, ang, color, mo.x, mo.y)
+            am_draw_line_char(mut fb, g, a, left_x, mid_y, left_x, left_y, scale, ang, color, mo.x, mo.y)
+        }
+        i += 1u64
+    }
+    let _ = angle_zero
+}
+
+fn am_draw_marks(mut fb: Vec<u32>, g: Game, a: Assets) {
+    let i: u64 = 0u64
+    while i < 10u64 {
+        if g.am_mark_x[i] != -1i64 {
+            let fx = am_cxmtof(g, g.am_mark_x[i])
+            let fy = am_cymtoy(g, g.am_mark_y[i])
+            if fx >= 0i64 && fx <= AM_FW - 5i64 && fy >= 0i64 && fy <= AM_FH - 6i64 {
+                let nm = "AMMNUM${i}"
+                let ui = find_ui(a, nm)
+                if ui >= 0 {
+                    let p = a.ui[ui.to_u64()]
+                    blit_patch(mut fb, a, p, fx.to_i32() - p.left, fy.to_i32() - p.top, 0u64)
+                }
+            }
+        }
+        i += 1u64
+    }
+}
+
+/// AM_Drawer.
+pub fn am_drawer(mut fb: Vec<u32>, g: Game, a: Assets, m: Map) {
+    if !g.automap { return }
+    am_clear_fb(mut fb)
+    if g.am_grid { am_draw_grid(mut fb, g, a, m) }
+    am_draw_walls(mut fb, g, a, m)
+    am_draw_player(mut fb, g, a)
+    if g.am_cheat == 2i32 { am_draw_things(mut fb, g, a) }
+    fb[((AM_FW * (AM_FH + 1i64)) / 2i64).to_u64()] = am_pal(a, AM_GRAYS)
+    am_draw_marks(mut fb, g, a)
+}

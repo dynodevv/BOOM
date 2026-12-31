@@ -13,7 +13,7 @@ pub const TK_PLAT: u8 = 4u8
 pub const TK_FLOOR: u8 = 5u8
 pub const TK_CEILING: u8 = 6u8
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Thinker {
     pub alive: bool
     pub kind: u8
@@ -24,7 +24,7 @@ pub fn thinker_blank() -> Thinker {
     Thinker { alive: false, kind: 0u8, idx: 0u32 }
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct VlDoor {
     pub dtype: i32
     pub sector: i32
@@ -39,7 +39,7 @@ pub fn vl_door_blank() -> VlDoor {
     VlDoor { dtype: 0i32, sector: 0i32, topheight: 0i64, speed: 0i64, direction: 0i32, topwait: 0i32, topcountdown: 0i32 }
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct PlatState {
     pub ptype: i32
     pub sector: i32
@@ -59,7 +59,7 @@ pub fn plat_blank() -> PlatState {
         status: 0i32, oldstatus: 0i32, crush: false, tag: 0i32 }
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct FloorMove {
     pub ftype: i32
     pub crush: bool
@@ -76,7 +76,7 @@ pub fn floor_move_blank() -> FloorMove {
         floordestheight: 0i64, speed: 0i64 }
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct CeilMove {
     pub ctype: i32
     pub sector: i32
@@ -94,7 +94,7 @@ pub fn ceil_blank() -> CeilMove {
         direction: 0i32, tag: 0i32, olddirection: 0i32 }
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Button {
     pub line: i32
     pub where_: u8

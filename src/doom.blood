@@ -46,7 +46,7 @@ pub const ML_MAPPED: u32 = 256u32
 
 // Mobjs: all map-spawned and dynamically spawned things, including a player
 // proxy mobj (is_player) at its mapthing position for targeting and thinkers.
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Mobj {
     pub exists: bool
     pub is_player: bool
@@ -161,6 +161,23 @@ fn doom_snd_sector(mut g: Game, id: u16, m: Map, sec: i32) {
     }
 }
 
+/// G_InitNew fast-monster adjustment: demon (S_SARG_*) state tics are halved on Nightmare.
+fn state_tics_for(g: Game, st: u16, sd: DoomState) -> i32 {
+    let t = sd.tics
+    if g.difficulty == SK_NIGHTMARE && st >= S_SARG_RUN1 && st <= S_SARG_PAIN2 && t > 0i32 {
+        return t >> 1
+    }
+    t
+}
+
+/// G_InitNew fast-monster projectile speed override.
+fn missile_speed_for(g: Game, kind: i32, info: DoomMobjInfo) -> i64 {
+    if g.difficulty == SK_NIGHTMARE && (kind == MT_TROOPSHOT || kind == MT_HEADSHOT || kind == MT_BRUISERSHOT) {
+        return 20i64 * 65536i64
+    }
+    info.speed
+}
+
 pub fn fx(v: f64) -> i64 { (v * 65536.0 + (if v >= 0.0 { 0.5 } else { -0.5 })).to_i64() }
 pub fn ftox(v: i64) -> f64 { v.to_f64() / 65536.0 }
 
@@ -244,7 +261,7 @@ pub fn p_spawn_mobj(mut g: Game, m: Map, x: i64, y: i64, z: i64, kind: i32) -> i
     mo.lastlook = (p_random(mut g) % 4u32).to_i32()
     let st = states_for(info.spawnstate)
     mo.state = info.spawnstate
-    mo.tics = st.tics
+    mo.tics = state_tics_for(g, info.spawnstate, st)
     mo.sprite = st.sprite.to_i32()
     mo.frame = st.frame.to_i32() | (if st.fullbright { 0x8000i32 } else { 0i32 })
     mo.sec = mobj_sec_at(m, x, y)
@@ -290,7 +307,7 @@ pub fn p_set_mobj_state(mut g: Game, mut m: Map, idx: i32, st0: u16) -> bool {
         {
             let mo = g.mobjs[idx.to_u64()]
             mo.state = st
-            mo.tics = sd.tics
+            mo.tics = state_tics_for(g, st, sd)
             mo.sprite = sd.sprite.to_i32()
             mo.frame = sd.frame.to_i32() | (if sd.fullbright { 0x8000i32 } else { 0i32 })
             g.mobjs[idx.to_u64()] = mo
@@ -327,8 +344,53 @@ pub fn p_mobj_thinker(mut g: Game, mut m: Map, idx: i32) {
             let _ = p_set_mobj_state(mut g, mut m, idx, nx)
         }
     } else {
-        // Nightmare respawn not active in HMP demos for now (respawnparm false).
+        // Nightmare respawn (respawnmonsters is set on skill 4).
+        if (mo3.flags & MF_COUNTKILL) != 0u32 && g.difficulty == SK_NIGHTMARE {
+            let mc = mo3.movecount + 1i32
+            g.mobjs[idx.to_u64()].movecount = mc
+            if mc >= 12i32 * 35i32 {
+                let lt = if g.level_tics == 0u32 { 0u32 } else { g.level_tics - 1u32 }
+                if (lt & 31u32) == 0u32 {
+                    if p_random(mut g) <= 4u32 {
+                        p_nightmare_respawn(mut g, mut m, idx)
+                    }
+                }
+            }
+        }
     }
+}
+
+fn p_nightmare_respawn(mut g: Game, mut m: Map, idx: i32) {
+    let old = g.mobjs[idx.to_u64()]
+    let x = old.spawn_x
+    let y = old.spawn_y
+    let chk = mobj_check_position(mut g, mut m, idx, x, y)
+    if !chk.ok { return }
+    let old_sec = old.sec
+    let old_floor = if old_sec >= 0i32 && old_sec.to_u64() < m.sectors.len() { fx(m.sectors[old_sec.to_u64()].floor_now) } else { old.z }
+    let f1 = p_spawn_mobj(mut g, m, old.x, old.y, old_floor, MT_TFOG)
+    if f1 >= 0i32 { sound_play(mut g.snd, "TELEPT") }
+    let new_sec = mobj_sec_at(m, x, y)
+    let new_floor = if new_sec >= 0i32 && new_sec.to_u64() < m.sectors.len() { fx(m.sectors[new_sec.to_u64()].floor_now) } else { 0i64 }
+    let f2 = p_spawn_mobj(mut g, m, x, y, new_floor, MT_TFOG)
+    if f2 >= 0i32 { sound_play(mut g.snd, "TELEPT") }
+    let info = MOBJINFO[old.kind.to_u64()]
+    let z = if (info.flags & MF_SPAWNCEILING) != 0u32 { ONCEILINGZ } else { ONFLOORZ }
+    let ni = p_spawn_mobj(mut g, m, x, y, z, old.kind)
+    if ni >= 0i32 {
+        let nm = g.mobjs[ni.to_u64()]
+        nm.spawn_x = old.spawn_x; nm.spawn_y = old.spawn_y
+        nm.spawn_angle_deg = old.spawn_angle_deg
+        nm.spawn_flags = old.spawn_flags
+        nm.spawn_kind = old.spawn_kind
+        nm.spawn_set = old.spawn_set
+        let q = (old.spawn_angle_deg / 45i32).to_u32()
+        nm.angle = (q << 29u32) & 0xffffffffu32
+        if (old.spawn_flags & 8u32) != 0u32 { nm.flags |= MF_AMBUSH }
+        nm.reactiontime = 18i32
+        g.mobjs[ni.to_u64()] = nm
+    }
+    p_remove_mobj(mut g, m, idx)
 }
 
 // ---------------------------------------------------------------------------
@@ -1951,17 +2013,18 @@ pub fn p_spawn_missile(mut g: Game, mut m: Map, source_idx: i32, dest_idx: i32, 
         let d = p_random(mut g).to_i64() - p_random(mut g).to_i64()
         mutan = wrap_u32_add(mutan, d << 20)
     }
+    let mspeed = missile_speed_for(g, kind, info)
     {
         let mo = g.mobjs[th.to_u64()]
         mo.target = source_idx
         mo.angle = mutan
         let a = mutan >> 19
-        mo.momx = fmul(info.speed, doom_finecosine(a).to_i64())
-        mo.momy = fmul(info.speed, doom_finesine(a).to_i64())
+        mo.momx = fmul(mspeed, doom_finecosine(a).to_i64())
+        mo.momy = fmul(mspeed, doom_finesine(a).to_i64())
         g.mobjs[th.to_u64()] = mo
     }
     let mutdist = fixed_aprox_distance(dest.x - source.x, dest.y - source.y)
-    mutdist = mutdist / info.speed
+    mutdist = mutdist / mspeed
     if mutdist < 1i64 { mutdist = 1i64 }
     let mz = (dest.z - source.z) / mutdist
     g.mobjs[th.to_u64()].momz = mz
@@ -3152,7 +3215,7 @@ pub fn doom_spawn_level(mut g: Game, mut m: Map, difficulty: i32, reset_inventor
 // p_lights.c: sector light thinkers (spawned in P_SpawnSpecials after things)
 // ---------------------------------------------------------------------------
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct LightThinker {
     pub kind: u8
     pub sector: i32

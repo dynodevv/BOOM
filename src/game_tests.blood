@@ -329,15 +329,20 @@ test "title screen Enter starts a new game" {
     let map = empty_map("")
     let g = game_new(wad)
     assert g.mode == MODE_TITLE
-    // DOOM's title flow: Main menu -> New Game -> Skill -> Episode -> E1M1.
+    // DOOM's title flow: any key opens the control panel (MainDef), then
+    // New Game -> Episode -> Skill -> E1M1.
     game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
     assert g.mode == MODE_TITLE
-    assert g.menu_page == 1u8
+    assert g.menu_active
+    assert g.menu_page == MENU_MAIN
     game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
-    assert g.menu_page == 2u8
+    assert g.menu_page == MENU_EPISODE
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.menu_page == MENU_SKILL
     game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
     assert g.mode == MODE_PLAY
     assert g.level == "E1M1"
+    assert g.difficulty == 2i32
     }
 }
 
@@ -764,7 +769,7 @@ test "DEMO1 fixed-point player physics matches vanilla through the wall slide at
     }
 }
 
-fn play_demo_to_end(mut g: Game, w: Wad, a: Assets, mut m: Map, lump: str) -> bool {
+fn play_demo_to_end(mut g: Game, w: Wad, a: Assets, mut m: Map, lump: str) -> bool needs { std.sys.Fs } {
     if !demo_start(mut g, w, a, mut m, lump) { return false }
     let guard: u32 = 0u32
     while g.demo_active && guard < 20000u32 {
@@ -873,7 +878,7 @@ test "title screen attract loop starts DEMO1 after 170 tics" {
     let map = empty_map("")
     let g = game_new(wad)
     assert g.mode == MODE_TITLE
-    assert g.screen_size == 7i32
+    assert g.screen_size == 6i32
     let inp = input_empty()
     let t: u32 = 0u32
     while t < 169u32 {
@@ -980,5 +985,703 @@ test "all shareware music and sound effects mix without traps" {
     }
     music_stop(mut sb)
     assert !sb.music.active
+    }
+}
+
+test "vanilla menu flow: episode before skill, nightmare confirm, shareware episode ad, quit y/n" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    assert g.screen_size == 6i32
+    // Any key on TITLEPIC opens MainDef, without activating an item.
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.mode == MODE_TITLE && g.menu_active && g.menu_page == MENU_MAIN
+    // Main menu alpha hotkeys and Enter sound/selection.
+    game_update(mut g, test_key(110i32), wad, assets, mut map) // n -> New Game
+    assert g.menu_sel == 0i32
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.menu_page == MENU_EPISODE && g.menu_sel == 0i32
+    // Episode 2 in shareware shows SWSTRING and then closes the menu (M_Responder behavior).
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    assert g.menu_sel == 1i32
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.msg_active
+    assert g.msg_text.contains("shareware version of doom")
+    game_update(mut g, test_key(KEY_SPACE), wad, assets, mut map)
+    assert !g.msg_active && !g.menu_active && g.mode == MODE_TITLE
+    // Back into menu: choose E1M1, skills list, Nightmare prompts and cancels.
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map) // New Game
+    assert g.menu_page == MENU_EPISODE && g.menu_sel == 1i32
+    game_update(mut g, test_key(KEY_UP), wad, assets, mut map)
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map) // Episode 1
+    assert g.menu_page == MENU_SKILL && g.menu_sel == 2i32
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    assert g.menu_sel == 4i32
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.msg_active && g.msg_text.contains("isn't even remotely fair")
+    game_update(mut g, test_key(110i32), wad, assets, mut map) // n
+    assert !g.msg_active && !g.menu_active && g.mode == MODE_TITLE
+    // Start Nightmare with y and verify E1M1 + skill 4.
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.menu_page == MENU_SKILL && g.menu_sel == 4i32
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    game_update(mut g, test_key(121i32), wad, assets, mut map)
+    assert g.mode == MODE_PLAY && g.level == "E1M1" && g.difficulty == 4i32
+    // Esc opens control panel and pauses the world; world tics do not advance.
+    let lx = g.player.fx
+    let lt = g.level_tics
+    game_update(mut g, test_key(KEY_ESC), wad, assets, mut map)
+    assert g.menu_active && g.menu_page == MENU_MAIN
+    let empty = input_empty()
+    let k: u32 = 0u32
+    while k < 5u32 {
+        game_update(mut g, empty, wad, assets, mut map)
+        k += 1u32
+    }
+    assert g.level_tics == lt && g.player.fx == lx
+    // Quit prompt: n closes menu and stays in game, y on F10 quits.
+    game_update(mut g, test_key(113i32), wad, assets, mut map) // q hotkey selects Quit
+    assert g.menu_sel == 5i32 && !g.msg_active
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.msg_active && g.msg_text.contains("press y to quit")
+    game_update(mut g, test_key(110i32), wad, assets, mut map)
+    assert !g.msg_active && !g.menu_active && !g.quit_app
+    assert g.mode == MODE_PLAY
+    game_update(mut g, test_key(KEY_F10), wad, assets, mut map)
+    assert g.msg_active && !g.menu_active
+    game_update(mut g, test_key(121i32), wad, assets, mut map)
+    assert g.quit_app
+    }
+}
+
+test "options and sound volume submenu match m_menu.c sliders and messages" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    // F4 opens SoundDef directly at sfx_vol.
+    game_update(mut g, test_key(KEY_F4), wad, assets, mut map)
+    assert g.menu_active && g.menu_page == MENU_SOUND && g.menu_sel == 0i32
+    assert g.sfx_volume == 8i32 && g.snd.sfx_volume == 64i32
+    game_update(mut g, test_key(KEY_RIGHT), wad, assets, mut map)
+    assert g.sfx_volume == 9i32 && g.snd.sfx_volume == 72i32
+    game_update(mut g, test_key(KEY_LEFT), wad, assets, mut map)
+    assert g.sfx_volume == 8i32
+    // Down skips the empty row to music volume (index 2).
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    assert g.menu_sel == 2i32
+    game_update(mut g, test_key(KEY_LEFT), wad, assets, mut map)
+    assert g.music_volume == 7i32 && g.snd.music.cur_music_volume == 56i32
+    // Esc closes all menus; F5 toggles detail, F8 toggles messages with force display.
+    game_update(mut g, test_key(KEY_ESC), wad, assets, mut map)
+    assert !g.menu_active
+    let d0 = g.detail_level
+    game_update(mut g, test_key(KEY_F5), wad, assets, mut map)
+    assert g.detail_level != d0
+    game_update(mut g, test_key(KEY_F8), wad, assets, mut map)
+    assert !g.show_messages && g.message == "Messages OFF" && g.message_tics == 140i32
+    // Existing message remains until its timer expires; new messages are suppressed.
+    message(mut g, "should not show")
+    assert g.message == "Messages OFF"
+    g.message_tics = 0i32
+    g.message = ""
+    message(mut g, "should not show")
+    assert g.message == ""
+    // No damage flash / options screen size slider via options menu.
+    game_update(mut g, test_key(KEY_F8), wad, assets, mut map)
+    assert g.show_messages && g.message == "Messages ON"
+    g.menu_active = true
+    g.menu_page = MENU_OPTIONS
+    g.menu_sel = 0i32
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    assert g.menu_sel == 3i32
+    let ss = g.screen_size
+    game_update(mut g, test_key(KEY_RIGHT), wad, assets, mut map)
+    assert g.screen_size == ss + 1i32
+    game_update(mut g, test_key(KEY_LEFT), wad, assets, mut map)
+    assert g.screen_size == ss
+    // End Game prompts and y returns to the title attract sequence.
+    g.menu_sel = 0i32
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.msg_active && g.msg_text.contains("end the game")
+    game_update(mut g, test_key(121i32), wad, assets, mut map)
+    assert g.mode == MODE_TITLE && !g.menu_active && g.attract_page == 0u8
+    }
+}
+
+test "cheats: idfa, idkfa, iddqd, idclip, idbehold, idchoppers, idmypos, idclev" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    let empty = input_empty()
+    // idfa
+    let seq = "idfa"
+    for i in 0u64..seq.len() {
+        game_update(mut g, test_key(seq.byte(i).to_i32()), wad, assets, mut map)
+    }
+    assert g.player.armor == 200i32 && g.player.armor_kind == 2i32
+    assert g.player.weapons == 511u32
+    assert g.player.ammo[0u64] == g.player.max_ammo[0u64]
+    assert !g.player.cards[0u64] && g.player.keys == 0i32
+    assert g.message == "Ammo (no keys) Added"
+    // idkfa
+    let seq2 = "idkfa"
+    for i in 0u64..seq2.len() {
+        game_update(mut g, test_key(seq2.byte(i).to_i32()), wad, assets, mut map)
+    }
+    assert g.player.cards[0u64] && g.player.cards[5u64] && g.player.keys == 7i32
+    assert g.message == "Very Happy Ammo Added"
+    // iddqd sets health to 100 on enable and toggles off.
+    g.player.health = 50i32
+    let seq3 = "iddqd"
+    for i in 0u64..seq3.len() {
+        game_update(mut g, test_key(seq3.byte(i).to_i32()), wad, assets, mut map)
+    }
+    assert g.player.god && g.player.health == 100i32
+    assert g.mobjs[g.player.mo_idx.to_u64()].health == 100i32
+    assert g.message == "Degreelessness Mode On"
+    for i in 0u64..seq3.len() {
+        game_update(mut g, test_key(seq3.byte(i).to_i32()), wad, assets, mut map)
+    }
+    assert !g.player.god && g.message == "Degreelessness Mode Off"
+    // idclip
+    let seq4 = "idclip"
+    for i in 0u64..seq4.len() {
+        game_update(mut g, test_key(seq4.byte(i).to_i32()), wad, assets, mut map)
+    }
+    assert g.player.noclip && g.message == "No Clipping Mode ON"
+    // idbeholdv grants invulnerability; idbehold alone prints help.
+    let seq5 = "idbeholdv"
+    for i in 0u64..seq5.len() {
+        game_update(mut g, test_key(seq5.byte(i).to_i32()), wad, assets, mut map)
+    }
+    assert g.player.powers[0u64] > 0i32 && g.message == "Power-up Toggled"
+    let seq6 = "idbehold"
+    for i in 0u64..seq6.len() {
+        game_update(mut g, test_key(seq6.byte(i).to_i32()), wad, assets, mut map)
+    }
+    assert g.message.contains("Inviso")
+    // idchoppers
+    let seq7 = "idchoppers"
+    for i in 0u64..seq7.len() {
+        game_update(mut g, test_key(seq7.byte(i).to_i32()), wad, assets, mut map)
+    }
+    assert (g.player.weapons & (1u32 << W_CHAINSAW.to_u32())) != 0u32
+    assert g.message == "... doesn't suck - GM"
+    // idmypos
+    let seq8 = "idmypos"
+    for i in 0u64..seq8.len() {
+        game_update(mut g, test_key(seq8.byte(i).to_i32()), wad, assets, mut map)
+    }
+    assert g.message.starts_with("ang=0x") && g.message.contains("x,y=(")
+    // idclev12 changes level fresh.
+    let seq9 = "idclev12"
+    for i in 0u64..seq9.len() {
+        game_update(mut g, test_key(seq9.byte(i).to_i32()), wad, assets, mut map)
+    }
+    assert g.level == "E1M2" && g.mode == MODE_PLAY
+    assert g.player.health == 100i32 && g.player.weapons == 3u32
+    assert g.player.armor == 0i32
+    let _ = empty
+    }
+}
+
+test "automap: TAB/zoom/grid/follow/marks/iddt and mapped-line discovery" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    // Initial visible lines are mapped.
+    let mapped = 0i32
+    let i: u64 = 0u64
+    while i < map.lines.len() {
+        if (map.lines[i].flags & ML_MAPPED) != 0u32 { mapped += 1i32 }
+        i += 1u64
+    }
+    assert mapped > 0i32
+    // Turn on automap with TAB.
+    game_update(mut g, test_key(KEY_TAB), wad, assets, mut map)
+    assert g.automap && g.am_initialized && g.am_follow
+    let s0 = g.am_scale
+    game_update(mut g, test_key(KEY_EQUALS), wad, assets, mut map)
+    assert g.am_scale > s0
+    game_update(mut g, test_key(KEY_MINUS), wad, assets, mut map)
+    assert g.am_scale < g.am_max_scale
+    // Grid / follow / mark messages.
+    game_update(mut g, test_key(103i32), wad, assets, mut map)
+    assert g.am_grid && g.message == "Grid ON"
+    game_update(mut g, test_key(103i32), wad, assets, mut map)
+    assert !g.am_grid && g.message == "Grid OFF"
+    game_update(mut g, test_key(102i32), wad, assets, mut map)
+    assert !g.am_follow && g.message == "Follow Mode OFF"
+    game_update(mut g, test_key(109i32), wad, assets, mut map)
+    assert g.am_mark_x[0u64] != -1i64 && g.message == "Marked Spot 0"
+    game_update(mut g, test_key(99i32), wad, assets, mut map)
+    assert g.am_mark_x[0u64] == -1i64 && g.message == "All Marks Cleared"
+    // iddt cycles 0 -> 1 -> 2 -> 0 while automap active.
+    let seq = "iddt"
+    for i2 in 0u64..seq.len() {
+        game_update(mut g, test_key(seq.byte(i2).to_i32()), wad, assets, mut map)
+    }
+    assert g.am_cheat == 1i32
+    for i2 in 0u64..seq.len() {
+        game_update(mut g, test_key(seq.byte(i2).to_i32()), wad, assets, mut map)
+    }
+    assert g.am_cheat == 2i32
+    // Render smoke test of automap with grid/marks/things.
+    let fb = Vec.filled(64000u64, 0xFF000000u32)
+    let zbuf = Vec.filled(64000u64, 4000000000u32)
+    game_render(mut fb, mut zbuf, g, wad, assets, map)
+    game_render(mut fb, mut zbuf, g, wad, assets, map)
+    // Computed map power reveals all lines (allmap branch in AM_drawWalls).
+    p_give_power(mut g, 4i32)
+    assert g.player.powers[4u64] != 0i32
+    game_render(mut fb, mut zbuf, g, wad, assets, map)
+    // TAB stops automap.
+    game_update(mut g, test_key(KEY_TAB), wad, assets, mut map)
+    assert !g.automap
+    }
+}
+
+test "save/load round-trip via menu restores exact state and deterministic continuation" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let _ = try { std.sys.Fs.remove("doomsav2.dsg")? } catch { std.sys.IoError { .. } => { let _ = 0i32 } }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    let walk = input_empty()
+    walk.forward = 1.0
+    walk.run = true
+    let t: u32 = 0u32
+    while t < 12u32 {
+        game_update(mut g, walk, wad, assets, mut map)
+        t += 1u32
+    }
+    // Open menu -> Save Game -> slot 0 -> type description -> Enter.
+    game_update(mut g, test_key(KEY_ESC), wad, assets, mut map)
+    assert g.menu_active && g.menu_page == MENU_MAIN
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    assert g.menu_sel == 3i32
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.menu_page == MENU_SAVE
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    assert g.menu_sel == 2i32
+    assert g.save_strings[2u64] == "empty slot"
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.save_string_enter
+    let desc = "test save"
+    for i in 0u64..desc.len() {
+        game_update(mut g, test_key(desc.byte(i).to_i32()), wad, assets, mut map)
+    }
+    assert g.save_strings[2u64] == "TEST SAVE"
+    game_update(mut g, test_key(KEY_BACKSPACE), wad, assets, mut map)
+    assert g.save_strings[2u64] == "TEST SAV"
+    game_update(mut g, test_key(101i32), wad, assets, mut map)
+    assert g.save_strings[2u64] == "TEST SAVE"
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert !g.menu_active && g.message == "game saved."
+    assert (std.sys.Fs.exists("doomsav2.dsg") ?? false)
+    save_read_strings(mut g)
+    assert g.save_strings[2u64] == "TEST SAVE" && g.load_status[2u64] == 1u8
+    let saved_fx = g.player.fx
+    let saved_fy = g.player.fy
+    let saved_rng = g.rng
+    let saved_ammo = g.player.ammo
+    let saved_mobs = g.mobjs.len()
+    let saved_lt = g.level_tics
+    // Continue 40 tics then load through F3 menu and compare restored point.
+    let fire = input_empty()
+    fire.forward = 1.0
+    fire.run = true
+    fire.fire = true
+    t = 0u32
+    while t < 40u32 {
+        game_update(mut g, fire, wad, assets, mut map)
+        t += 1u32
+    }
+    let after_fx = g.player.fx
+    let after_fy = g.player.fy
+    let after_rng = g.rng
+    game_update(mut g, test_key(KEY_F3), wad, assets, mut map)
+    assert g.menu_active && g.menu_page == MENU_LOAD && g.load_status[2u64] == 1u8
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    assert g.menu_sel == 2i32
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.mode == MODE_PLAY && !g.menu_active
+    assert g.player.fx == saved_fx && g.player.fy == saved_fy
+    assert g.rng == saved_rng
+    assert g.player.ammo == saved_ammo
+    assert g.mobjs.len() == saved_mobs
+    assert g.level_tics == saved_lt
+    assert g.player.health == 100i32
+    // Same 40 tics produce identical state after load (full simulation snapshot).
+    t = 0u32
+    while t < 40u32 {
+        game_update(mut g, fire, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.player.fx == after_fx && g.player.fy == after_fy
+    assert g.rng == after_rng
+    // Cleanup test save file.
+    let _ = try { std.sys.Fs.remove("doomsav2.dsg")? } catch { std.sys.IoError { .. } => { let _ = 0i32 } }
+    }
+}
+
+test "inventory carryover and G_PlayerFinishLevel semantics on level transition" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    g.player.health = 77i32
+    g.player.armor = 150i32
+    g.player.armor_kind = 2i32
+    g.player.ammo[1u64] = 33i32
+    g.player.max_ammo = [400i32, 100i32, 100i32, 600i32]
+    g.player.backpack = true
+    g.player.weapons = 3u32 | (1u32 << W_SHOTGUN.to_u32()) | (1u32 << W_CHAINGUN.to_u32())
+    g.player.weapon = W_SHOTGUN
+    g.player.cards[0u64] = true
+    g.player.keys = 1i32
+    g.player.powers[3u64] = 100i32
+    g.player.berserk = true
+    g.player.damage_flash = 20i32
+    g.player.pickup_flash = 4i32
+    g.player.extralight = 16i32
+    finish_level(mut g, wad, assets, mut map)
+    assert g.mode == MODE_INTER
+    assert !g.player.cards[0u64] && g.player.keys == 0i32
+    assert g.player.powers[3u64] == 0i32 && !g.player.berserk
+    assert g.player.damage_flash == 0i32 && g.player.pickup_flash == 0i32
+    assert g.player.extralight == 0i32
+    // Next level keeps health/armor/ammo/weapons/maxammo/backpack.
+    game_start_level(mut g, wad, assets, mut map, "E1M2", 2i32, false)
+    assert g.mode == MODE_PLAY && g.level == "E1M2"
+    assert g.player.health == 77i32
+    assert g.player.armor == 150i32 && g.player.armor_kind == 2i32
+    assert g.player.ammo[1u64] == 33i32
+    assert g.player.max_ammo[0u64] == 400i32 && g.player.backpack
+    assert (g.player.weapons & (1u32 << W_SHOTGUN.to_u32())) != 0u32
+    assert g.player.weapon == W_SHOTGUN
+    assert !g.player.cards[0u64] && g.player.powers[3u64] == 0i32
+    }
+}
+
+test "death think accepts use, respawns fresh player at level start" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    g.player.health = 10i32
+    g.player.armor = 50i32
+    g.player.ammo[0u64] = 42i32
+    let pidx = g.player.mo_idx
+    p_damage_mobj(mut g, mut map, pidx, -1i32, -1i32, 100i32)
+    assert g.player.player_state == 1u8 && g.player.dead && g.player.health == 0i32
+    let empty = input_empty()
+    let t: u32 = 0u32
+    while t < 10u32 {
+        game_update(mut g, empty, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.player.player_state == 1u8 && g.mode == MODE_PLAY
+    let use = input_empty()
+    use.use_edge = true
+    game_update(mut g, use, wad, assets, mut map)
+    assert g.player.player_state == 2u8
+    game_update(mut g, empty, wad, assets, mut map)
+    assert g.player.player_state == 0u8 && !g.player.dead
+    assert g.player.health == 100i32 && g.player.armor == 0i32 && g.player.ammo[0u64] == 50i32
+    assert g.level == "E1M1"
+    }
+}
+
+test "attract loop page timers: CREDIT/HELP2 advance after 200 tics and finale text stage waits for input-free stage 1" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    assert g.mode == MODE_TITLE && g.attract_page == 0u8
+    let empty = input_empty()
+    let t: u32 = 0u32
+    while t < 170u32 {
+        game_update(mut g, empty, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.mode == MODE_PLAY && g.attract_demo
+    // Abort demo with key -> CREDIT page.
+    game_update(mut g, test_key(KEY_ESC), wad, assets, mut map)
+    assert g.mode == MODE_TITLE && g.attract_page == 1u8
+    t = 0u32
+    while t < 199u32 {
+        game_update(mut g, empty, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.attract_page == 1u8
+    game_update(mut g, empty, wad, assets, mut map)
+    assert g.attract_demo && g.level == "E1M3"
+    // Abort demo2 -> HELP2 page, advance 200 tics -> demo3.
+    game_update(mut g, test_key(KEY_ESC), wad, assets, mut map)
+    assert g.attract_page == 2u8
+    t = 0u32
+    while t < 200u32 {
+        game_update(mut g, empty, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.attract_demo && g.level == "E1M7"
+    // Finite E1 finale: after text threshold stage becomes 1 and stays there.
+    let g2 = game_new(wad)
+    game_start_level(mut g2, wad, assets, mut map, "E1M8", 2i32, true)
+    finish_level(mut g2, wad, assets, mut map)
+    assert g2.mode == MODE_VICTORY && g2.finale_stage == 0u8
+    let guard: u32 = 0u32
+    while g2.finale_stage == 0u8 && guard < 3000u32 {
+        game_update(mut g2, empty, wad, assets, mut map)
+        guard += 1u32
+    }
+    assert g2.finale_stage == 1u8
+    // Esc opens the control panel over the finale instead of leaving it.
+    game_update(mut g2, test_key(KEY_ESC), wad, assets, mut map)
+    assert g2.mode == MODE_VICTORY && g2.menu_active
+    let fb = Vec.filled(64000u64, 0xFF000000u32)
+    let zbuf = Vec.filled(64000u64, 4000000000u32)
+    game_render(mut fb, mut zbuf, g2, wad, assets, map)
+    }
+}
+
+test "save slot editing: escape restores old description, empty slot is not loaded" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let _ = try { std.sys.Fs.remove("doomsav1.dsg")? } catch { std.sys.IoError { .. } => { let _ = 0i32 } }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    // F2 opens Main then SaveDef (or SAVEDEAD if not in game); here in game.
+    game_update(mut g, test_key(KEY_F2), wad, assets, mut map)
+    assert g.menu_active && g.menu_page == MENU_SAVE
+    assert g.save_strings[1u64] == "empty slot" && g.load_status[1u64] == 0u8
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    assert g.menu_sel == 1i32
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.save_string_enter && g.save_strings[1u64] == ""
+    let text = "abc"
+    for i in 0u64..text.len() {
+        game_update(mut g, test_key(text.byte(i).to_i32()), wad, assets, mut map)
+    }
+    assert g.save_strings[1u64] == "ABC"
+    game_update(mut g, test_key(KEY_ESC), wad, assets, mut map)
+    assert !g.save_string_enter && g.save_strings[1u64] == "empty slot"
+    assert g.menu_active && g.menu_page == MENU_SAVE
+    // Escape again closes the menu; empty load slot does nothing on Enter.
+    game_update(mut g, test_key(KEY_ESC), wad, assets, mut map)
+    assert !g.menu_active
+    game_update(mut g, test_key(KEY_F3), wad, assets, mut map)
+    assert g.menu_active && g.menu_page == MENU_LOAD && g.load_status[1u64] == 0u8
+    game_update(mut g, test_key(KEY_DOWN), wad, assets, mut map)
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.menu_active && g.level == "E1M1" && g.mode == MODE_PLAY
+    let _ = try { std.sys.Fs.remove("doomsav1.dsg")? } catch { std.sys.IoError { .. } => { let _ = 0i32 } }
+    }
+}
+
+test "quicksave F6 / quickload F9 prompts and restores" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let _ = try { std.sys.Fs.remove("doomsav0.dsg")? } catch { std.sys.IoError { .. } => { let _ = 0i32 } }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    let walk = input_empty()
+    walk.forward = 1.0
+    let t: u32 = 0u32
+    while t < 10u32 {
+        game_update(mut g, walk, wad, assets, mut map)
+        t += 1u32
+    }
+    // F6 without a quicksave slot opens SaveDef with quickSaveSlot = -2 sentinel.
+    game_update(mut g, test_key(KEY_F6), wad, assets, mut map)
+    assert g.menu_active && g.menu_page == MENU_SAVE && g.quick_save_slot == -2i32
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert g.save_string_enter
+    let desc = "quick"
+    for i in 0u64..desc.len() {
+        game_update(mut g, test_key(desc.byte(i).to_i32()), wad, assets, mut map)
+    }
+    game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+    assert !g.menu_active && g.quick_save_slot == 0i32 && g.message == "game saved."
+    let sx = g.player.fx
+    let sy = g.player.fy
+    t = 0u32
+    while t < 20u32 {
+        game_update(mut g, walk, wad, assets, mut map)
+        t += 1u32
+    }
+    assert g.player.fx != sx || g.player.fy != sy
+    // F6 again prompts overwrite; n cancels and returns to game.
+    game_update(mut g, test_key(KEY_F6), wad, assets, mut map)
+    assert g.msg_active && g.msg_text.contains("quicksave over")
+    game_update(mut g, test_key(110i32), wad, assets, mut map)
+    assert !g.msg_active && !g.menu_active && g.mode == MODE_PLAY
+    // F9 prompts load; y restores saved position.
+    game_update(mut g, test_key(KEY_F9), wad, assets, mut map)
+    assert g.msg_active && g.msg_text.contains("quickload")
+    game_update(mut g, test_key(121i32), wad, assets, mut map)
+    assert g.mode == MODE_PLAY && !g.msg_active && !g.menu_active
+    assert g.player.fx == sx && g.player.fy == sy
+    let _ = try { std.sys.Fs.remove("doomsav0.dsg")? } catch { std.sys.IoError { .. } => { let _ = 0i32 } }
+    }
+}
+
+test "Nightmare skill halves demon state tics, speeds projectiles and respawns dead monsters" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 4i32, true)
+    // Spawn a demon and verify state tics are halved under Nightmare.
+    let demon = p_spawn_mobj(mut g, map, g.player.fx + 200i64 * 65536i64, g.player.fy, 0i64, MT_SERGEANT)
+    assert demon >= 0i32
+    let _ = p_set_mobj_state(mut g, mut map, demon, S_SARG_PAIN)
+    let base_tics = state_of(S_SARG_PAIN).tics
+    assert base_tics > 1i32
+    assert g.mobjs[demon.to_u64()].tics == base_tics >> 1
+    // Imp fireball speed is 20*FRACUNIT on Nightmare (10*FRACUNIT normally).
+    let imp = p_spawn_mobj(mut g, map, g.player.fx + 100i64 * 65536i64, g.player.fy, 0i64, MT_TROOP)
+    let th = p_spawn_missile(mut g, mut map, g.player.mo_idx, imp, MT_TROOPSHOT)
+    assert th >= 0i32
+    let exp_mx = fmul(20i64 * 65536i64, doom_finecosine(0u32).to_i64())
+    assert g.mobjs[th.to_u64()].momx == exp_mx
+    assert g.mobjs[th.to_u64()].momy == fmul(20i64 * 65536i64, doom_finesine(0u32).to_i64())
+    // Kill a map monster, freeze its corpse at tics == -1 and force a respawn RNG roll.
+    let zi = -1i32
+    let i: u64 = 0u64
+    while i < g.mobjs.len() {
+        let mo = g.mobjs[i]
+        if mo.exists && mo.kind == MT_POSSESSED && !mo.is_player { zi = i.to_i32(); break }
+        i += 1u64
+    }
+    assert zi >= 0i32
+    let oldx = g.mobjs[zi.to_u64()].spawn_x
+    let oldy = g.mobjs[zi.to_u64()].spawn_y
+    let oldkind = g.mobjs[zi.to_u64()].kind
+    p_damage_mobj(mut g, mut map, zi, -1i32, g.player.mo_idx, 10000i32)
+    // kill effect may have set dead state; ensure corpse state and countkill flag, then set final tics.
+    if g.mobjs[zi.to_u64()].exists {
+        g.mobjs[zi.to_u64()].tics = -1i32
+        g.mobjs[zi.to_u64()].movecount = 419i32
+        g.level_tics = 1u32
+        let rnd_i = -1i32
+        let r: u64 = 0u64
+        while r < 256u64 {
+            if RNDTABLE[r] <= 4u32 { rnd_i = r.to_i32(); break }
+            r += 1u64
+        }
+        assert rnd_i >= 0i32
+        g.rng = if rnd_i == 0i32 { 255u64 } else { (rnd_i - 1i32).to_u64() }
+        let before = g.mobjs.len()
+        p_mobj_thinker(mut g, mut map, zi)
+        assert !g.mobjs[zi.to_u64()].exists
+        assert g.mobjs.len() > before
+        let found = false
+        let j: u64 = 0u64
+        while j < g.mobjs.len() {
+            let mo = g.mobjs[j]
+            if mo.exists && mo.kind == oldkind && mo.spawn_x == oldx && mo.spawn_y == oldy && mo.reactiontime == 18i32 {
+                found = true
+            }
+            j += 1u64
+        }
+        assert found
+    }
+    }
+}
+
+test "full E1 map sequence advances E1M1..E1M8 and E1M9 to E1M4 via intermission" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    let expected = ["E1M2", "E1M3", "E1M4", "E1M5", "E1M6", "E1M7", "E1M8"]
+    let cur = "E1M1"
+    for idx in 0u64..7u64 {
+        game_start_level(mut g, wad, assets, mut map, cur, 2i32, false)
+        g.player.health = 80i32
+        finish_level(mut g, wad, assets, mut map)
+        assert g.mode == MODE_INTER
+        assert g.next_map == expected[idx]
+        let empty = input_empty()
+        let guard: u32 = 0u32
+        while g.mode == MODE_INTER && guard < 1000u32 {
+            if (guard & 1u32) == 0u32 {
+                game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+            } else {
+                game_update(mut g, empty, wad, assets, mut map)
+            }
+            guard += 1u32
+        }
+        assert g.mode == MODE_PLAY && g.level == expected[idx]
+        assert g.player.health == 80i32
+        cur = expected[idx]
+    }
+    // E1M8 completes to the finale.
+    finish_level(mut g, wad, assets, mut map)
+    assert g.mode == MODE_VICTORY
+    // E1M9 returns to E1M4.
+    game_start_level(mut g, wad, assets, mut map, "E1M9", 2i32, false)
+    finish_level(mut g, wad, assets, mut map)
+    assert g.next_map == "E1M4"
     }
 }

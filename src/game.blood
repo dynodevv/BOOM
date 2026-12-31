@@ -12,6 +12,26 @@ pub const MODE_DEAD: u8 = 3u8
 pub const MODE_VICTORY: u8 = 4u8
 pub const MODE_HELP: u8 = 5u8
 
+// Menu pages (m_menu.c menu_t equivalents).
+pub const MENU_MAIN: u8 = 0u8
+pub const MENU_EPISODE: u8 = 1u8
+pub const MENU_SKILL: u8 = 2u8
+pub const MENU_READ1: u8 = 3u8
+pub const MENU_READ2: u8 = 4u8
+pub const MENU_OPTIONS: u8 = 5u8
+pub const MENU_SOUND: u8 = 6u8
+pub const MENU_LOAD: u8 = 7u8
+pub const MENU_SAVE: u8 = 8u8
+pub const MENU_COUNT: u64 = 9u64
+
+// Message response routines (M_StartMessage callbacks).
+pub const MSG_R_NONE: u8 = 0u8
+pub const MSG_R_QUIT: u8 = 1u8
+pub const MSG_R_ENDGAME: u8 = 2u8
+pub const MSG_R_NIGHTMARE: u8 = 3u8
+pub const MSG_R_QUICKSAVE: u8 = 4u8
+pub const MSG_R_QUICKLOAD: u8 = 5u8
+
 pub const W_FIST: i32 = 0i32
 pub const W_PISTOL: i32 = 1i32
 pub const W_SHOTGUN: i32 = 2i32
@@ -84,11 +104,11 @@ fn doom_finesine_abs(idx: u32) -> i32 {
     v
 }
 
-fn doom_finesine(idx: u32) -> i32 {
+pub fn doom_finesine(idx: u32) -> i32 {
     doom_finesine_abs(idx & 8191u32)
 }
 
-fn doom_finecosine(idx: u32) -> i32 {
+pub fn doom_finecosine(idx: u32) -> i32 {
     doom_finesine_abs((idx & 8191u32) + 2048u32)
 }
 
@@ -97,7 +117,7 @@ fn fmul(a: i64, b: i64) -> i64 {
     (a * b) >> 16
 }
 
-fn to_fixed(v: f64) -> i64 {
+pub fn to_fixed(v: f64) -> i64 {
     if v >= 0.0 { (v * 65536.0 + 0.5).to_i64() } else { (v * 65536.0 - 0.5).to_i64() }
 }
 
@@ -133,6 +153,9 @@ pub struct Input {
     pub raw_use: bool
     pub raw_change: i32
     pub raw_buttons: u32
+    pub arrows: u32
+    pub held_zoom_in: bool
+    pub held_zoom_out: bool
 }
 
 pub fn input_empty() -> Input {
@@ -142,6 +165,7 @@ pub fn input_empty() -> Input {
         keys: [0i32; 8], nkeys: 0u32, quit: false,
         raw: false, raw_fwd: 0i32, raw_side: 0i32, raw_turn: 0.0, raw_turn_bam: 0u32,
         raw_fire: false, raw_use: false, raw_change: -1i32, raw_buttons: 0u32,
+        arrows: 0u32, held_zoom_in: false, held_zoom_out: false,
     }
 }
 
@@ -241,7 +265,7 @@ pub fn player_new() -> Player {
     }
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Pickup {
     pub active: bool
     pub x: f64
@@ -255,7 +279,7 @@ pub struct Pickup {
     pub seed: u32
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Prop {
     pub x: f64
     pub y: f64
@@ -265,7 +289,7 @@ pub struct Prop {
     pub seed: u32
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Mover {
     pub active: bool
     pub kind: u8
@@ -294,6 +318,25 @@ pub struct Game {
     pub menu_sel: i32
     pub menu_page: u8
     pub menu_msg: str
+    pub menu_active: bool
+    pub msg_active: bool
+    pub msg_text: str
+    pub msg_needs_input: bool
+    pub msg_routine: u8
+    pub menu_epi: i32
+    pub menu_last: [i32; 9]
+    pub menu_skull_count: i32
+    pub menu_which_skull: i32
+    pub save_strings: [str; 6]
+    pub load_status: [u8; 6]
+    pub save_string_enter: bool
+    pub save_slot: i32
+    pub save_char_index: i32
+    pub save_old_string: str
+    pub quick_save_slot: i32
+    pub gamma: i32
+    pub sfx_volume: i32
+    pub music_volume: i32
     pub help_page: u8
     pub show_messages: bool
     pub sensitivity: i32
@@ -319,6 +362,7 @@ pub struct Game {
     pub snd: SoundBank
     pub message: str
     pub message_tics: i32
+    pub message_fresh: bool
     pub tic: u32
     pub level_tics: u32
     pub kills: i32
@@ -333,8 +377,46 @@ pub struct Game {
     pub inter_tics: i32
     pub victory_tics: i32
     pub automap: bool
+    pub am_initialized: bool
+    pub am_scale: i64
+    pub am_scale_ftom: i64
+    pub am_min_scale: i64
+    pub am_max_scale: i64
+    pub am_bound_min_x: i64
+    pub am_bound_max_x: i64
+    pub am_bound_min_y: i64
+    pub am_bound_max_y: i64
+    pub am_m_x: i64
+    pub am_m_y: i64
+    pub am_m_w: i64
+    pub am_m_h: i64
+    pub am_m_x2: i64
+    pub am_m_y2: i64
+    pub am_old_m_x: i64
+    pub am_old_m_y: i64
+    pub am_old_m_w: i64
+    pub am_old_m_h: i64
+    pub am_pan_x: i64
+    pub am_pan_y: i64
+    pub am_mtof_zoom: i64
+    pub am_ftom_zoom: i64
+    pub am_follow: bool
+    pub am_grid: bool
+    pub am_cheat: i32
+    pub am_f_oldx: i64
+    pub am_f_oldy: i64
+    pub am_clock: i32
+    pub am_lightlev: i32
+    pub am_nexttic: i32
+    pub am_lls_cnt: i32
+    pub am_bigstate: bool
+    pub am_mark_x: [i64; 10]
+    pub am_mark_y: [i64; 10]
+    pub am_marknum: i32
+    pub am_iddt_buf: str
     pub rng: u64
     pub cheat_buf: str
+    pub cheat_pos: [u8; 14]
     pub quit_app: bool
     pub muted: bool
     pub demo_active: bool
@@ -446,8 +528,15 @@ pub fn game_new(w: Wad) -> Game {
     music_start(mut snd, w, "D_INTRO")
     Game {
         mode: MODE_TITLE,
-        paused: false, menu_sel: 0i32, menu_page: 0u8, menu_msg: "", help_page: 0u8,
-        show_messages: true, sensitivity: 5i32, detail_level: 0u8, screen_size: 7i32,
+        paused: false, menu_sel: 0i32, menu_page: 0u8, menu_msg: "",
+        menu_active: false, msg_active: false, msg_text: "", msg_needs_input: false, msg_routine: MSG_R_NONE,
+        menu_epi: 0i32, menu_last: [0i32, 0i32, 2i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32],
+        menu_skull_count: 10i32, menu_which_skull: 0i32,
+        save_strings: ["", "", "", "", "", ""], load_status: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
+        save_string_enter: false, save_slot: 0i32, save_char_index: 0i32, save_old_string: "",
+        quick_save_slot: -1i32, gamma: 0i32, sfx_volume: 8i32, music_volume: 8i32,
+        help_page: 0u8,
+        show_messages: true, sensitivity: 5i32, detail_level: 0u8, screen_size: 6i32,
         pause_sel: 0i32, dead_sel: 0i32, dead_tics: 0i32, difficulty: 2i32,
         level: "", level_index: 0u8, episode: 1i32, mapnum: 1i32, next_map: "", help_return: MODE_TITLE,
         player: player_new(),
@@ -458,15 +547,25 @@ pub fn game_new(w: Wad) -> Game {
         effects: Vec.with_capacity<Effect>(64u64),
         movers: Vec.with_capacity<Mover>(64u64),
         snd: move snd,
-        message: "", message_tics: 0i32,
+        message: "", message_tics: 0i32, message_fresh: false,
         tic: 0u32, level_tics: 0u32,
         kills: 0i32, total_kills: 0i32, items: 0i32, total_items: 0i32,
         secrets: 0i32, total_secrets: 0i32,
         exit_requested: false, exit_delay: 0i32, secret_exit: false,
         inter_tics: 0i32, victory_tics: 0i32,
         automap: false,
+        am_initialized: false, am_scale: 0i64, am_scale_ftom: 0i64, am_min_scale: 0i64, am_max_scale: 0i64,
+        am_bound_min_x: 0i64, am_bound_max_x: 0i64, am_bound_min_y: 0i64, am_bound_max_y: 0i64,
+        am_m_x: 0i64, am_m_y: 0i64, am_m_w: 0i64, am_m_h: 0i64, am_m_x2: 0i64, am_m_y2: 0i64,
+        am_old_m_x: 0i64, am_old_m_y: 0i64, am_old_m_w: 0i64, am_old_m_h: 0i64,
+        am_pan_x: 0i64, am_pan_y: 0i64, am_mtof_zoom: 65536i64, am_ftom_zoom: 65536i64,
+        am_follow: true, am_grid: false, am_cheat: 0i32, am_f_oldx: 0i64, am_f_oldy: 0i64,
+        am_clock: 0i32, am_lightlev: 0i32, am_nexttic: 0i32, am_lls_cnt: 0i32, am_bigstate: false,
+        am_mark_x: [-1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64],
+        am_mark_y: [-1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64, -1i64],
+        am_marknum: 0i32, am_iddt_buf: "",
         rng: 88172645463325252u64,
-        cheat_buf: "", quit_app: false, muted: false,
+        cheat_buf: "", cheat_pos: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], quit_app: false, muted: false,
         demo_active: false, attract_demo: false, attract_seq: 0i32, attract_page: 0u8,
         page_tic: 170i32, demo_data: Vec.with_capacity<u8>(0u64), demo_pos: 0u64, demo_lump: "",
         mobjs: Vec.with_capacity<Mobj>(256u64),
@@ -544,8 +643,21 @@ pub fn map_title(name: str) -> str {
 }
 
 pub fn message(mut g: Game, text: str) {
+    if !g.show_messages { return }
     g.message = text.clone()
     g.message_tics = 140i32
+    g.message_fresh = true
+}
+
+pub fn hu_ticker(mut g: Game) {
+    if g.message_fresh {
+        g.message_fresh = false
+        return
+    }
+    if g.message_tics > 0i32 {
+        g.message_tics -= 1i32
+        if g.message_tics == 0i32 { g.message = "" }
+    }
 }
 
 
@@ -574,10 +686,23 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
     g.inter_tics = 0i32; g.victory_tics = 0i32
     g.automap = false
     g.paused = false
-    g.menu_page = 0u8
+    g.menu_active = false
+    g.msg_active = false
+    g.menu_page = MENU_MAIN
     g.menu_msg = ""
     g.help_page = 0u8
     g.cheat_buf = ""
+    g.save_string_enter = false
+    g.am_initialized = false
+    g.am_iddt_buf = ""
+    g.am_follow = true
+    g.am_grid = false
+    g.am_cheat = 0i32
+    g.am_bigstate = false
+    g.am_mtof_zoom = 65536i64
+    g.am_ftom_zoom = 65536i64
+    g.am_pan_x = 0i64
+    g.am_pan_y = 0i64
     if reset_inventory {
         g.player = player_new()
         g.m_rng = 0i32
@@ -711,6 +836,8 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
     g.mode = MODE_PLAY
     g.message = ""
     g.message_tics = 0i32
+    g.message_fresh = false
+    g.cheat_pos = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
     // Vanilla DOOM simulation state (mobjs, player proxy, psprites) for this level.
     // Legacy approximate arrays above are kept only for legacy unit tests/fallbacks;
     // their RNG draws are discarded by the P_ClearRandom inside doom_spawn_level.
@@ -718,6 +845,7 @@ pub fn game_start_level(mut g: Game, w: Wad, a: Assets, mut m: Map, name: str, d
     sound_game_update(mut g)
     let song = "D_${name}"
     music_start(mut g.snd, w, song)
+    am_mark_visible(mut g, mut m)
 }
 
 fn spawn_pickup(mut g: Game, m: Map, kind: u8, sub: u8, amount: i32, spr_name: str, count_item: bool, x: f64, y: f64) {
@@ -2245,6 +2373,9 @@ pub fn finish_level(mut g: Game, w: Wad, a: Assets, mut m: Map) {
     let _ = m
     g.paused = false
     g.automap = false
+    g.menu_active = false
+    g.msg_active = false
+    g.save_string_enter = false
     g.exit_requested = false
     // G_PlayerFinishLevel: clear powers/cards/flashes
     let pp = g.player
@@ -2346,40 +2477,232 @@ fn key_hit(inp: Input, code: i32) -> bool {
     false
 }
 
-fn apply_cheat_keys(mut g: Game, inp: Input) {
+fn cheat_hex_u32(v: u32) -> str {
+    let digits = "0123456789abcdef"
+    let mut_s = "0x"
+    let started = false
+    let shift = 28i32
+    while shift >= 0i32 {
+        let nib = ((v >> shift.to_u32()) & 15u32).to_u64()
+        if nib != 0u64 || started || shift == 0i32 {
+            started = true
+            let ch = digits[nib..nib + 1u64].clone()
+            mut_s = "${mut_s}${ch}"
+        }
+        shift -= 4i32
+    }
+    mut_s
+}
+
+fn cheat_hex_u64(v: i64) -> str {
+    let u = v.to_u64()
+    let digits = "0123456789abcdef"
+    let mut_s = "0x"
+    let started = false
+    let shift = 60i32
+    while shift >= 0i32 {
+        let nib = ((u >> shift.to_u32()) & 15u64)
+        if nib != 0u64 || started || shift == 0i32 {
+            started = true
+            let ch = digits[nib..nib + 1u64].clone()
+            mut_s = "${mut_s}${ch}"
+        }
+        shift -= 4i32
+    }
+    mut_s
+}
+
+const CHEAT_GOD: [u8; 6] = [178u8, 38u8, 38u8, 170u8, 38u8, 255u8]
+const CHEAT_AMMOKEY: [u8; 5] = [178u8, 38u8, 102u8, 162u8, 255u8]
+const CHEAT_AMMO: [u8; 6] = [178u8, 38u8, 242u8, 102u8, 162u8, 255u8]
+const CHEAT_NOCLIP: [u8; 11] = [178u8, 38u8, 234u8, 42u8, 178u8, 234u8, 42u8, 246u8, 42u8, 38u8, 255u8]
+const CHEAT_NOCLIP_C: [u8; 7] = [178u8, 38u8, 226u8, 54u8, 178u8, 42u8, 255u8]
+const CHEAT_BEHOLD_V: [u8; 10] = [178u8, 38u8, 98u8, 166u8, 50u8, 246u8, 54u8, 38u8, 110u8, 255u8]
+const CHEAT_BEHOLD_S: [u8; 10] = [178u8, 38u8, 98u8, 166u8, 50u8, 246u8, 54u8, 38u8, 234u8, 255u8]
+const CHEAT_BEHOLD_I: [u8; 10] = [178u8, 38u8, 98u8, 166u8, 50u8, 246u8, 54u8, 38u8, 178u8, 255u8]
+const CHEAT_BEHOLD_R: [u8; 10] = [178u8, 38u8, 98u8, 166u8, 50u8, 246u8, 54u8, 38u8, 106u8, 255u8]
+const CHEAT_BEHOLD_A: [u8; 10] = [178u8, 38u8, 98u8, 166u8, 50u8, 246u8, 54u8, 38u8, 162u8, 255u8]
+const CHEAT_BEHOLD_L: [u8; 10] = [178u8, 38u8, 98u8, 166u8, 50u8, 246u8, 54u8, 38u8, 54u8, 255u8]
+const CHEAT_BEHOLD: [u8; 9] = [178u8, 38u8, 98u8, 166u8, 50u8, 246u8, 54u8, 38u8, 255u8]
+const CHEAT_CHOPPERS: [u8; 11] = [178u8, 38u8, 226u8, 50u8, 246u8, 42u8, 42u8, 166u8, 106u8, 234u8, 255u8]
+const CHEAT_MYPOS: [u8; 8] = [178u8, 38u8, 182u8, 186u8, 42u8, 246u8, 234u8, 255u8]
+
+fn cheat_scramble(a: u8) -> u8 {
+    let v = a.to_u32()
+    let r = (((v & 1u32) << 7u32) | (((v & 2u32) << 5u32)) | (v & 4u32) | ((v & 8u32) << 1u32) |
+        ((v & 16u32) >> 1u32) | (v & 32u32) | ((v & 64u32) >> 5u32) | ((v & 128u32) >> 7u32)) & 255u32
+    r.to_u8()
+}
+
+fn cht_check(p: u8, seq: [u8], key: u8) -> (bool, u8) {
+    let mut_idx = p.to_u64()
+    if mut_idx >= seq.len() { mut_idx = 0u64 }
+    let xk = cheat_scramble(key)
+    if seq[mut_idx] == xk {
+        mut_idx += 1u64
+    } else {
+        mut_idx = 0u64
+    }
+    if mut_idx < seq.len() && seq[mut_idx] == 1u8 {
+        mut_idx += 1u64
+    } else if mut_idx < seq.len() && seq[mut_idx] == 255u8 {
+        return (true, 0u8)
+    }
+    (false, mut_idx.to_u8())
+}
+
+fn apply_cheat_char(mut g: Game, ch: u8, w: Wad, a: Assets, mut m: Map) -> bool {
+    // Returns true if a level change occurred.
+    let mut_pos = g.cheat_pos
+    let key = ch
+    let r0 = cht_check(mut_pos[0], CHEAT_GOD, key)
+    mut_pos[0] = r0.1
+    let r1 = cht_check(mut_pos[1], CHEAT_AMMOKEY, key)
+    mut_pos[1] = r1.1
+    let r2 = cht_check(mut_pos[2], CHEAT_AMMO, key)
+    mut_pos[2] = r2.1
+    let r3 = cht_check(mut_pos[3], CHEAT_NOCLIP, key)
+    mut_pos[3] = r3.1
+    let r4 = cht_check(mut_pos[4], CHEAT_NOCLIP_C, key)
+    mut_pos[4] = r4.1
+    let r5 = cht_check(mut_pos[5], CHEAT_BEHOLD_V, key)
+    mut_pos[5] = r5.1
+    let r6 = cht_check(mut_pos[6], CHEAT_BEHOLD_S, key)
+    mut_pos[6] = r6.1
+    let r7 = cht_check(mut_pos[7], CHEAT_BEHOLD_I, key)
+    mut_pos[7] = r7.1
+    let r8 = cht_check(mut_pos[8], CHEAT_BEHOLD_R, key)
+    mut_pos[8] = r8.1
+    let r9 = cht_check(mut_pos[9], CHEAT_BEHOLD_A, key)
+    mut_pos[9] = r9.1
+    let r10 = cht_check(mut_pos[10], CHEAT_BEHOLD_L, key)
+    mut_pos[10] = r10.1
+    let r11 = cht_check(mut_pos[11], CHEAT_BEHOLD, key)
+    mut_pos[11] = r11.1
+    let r12 = cht_check(mut_pos[12], CHEAT_CHOPPERS, key)
+    mut_pos[12] = r12.1
+    let r13 = cht_check(mut_pos[13], CHEAT_MYPOS, key)
+    mut_pos[13] = r13.1
+    g.cheat_pos = mut_pos
+    if r0.0 {
+        let p = g.player
+        g.player.god = !p.god
+        if g.player.god {
+            g.player.health = 100i32
+            let mi = g.player.mo_idx
+            if mi >= 0i32 && mi.to_u64() < g.mobjs.len() { g.mobjs[mi.to_u64()].health = 100i32 }
+            message(mut g, "Degreelessness Mode On")
+        } else {
+            message(mut g, "Degreelessness Mode Off")
+        }
+    } else if r1.0 {
+        let p = g.player
+        p.weapons = 511u32
+        p.ammo = [p.max_ammo[0], p.max_ammo[1], p.max_ammo[2], p.max_ammo[3]]
+        p.armor = 200i32; p.armor_kind = 2i32
+        g.player = p
+        message(mut g, "Ammo (no keys) Added")
+    } else if r2.0 {
+        let p = g.player
+        p.weapons = 511u32
+        p.ammo = [p.max_ammo[0], p.max_ammo[1], p.max_ammo[2], p.max_ammo[3]]
+        p.armor = 200i32; p.armor_kind = 2i32
+        p.cards = [true, true, true, true, true, true]
+        p.keys = 7i32
+        g.player = p
+        message(mut g, "Very Happy Ammo Added")
+    } else if r3.0 || r4.0 {
+        let p = g.player
+        g.player.noclip = !p.noclip
+        if g.player.noclip { message(mut g, "No Clipping Mode ON") } else { message(mut g, "No Clipping Mode OFF") }
+    }
+    if r5.0 || r6.0 || r7.0 || r8.0 || r9.0 || r10.0 {
+        let power = if r5.0 { 0i32 } else if r6.0 { 1i32 } else if r7.0 { 2i32 } else if r8.0 { 3i32 } else if r9.0 { 4i32 } else { 5i32 }
+        if g.player.powers[power.to_u64()] == 0i32 {
+            let _ = p_give_power(mut g, power)
+        } else if power != 1i32 {
+            g.player.powers[power.to_u64()] = 1i32
+        } else {
+            g.player.powers[power.to_u64()] = 0i32
+            g.player.berserk = false
+        }
+        message(mut g, "Power-up Toggled")
+    }
+    if r11.0 {
+        message(mut g, "inVuln, Str, Inviso, Rad, Allmap, or Lite-amp")
+    } else if r12.0 {
+        let p = g.player
+        p.weapons |= (1u32 << W_CHAINSAW.to_u32())
+        p.powers[0u64] = 1i32
+        g.player = p
+        message(mut g, "... doesn't suck - GM")
+    } else if r13.0 {
+        let p = g.player
+        let ang = p.bang
+        let ax = cheat_hex_u32(ang)
+        let xxv = (p.fx.to_u64() & 4294967295u64).to_u32()
+        let yyv = (p.fy.to_u64() & 4294967295u64).to_u32()
+        let xx = cheat_hex_u32(xxv)
+        let yy = cheat_hex_u32(yyv)
+        message(mut g, "ang=${ax};x,y=(${xx},${yy})")
+    }
+    // idclevXX and idmusXX (cht_GetParam): keep a rolling raw key buffer.
+    std.text.push_byte(mut g.cheat_buf, key & 127u8)
+    if g.cheat_buf.len() > 16u64 {
+        g.cheat_buf = g.cheat_buf[g.cheat_buf.len() - 16u64..].clone()
+    }
+    let raw = g.cheat_buf
+    if raw.len() >= 8u64 && raw[raw.len() - 8u64..].starts_with("idclev") {
+        let tail = raw[raw.len() - 2u64..].clone()
+        let c0 = tail.byte(0u64).to_i32()
+        let c1 = tail.byte(1u64).to_i32()
+        g.cheat_buf = ""
+        if c0 >= 49i32 && c0 <= 52i32 && c1 >= 49i32 && c1 <= 57i32 {
+            let epsd = c0 - 48i32
+            let mapn = c1 - 48i32
+            if epsd == 1i32 {
+                message(mut g, "Changing Level...")
+                let nm = "E${epsd}M${mapn}"
+                let diff = g.difficulty
+                game_start_level(mut g, w, a, mut m, nm, diff, true)
+                return true
+            }
+        }
+    } else if raw.len() >= 7u64 && raw[raw.len() - 7u64..].starts_with("idmus") {
+        let tail = raw[raw.len() - 2u64..].clone()
+        let c0 = tail.byte(0u64).to_i32()
+        let c1 = tail.byte(1u64).to_i32()
+        g.cheat_buf = ""
+        message(mut g, "Music Change")
+        if c0 == 49i32 && c1 >= 49i32 && c1 <= 57i32 {
+            let mi = c1 - 48i32
+            let song = "D_E1M${mi}"
+            if wad_find(w, song) >= 0 {
+                music_start(mut g.snd, w, song)
+            } else {
+                message(mut g, "IMPOSSIBLE SELECTION")
+            }
+        } else {
+            message(mut g, "IMPOSSIBLE SELECTION")
+        }
+    }
+    false
+}
+
+fn apply_cheat_keys(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) -> bool {
     let i: u32 = 0u32
     while i < inp.nkeys {
         let k = inp.keys[i.to_u64()]
-        let lc = 0u8
-        if k >= 97i32 && k <= 122i32 { lc = (k - 97i32).to_u8() + 97u8 }
-        else if k >= 65i32 && k <= 90i32 { lc = (k - 65i32).to_u8() + 97u8 }
-        if lc >= 97u8 {
-            std.text.push_byte(mut g.cheat_buf, lc & 127u8)
-            if g.cheat_buf.len() > 32u64 { g.cheat_buf = "" }
-            if g.cheat_buf.ends_with("iddqd") {
-                let p = g.player
-                g.player.god = !p.god
-                if g.player.god { message(mut g, "Degreelessness Mode On") } else { message(mut g, "Degreelessness Mode Off") }
-                sound_play(mut g.snd, "GETPOW")
-                g.cheat_buf = ""
-            } else if g.cheat_buf.ends_with("idkfa") {
-                let p = g.player
-                p.weapons = 63u32
-                p.ammo = [p.max_ammo[0], p.max_ammo[1], p.max_ammo[2], p.max_ammo[3]]
-                p.keys = 7i32
-                g.player = p
-                message(mut g, "Very Happy Ammo Added")
-                sound_play(mut g.snd, "WPNUP")
-                g.cheat_buf = ""
-            } else if g.cheat_buf.ends_with("idclip") || g.cheat_buf.ends_with("idspispopd") {
-                let p = g.player
-                g.player.noclip = !p.noclip
-                if g.player.noclip { message(mut g, "No Clipping Mode On") } else { message(mut g, "No Clipping Mode Off") }
-                g.cheat_buf = ""
-            }
+        let mut_lc = -1i32
+        if k >= 97i32 && k <= 122i32 { mut_lc = k }
+        else if k >= 65i32 && k <= 90i32 { mut_lc = k + 32i32 }
+        else if k >= 48i32 && k <= 57i32 { mut_lc = k }
+        if mut_lc >= 0i32 {
+            if apply_cheat_char(mut g, mut_lc.to_u8(), w, a, mut m) { return true }
         }
         i += 1u32
     }
+    false
 }
 
 fn sound_game_update(mut g: Game) {
@@ -2415,7 +2738,6 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
     g.tic += 1u32
     g.level_tics += 1u32
     g.snd.gametic = g.snd.gametic + 1u32
-    if g.message_tics > 0i32 { g.message_tics -= 1i32 }
     let pp = g.player
     if pp.pickup_flash > 0i32 { pp.pickup_flash -= 1i32 }
     if pp.bonus_flash > 0i32 { pp.bonus_flash -= 1i32 }
@@ -2425,40 +2747,67 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
     let ki: u32 = 0u32
     while ki < inp.nkeys {
         let k = inp.keys[ki.to_u64()]
-        if k == KEY_ESC {
-            g.paused = true
-            g.menu_page = 0u8
-            g.menu_sel = 0i32
-            return
-        } else if k == KEY_TAB {
-            g.automap = !g.automap
-        } else if k >= 49i32 && k <= 57i32 {
-            let p = g.player
-            let want = -1i32
-            if k == 49i32 { want = W_FIST }
-            else if k == 50i32 { want = W_PISTOL }
-            else if k == 51i32 {
-                let has_sg = (p.weapons & (1u32 << W_SHOTGUN.to_u32())) != 0u32
-                let has_saw = (p.weapons & (1u32 << W_CHAINSAW.to_u32())) != 0u32
-                if has_sg && has_saw {
-                    if p.weapon == W_SHOTGUN { want = W_CHAINSAW } else { want = W_SHOTGUN }
-                } else if has_sg { want = W_SHOTGUN }
-                else if has_saw { want = W_CHAINSAW }
+        ki += 1u32
+        if k == KEY_TAB {
+            if g.automap {
+                let _ = am_responder_key(mut g, m, k, inp.arrows, inp.held_zoom_in, inp.held_zoom_out)
+            } else {
+                am_start(mut g, m)
             }
-            else if k == 52i32 { want = W_CHAINGUN }
-            else if k == 53i32 { want = W_ROCKET }
-            if want >= 0i32 && (p.weapons & (1u32 << want.to_u32())) != 0u32 && want != p.weapon {
+            continue
+        }
+        if g.automap {
+            let consumed = am_responder_key(mut g, m, k, inp.arrows, inp.held_zoom_in, inp.held_zoom_out)
+            if consumed { continue }
+        }
+        if k >= 49i32 && k <= 56i32 {
+            let p = g.player
+            let want = k - 49i32
+            if want >= 0i32 && want < 8i32 && (p.weapons & (1u32 << want.to_u32())) != 0u32 && want != p.weapon {
                 g.player.pending_weapon = want
             }
-        } else if k == KEY_F1 {
-            g.help_return = MODE_PLAY
-            g.help_page = 0u8
-            g.mode = MODE_HELP
-            return
+        } else if k == KEY_PAUSE {
+            g.paused = !g.paused
         }
-        ki += 1u32
     }
-    if !inp.raw { apply_cheat_keys(mut g, inp) }
+    if !inp.raw {
+        if g.automap {
+            if inp.arrows != 0u32 && !g.am_follow {
+                let pan = 4i64 * 65536i64
+                g.am_pan_x = 0i64
+                g.am_pan_y = 0i64
+                if (inp.arrows & 8u32) != 0u32 { g.am_pan_x = pan }
+                if (inp.arrows & 4u32) != 0u32 { g.am_pan_x = -pan }
+                if (inp.arrows & 1u32) != 0u32 { g.am_pan_y = pan }
+                if (inp.arrows & 2u32) != 0u32 { g.am_pan_y = -pan }
+                g.am_f_oldx = 2147483647i64
+                g.am_follow = false
+            } else {
+                g.am_pan_x = 0i64
+                g.am_pan_y = 0i64
+            }
+            if inp.held_zoom_in {
+                g.am_scale = (g.am_scale * 66846i64) >> 16
+                if g.am_scale > g.am_max_scale { g.am_scale = g.am_max_scale }
+                g.am_scale_ftom = ((65536i64 << 16) / g.am_scale)
+                g.am_m_x += g.am_m_w / 2i64; g.am_m_y += g.am_m_h / 2i64
+                g.am_m_w = (g.am_scale_ftom * (320i64 << 16)) >> 16
+                g.am_m_h = (g.am_scale_ftom * (168i64 << 16)) >> 16
+                g.am_m_x -= g.am_m_w / 2i64; g.am_m_y -= g.am_m_h / 2i64
+                g.am_m_x2 = g.am_m_x + g.am_m_w; g.am_m_y2 = g.am_m_y + g.am_m_h
+            } else if inp.held_zoom_out {
+                g.am_scale = (g.am_scale * 64250i64) >> 16
+                if g.am_scale < g.am_min_scale { g.am_scale = g.am_min_scale }
+                g.am_scale_ftom = ((65536i64 << 16) / g.am_scale)
+                g.am_m_x += g.am_m_w / 2i64; g.am_m_y += g.am_m_h / 2i64
+                g.am_m_w = (g.am_scale_ftom * (320i64 << 16)) >> 16
+                g.am_m_h = (g.am_scale_ftom * (168i64 << 16)) >> 16
+                g.am_m_x -= g.am_m_w / 2i64; g.am_m_y -= g.am_m_h / 2i64
+                g.am_m_x2 = g.am_m_x + g.am_m_w; g.am_m_y2 = g.am_m_y + g.am_m_h
+            }
+        }
+        if apply_cheat_keys(mut g, inp, w, a, mut m) { return }
+    }
 
     // Build vanilla ticcmd fields.
     let cmd_fwd = if inp.raw { inp.raw_fwd } else { (inp.forward * (if inp.run { 50.0 } else { 25.0 })).to_i32() }
@@ -2476,7 +2825,10 @@ fn play_tic(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
         b0 | b1 | b2
     }
     doom_gameplay_tic(mut g, cmd_fwd, cmd_side, cmd_turn, cmd_buttons, w, a, mut m)
+    if g.mode == MODE_PLAY { am_mark_visible(mut g, mut m) }
     st_ticker(mut g)
+    am_ticker(mut g)
+    hu_ticker(mut g)
     if g.mode == MODE_PLAY && g.exit_requested {
         finish_level(mut g, w, a, mut m)
     }
@@ -2739,112 +3091,602 @@ fn doom_gameplay_tic(mut g: Game, cmd_fwd: i32, cmd_side: i32, cmd_turn: u32, cm
     doom_sync_from_proxy(mut g)
 }
 
-fn menu_input(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map, in_game: bool) {
-    let up = key_hit(inp, KEY_UP)
-    let down = key_hit(inp, KEY_DOWN)
-    let left = key_hit(inp, KEY_LEFT)
-    let right = key_hit(inp, KEY_RIGHT)
-    let enter = key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE)
-    let esc = key_hit(inp, KEY_ESC)
-    if g.menu_page == 0u8 {
-        // Main menu: New Game, Options, Load Game, Save Game, Read This!, Quit Game.
-        if esc {
-            if in_game { g.paused = false; g.menu_page = 0u8; g.menu_sel = 0i32 }
-            return
-        }
-        if up { g.menu_sel = if g.menu_sel == 0i32 { 5i32 } else { g.menu_sel - 1i32 }; return }
-        if down { g.menu_sel = (g.menu_sel + 1i32) % 6i32; return }
-        if enter {
-            if g.menu_sel == 0i32 {
-                g.menu_page = 1u8
-                g.menu_sel = clamp_i32(g.difficulty, 0i32, 4i32)
-            } else if g.menu_sel == 1i32 {
-                g.menu_page = 4u8
-                g.menu_sel = 0i32
-            } else if g.menu_sel == 2i32 {
-                g.menu_page = 5u8
-                g.menu_msg = "NO SAVED GAMES."
-            } else if g.menu_sel == 3i32 {
-                g.menu_page = 5u8
-                if in_game { g.menu_msg = "SAVING IS NOT IMPLEMENTED YET." }
-                else { g.menu_msg = "YOU CAN'T SAVE IF YOU AREN'T PLAYING!" }
-            } else if g.menu_sel == 4i32 {
-                g.help_return = if in_game { MODE_PLAY } else { MODE_TITLE }
-                g.help_page = 0u8
-                g.mode = MODE_HELP
-            } else {
-                g.menu_page = 3u8
-            }
-        }
-    } else if g.menu_page == 1u8 {
-        // Skill selection (M_NEWG / M_SKILL / M_JKILL..M_NMARE).
-        if esc { g.menu_page = 0u8; g.menu_sel = 0i32; return }
-        if up { g.menu_sel = if g.menu_sel == 0i32 { 4i32 } else { g.menu_sel - 1i32 }; return }
-        if down { g.menu_sel = (g.menu_sel + 1i32) % 5i32; return }
-        if enter {
-            g.difficulty = g.menu_sel
-            g.menu_page = 2u8
-            g.menu_sel = 0i32
-        }
-    } else if g.menu_page == 2u8 {
-        // Episode selection.
-        if esc { g.menu_page = 1u8; g.menu_sel = g.difficulty; return }
-        if up { g.menu_sel = if g.menu_sel == 0i32 { 2i32 } else { g.menu_sel - 1i32 }; return }
-        if down { g.menu_sel = (g.menu_sel + 1i32) % 3i32; return }
-        if enter {
-            if g.menu_sel == 0i32 {
-                let diff = clamp_i32(g.difficulty, 0i32, 4i32)
-                game_start_level(mut g, w, a, mut m, "E1M1", diff, true)
-            } else {
-                g.menu_page = 5u8
-                g.menu_msg = "THIS IS THE SHAREWARE VERSION OF DOOM.\nORDER THE FULL VERSION FOR MORE EPISODES."
-            }
-        }
-    } else if g.menu_page == 3u8 {
-        // Quit confirmation.
-        if key_hit(inp, 89i32) || key_hit(inp, 121i32) || enter { g.quit_app = true }
-        else if key_hit(inp, 78i32) || key_hit(inp, 110i32) || esc { g.menu_page = 0u8; g.menu_sel = 5i32 }
-    } else if g.menu_page == 4u8 {
-        // Options menu (M_OPTTTL and the M_ENDGAM/M_MESSG/... patches).
-        if esc { g.menu_page = 0u8; g.menu_sel = 1i32; return }
-        let order = [0i32, 1i32, 2i32, 3i32, 5i32, 7i32]
-        let pos = 0i32
-        while pos < 6i32 && order[pos.to_u64()] != g.menu_sel { pos += 1i32 }
-        if pos >= 6i32 { pos = 0i32 }
-        if up { g.menu_sel = order[((pos + 5i32) % 6i32).to_u64()]; return }
-        if down { g.menu_sel = order[((pos + 1i32) % 6i32).to_u64()]; return }
-        if left || right {
-            let delta = if right { 1i32 } else { -1i32 }
-            if g.menu_sel == 3i32 {
-                g.screen_size = clamp_i32(g.screen_size + delta, 0i32, 8i32)
-                if in_game { sound_play(mut g.snd, "STNMOV") }
-            } else if g.menu_sel == 5i32 {
-                g.sensitivity = clamp_i32(g.sensitivity + delta, 0i32, 9i32)
-                if in_game { sound_play(mut g.snd, "STNMOV") }
-            }
-            return
-        }
-        if enter {
-            if g.menu_sel == 0i32 {
-                if in_game {
-                    g.paused = false
-                    g.mode = MODE_TITLE
-                    g.menu_page = 0u8
-                    g.menu_sel = 0i32
-                    music_start(mut g.snd, w, "D_INTRO")
-                } else {
-                    sound_play(mut g.snd, "OOF")
-                }
-            } else if g.menu_sel == 1i32 {
-                g.show_messages = !g.show_messages
-            } else if g.menu_sel == 2i32 {
-                g.detail_level = 1u8 - g.detail_level
-            }
-        }
-    } else if g.menu_page == 5u8 {
-        // Centered message screen (M_StartMessage).
-        if enter || esc { g.menu_page = 0u8; g.menu_sel = 0i32 }
+fn usergame(g: Game) -> bool {
+    g.mode == MODE_PLAY && !g.demo_active && !g.attract_demo
+}
+
+pub fn message_force(mut g: Game, text: str) {
+    g.message = text.clone()
+    g.message_tics = 140i32
+    g.message_fresh = true
+}
+
+fn menu_numitems(page: u8) -> i32 {
+    if page == MENU_MAIN { return 6i32 }
+    if page == MENU_EPISODE { return 3i32 }
+    if page == MENU_SKILL { return 5i32 }
+    if page == MENU_READ1 || page == MENU_READ2 { return 1i32 }
+    if page == MENU_OPTIONS { return 8i32 }
+    if page == MENU_SOUND { return 4i32 }
+    if page == MENU_LOAD || page == MENU_SAVE { return 6i32 }
+    0i32
+}
+
+fn menu_selectable(page: u8, idx: i32) -> bool {
+    if page == MENU_OPTIONS && (idx == 4i32 || idx == 6i32) { return false }
+    if page == MENU_SOUND && (idx == 1i32 || idx == 3i32) { return false }
+    idx >= 0i32 && idx < menu_numitems(page)
+}
+
+fn menu_is_slider(page: u8, idx: i32) -> bool {
+    if page == MENU_OPTIONS { return idx == 3i32 || idx == 5i32 }
+    if page == MENU_SOUND { return idx == 0i32 || idx == 2i32 }
+    false
+}
+
+fn menu_alpha(page: u8, idx: i32) -> u8 {
+    if page == MENU_MAIN {
+        if idx == 0i32 { return 110u8 } // n
+        if idx == 1i32 { return 111u8 } // o
+        if idx == 2i32 { return 108u8 } // l
+        if idx == 3i32 { return 115u8 } // s
+        if idx == 4i32 { return 114u8 } // r
+        if idx == 5i32 { return 113u8 } // q
+    } else if page == MENU_EPISODE {
+        if idx == 0i32 { return 107u8 } // k
+        if idx == 1i32 || idx == 2i32 { return 116u8 } // t
+    } else if page == MENU_SKILL {
+        if idx == 0i32 { return 105u8 } // i
+        if idx == 1i32 || idx == 2i32 { return 104u8 } // h
+        if idx == 3i32 { return 117u8 } // u
+        if idx == 4i32 { return 110u8 } // n
+    } else if page == MENU_OPTIONS {
+        if idx == 0i32 { return 101u8 } // e
+        if idx == 1i32 || idx == 5i32 { return 109u8 } // m
+        if idx == 2i32 { return 103u8 } // g
+        if idx == 3i32 || idx == 7i32 { return 115u8 } // s
+    } else if page == MENU_SOUND {
+        if idx == 0i32 { return 115u8 } // s
+        if idx == 2i32 { return 109u8 } // m
+    } else if page == MENU_LOAD || page == MENU_SAVE {
+        if idx >= 0i32 && idx < 6i32 { return 49u8 + idx.to_u8() }
     }
+    0u8
+}
+
+fn menu_prev_page(page: u8) -> u8 {
+    if page == MENU_EPISODE || page == MENU_READ1 || page == MENU_OPTIONS || page == MENU_LOAD || page == MENU_SAVE {
+        return MENU_MAIN
+    }
+    if page == MENU_SKILL { return MENU_EPISODE }
+    if page == MENU_READ2 { return MENU_READ1 }
+    if page == MENU_SOUND { return MENU_OPTIONS }
+    MENU_MAIN
+}
+
+fn menu_setup(mut g: Game, page: u8) {
+    g.menu_page = page
+    g.menu_sel = g.menu_last[page.to_u64()]
+}
+
+fn menu_start_control_panel(mut g: Game) {
+    if g.menu_active { return }
+    g.menu_active = true
+    g.menu_page = MENU_MAIN
+    g.menu_sel = g.menu_last[MENU_MAIN.to_u64()]
+}
+
+fn menu_clear(mut g: Game) {
+    g.menu_active = false
+    g.msg_active = false
+    g.save_string_enter = false
+}
+
+fn menu_start_message(mut g: Game, text: str, routine: u8, needs_input: bool) {
+    g.msg_active = true
+    g.msg_text = text.clone()
+    g.msg_routine = routine
+    g.msg_needs_input = needs_input
+}
+
+fn menu_apply_volumes(mut g: Game) {
+    let sv = clamp_i32(g.sfx_volume, 0i32, 15i32)
+    let mv = clamp_i32(g.music_volume, 0i32, 15i32)
+    g.sfx_volume = sv
+    g.music_volume = mv
+    g.snd.sfx_volume = sv * 8i32
+    g.snd.music_volume = mv * 8i32
+    g.snd.music.cur_music_volume = mv * 8i32
+}
+
+fn quit_message_text(g: Game) -> str {
+    let msgs = [
+        "please don't leave, there's more\ndemons to toast!",
+        "let's beat it -- this is turning\ninto a bloodbath!",
+        "i wouldn't leave if i were you.\ndos is much worse.",
+        "you're trying to say you like dos\nbetter than me, right?",
+        "don't leave yet -- there's a\ndemon around that corner!",
+        "ya know, next time you come in here\ni'm gonna toast ya.",
+        "go ahead and leave. see if i care.",
+        "you want to quit?\nthen, thou hast lost an eighth!",
+        "don't go now, there's a \ndimensional shambler waiting\nat the dos prompt!",
+        "get outta here and go back\nto your boring programs.",
+        "if i were your boss, i'd \n deathmatch ya in a minute!",
+        "look, bud. you leave now\nand you forfeit your body count!",
+        "just leave. when you come\nback, i'll be waiting with a bat.",
+        "you're lucky i don't smack\nyou for thinking about leaving.",
+        "fuck you, pussy!\nget the fuck out!",
+        "you quit and i'll jizz\nin your cystholes!",
+        "if you leave, i'll make\nthe lord drink my jizz.",
+        "hey, ron! can we say\n'fuck' in the game?",
+        "i'd leave: this is just\nmore monsters and levels.\nwhat a load.",
+        "suck it down, asshole!\nyou're a fucking wimp!",
+        "don't quit now! we're \nstill spending your money!",
+    ]
+    let idx = (g.tic % 20u32).to_u64()
+    let body = msgs[idx]
+    "${body}\n\n(press y to quit)"
+}
+
+fn menu_start_new_game(mut g: Game, w: Wad, a: Assets, mut m: Map, skill: i32, episode: i32, mapn: i32) {
+    menu_clear(mut g)
+    let nm = "E${episode}M${mapn}"
+    game_start_level(mut g, w, a, mut m, nm, skill, true)
+    g.menu_epi = 0i32
+    g.mode = MODE_PLAY
+}
+
+fn menu_action(mut g: Game, page: u8, idx: i32, w: Wad, a: Assets, mut m: Map) needs { std.sys.Fs } {
+    if page == MENU_MAIN {
+        if idx == 0i32 {
+            menu_setup(mut g, MENU_EPISODE)
+        } else if idx == 1i32 {
+            menu_setup(mut g, MENU_OPTIONS)
+        } else if idx == 2i32 {
+            menu_setup(mut g, MENU_LOAD)
+            save_read_strings(mut g)
+        } else if idx == 3i32 {
+            if !usergame(g) {
+                menu_start_message(mut g, "you can't save if you aren't playing!\n\npress a key.", MSG_R_NONE, false)
+            } else if g.mode == MODE_PLAY {
+                menu_setup(mut g, MENU_SAVE)
+                save_read_strings(mut g)
+            }
+        } else if idx == 4i32 {
+            menu_setup(mut g, MENU_READ1)
+        } else if idx == 5i32 {
+            let txt = quit_message_text(g)
+            menu_start_message(mut g, txt, MSG_R_QUIT, true)
+        }
+    } else if page == MENU_EPISODE {
+        if idx == 0i32 {
+            g.menu_epi = 0i32
+            menu_setup(mut g, MENU_SKILL)
+        } else {
+            menu_start_message(mut g, "this is the shareware version of doom.\n\nyou need to order the entire trilogy.\n\npress a key.", MSG_R_NONE, false)
+            menu_setup(mut g, MENU_READ1)
+        }
+    } else if page == MENU_SKILL {
+        if idx == 4i32 {
+            menu_start_message(mut g, "are you sure? this skill level\nisn't even remotely fair.\n\npress y or n.", MSG_R_NIGHTMARE, true)
+        } else {
+            let ep = g.menu_epi + 1i32
+            menu_start_new_game(mut g, w, a, mut m, idx, ep, 1i32)
+        }
+    } else if page == MENU_READ1 {
+        menu_setup(mut g, MENU_READ2)
+    } else if page == MENU_READ2 {
+        menu_setup(mut g, MENU_MAIN)
+    } else if page == MENU_OPTIONS {
+        if idx == 0i32 {
+            if !usergame(g) {
+                sound_play(mut g.snd, "OOF")
+            } else {
+                menu_start_message(mut g, "are you sure you want to end the game?\n\npress y or n.", MSG_R_ENDGAME, true)
+            }
+        } else if idx == 1i32 {
+            g.show_messages = !g.show_messages
+            if g.show_messages { message_force(mut g, "Messages ON") } else { message_force(mut g, "Messages OFF") }
+        } else if idx == 2i32 {
+            g.detail_level = 1u8 - g.detail_level
+        } else if idx == 7i32 {
+            menu_setup(mut g, MENU_SOUND)
+        }
+    } else if page == MENU_SOUND {
+        if idx == 0i32 {
+            if g.sfx_volume > 0i32 { g.sfx_volume -= 1i32 }
+            menu_apply_volumes(mut g)
+        } else if idx == 2i32 {
+            if g.music_volume > 0i32 { g.music_volume -= 1i32 }
+            menu_apply_volumes(mut g)
+        }
+    } else if page == MENU_LOAD {
+        if g.load_status[idx.to_u64()] != 0u8 {
+            if load_slot_game(mut g, mut m, w, a, idx) {
+                menu_clear(mut g)
+            }
+        }
+    } else if page == MENU_SAVE {
+        // Save selection starts description editing.
+        g.save_string_enter = true
+        g.save_slot = idx
+        g.save_old_string = g.save_strings[idx.to_u64()].clone()
+        if g.save_strings[idx.to_u64()] == "empty slot" { g.save_strings[idx.to_u64()] = "" }
+        g.save_char_index = g.save_strings[idx.to_u64()].len().to_i32()
+    }
+}
+
+fn menu_slider(mut g: Game, page: u8, idx: i32, choice: i32) {
+    let delta = if choice == 0i32 { -1i32 } else { 1i32 }
+    if page == MENU_OPTIONS {
+        if idx == 3i32 {
+            let v = clamp_i32(g.screen_size + delta, 0i32, 8i32)
+            g.screen_size = v
+        } else if idx == 5i32 {
+            let v = clamp_i32(g.sensitivity + delta, 0i32, 9i32)
+            g.sensitivity = v
+        }
+    } else if page == MENU_SOUND {
+        if idx == 0i32 {
+            let v = clamp_i32(g.sfx_volume + delta, 0i32, 15i32)
+            g.sfx_volume = v
+            menu_apply_volumes(mut g)
+        } else if idx == 2i32 {
+            let v = clamp_i32(g.music_volume + delta, 0i32, 15i32)
+            g.music_volume = v
+            menu_apply_volumes(mut g)
+        }
+    }
+}
+
+fn menu_message_response(mut g: Game, ch: i32, w: Wad, a: Assets, mut m: Map) needs { std.sys.Fs } {
+    let yes = ch == 121i32 || ch == 89i32
+    let routine = g.msg_routine
+    g.msg_active = false
+    g.msg_routine = MSG_R_NONE
+    if routine == MSG_R_QUIT {
+        if yes { g.quit_app = true }
+    } else if routine == MSG_R_ENDGAME {
+        if yes {
+            menu_clear(mut g)
+            g.mode = MODE_TITLE
+            g.attract_seq = 0i32
+            g.attract_page = 0u8
+            g.page_tic = 170i32
+            g.demo_active = false
+            g.attract_demo = false
+            music_start(mut g.snd, w, "D_INTRO")
+        }
+    } else if routine == MSG_R_NIGHTMARE {
+        if yes {
+            let ep = g.menu_epi + 1i32
+            menu_start_new_game(mut g, w, a, mut m, 4i32, ep, 1i32)
+        }
+    } else if routine == MSG_R_QUICKSAVE {
+        if yes {
+            if g.quick_save_slot >= 0i32 && g.quick_save_slot < 6i32 {
+                let slot = g.quick_save_slot
+                if save_slot_game(mut g, m, w, slot) {
+                    sound_play(mut g.snd, "SWTCHX")
+                }
+            }
+            menu_clear(mut g)
+        }
+    } else if routine == MSG_R_QUICKLOAD {
+        if yes {
+            if g.quick_save_slot >= 0i32 && g.quick_save_slot < 6i32 {
+                let slot = g.quick_save_slot
+                if load_slot_game(mut g, mut m, w, a, slot) {
+                    menu_clear(mut g)
+                    sound_play(mut g.snd, "SWTCHX")
+                }
+            }
+        }
+    }
+    g.menu_active = false
+}
+
+fn menu_save_key(mut g: Game, k: i32, w: Wad, a: Assets, mut m: Map) needs { std.sys.Fs } {
+    if k == KEY_BACKSPACE {
+        if g.save_char_index > 0i32 {
+            g.save_char_index -= 1i32
+            let s = g.save_strings[g.save_slot.to_u64()].clone()
+            let n = g.save_char_index.to_u64()
+            g.save_strings[g.save_slot.to_u64()] = s[0u64..n].clone()
+        }
+        return
+    }
+    if k == KEY_ESC {
+        g.save_string_enter = false
+        g.save_strings[g.save_slot.to_u64()] = g.save_old_string.clone()
+        return
+    }
+    if k == KEY_ENTER {
+        g.save_string_enter = false
+        if g.save_strings[g.save_slot.to_u64()].len() > 0u64 {
+            let slot = g.save_slot
+            if save_slot_game(mut g, m, w, slot) {
+                if g.quick_save_slot == -2i32 { g.quick_save_slot = slot }
+            }
+            menu_clear(mut g)
+            sound_play(mut g.snd, "SWTCHX")
+        }
+        return
+    }
+    if k >= 32i32 && k <= 127i32 {
+        let ch = if k >= 97i32 && k <= 122i32 { k - 32i32 } else { k }
+        let cur = g.save_strings[g.save_slot.to_u64()].clone()
+        if ch != 32i32 && !((ch >= 33i32 && ch <= 95i32) || ch == 121i32) { return }
+        if g.save_char_index < 23i32 && cur.len() < 23u64 && text_width(a, cur) < 176i32 {
+            let b = std.bytes.Bytes.with_capacity(cur.len() + 1u64)
+            let i: u64 = 0u64
+            while i < cur.len() { b.push_byte(cur.byte(i)); i += 1u64 }
+            b.push_byte(ch.to_u8())
+            g.save_strings[g.save_slot.to_u64()] = b.to_str() ?? cur
+            g.save_char_index += 1i32
+        }
+    }
+}
+
+fn menu_responder_key(mut g: Game, k: i32, w: Wad, a: Assets, mut m: Map) needs { std.sys.Fs } {
+    if g.msg_active {
+        if g.msg_needs_input {
+            let ok = k == 32i32 || k == 110i32 || k == 121i32 || k == 78i32 || k == 89i32 || k == KEY_ESC
+            if !ok { return }
+        }
+        menu_message_response(mut g, k, w, a, mut m)
+        sound_play(mut g.snd, "SWTCHX")
+        return
+    }
+    if g.save_string_enter {
+        menu_save_key(mut g, k, w, a, mut m)
+        return
+    }
+    if !g.menu_active { return }
+    let page = g.menu_page
+    if k == KEY_DOWN {
+        let n = menu_numitems(page)
+        if n > 0i32 {
+            let guard: u32 = 0u32
+            let found = false
+            while guard < 16u32 && !found {
+                guard += 1u32
+                if g.menu_sel + 1i32 > n - 1i32 { g.menu_sel = 0i32 } else { g.menu_sel += 1i32 }
+                if menu_selectable(page, g.menu_sel) { found = true }
+            }
+            sound_play(mut g.snd, "PSTOP")
+        }
+        return
+    }
+    if k == KEY_UP {
+        let n = menu_numitems(page)
+        if n > 0i32 {
+            let guard: u32 = 0u32
+            let found = false
+            while guard < 16u32 && !found {
+                guard += 1u32
+                if g.menu_sel == 0i32 { g.menu_sel = n - 1i32 } else { g.menu_sel -= 1i32 }
+                if menu_selectable(page, g.menu_sel) { found = true }
+            }
+            sound_play(mut g.snd, "PSTOP")
+        }
+        return
+    }
+    if k == KEY_LEFT {
+        if menu_is_slider(page, g.menu_sel) {
+            sound_play(mut g.snd, "STNMOV")
+            menu_slider(mut g, page, g.menu_sel, 0i32)
+        }
+        return
+    }
+    if k == KEY_RIGHT {
+        if menu_is_slider(page, g.menu_sel) {
+            sound_play(mut g.snd, "STNMOV")
+            menu_slider(mut g, page, g.menu_sel, 1i32)
+        }
+        return
+    }
+    if k == KEY_ENTER {
+        let n = menu_numitems(page)
+        if g.menu_sel >= 0i32 && g.menu_sel < n && g.menu_sel != 4i32 && g.menu_sel != 6i32 || (page != MENU_OPTIONS && g.menu_sel >= 0i32 && g.menu_sel < n) {
+            g.menu_last[page.to_u64()] = g.menu_sel
+            if menu_is_slider(page, g.menu_sel) {
+                sound_play(mut g.snd, "STNMOV")
+                menu_slider(mut g, page, g.menu_sel, 1i32)
+            } else {
+                sound_play(mut g.snd, "PISTOL")
+                menu_action(mut g, page, g.menu_sel, w, a, mut m)
+            }
+        }
+        return
+    }
+    if k == KEY_ESC {
+        g.menu_last[page.to_u64()] = g.menu_sel
+        menu_clear(mut g)
+        sound_play(mut g.snd, "SWTCHX")
+        return
+    }
+    if k == KEY_BACKSPACE {
+        g.menu_last[page.to_u64()] = g.menu_sel
+        if page != MENU_MAIN {
+            let prev = menu_prev_page(page)
+            g.menu_page = prev
+            g.menu_sel = g.menu_last[prev.to_u64()]
+            sound_play(mut g.snd, "SWTCHN")
+        }
+        return
+    }
+    // Alpha hotkeys.
+    if k >= 97i32 && k <= 122i32 {
+        let ch = k.to_u8()
+        let n = menu_numitems(page)
+        let start = g.menu_sel
+        let i: i32 = 1i32
+        while i <= n {
+            let idx = (start + i) % n
+            if menu_alpha(page, idx) == ch {
+                g.menu_sel = idx
+                sound_play(mut g.snd, "PSTOP")
+                return
+            }
+            i += 1i32
+        }
+    } else if k >= 49i32 && k <= 54i32 && (page == MENU_LOAD || page == MENU_SAVE) {
+        let n = menu_numitems(page)
+        let start = g.menu_sel
+        let i: i32 = 1i32
+        while i <= n {
+            let j = (start + i) % n
+            if menu_alpha(page, j) == k.to_u8() {
+                g.menu_sel = j
+                sound_play(mut g.snd, "PSTOP")
+                return
+            }
+            i += 1i32
+        }
+    }
+}
+
+fn menu_quick_save(mut g: Game, w: Wad, mut m: Map) needs { std.sys.Fs } {
+    if !usergame(g) {
+        sound_play(mut g.snd, "OOF")
+        return
+    }
+    if g.mode != MODE_PLAY { return }
+    if g.quick_save_slot < 0i32 {
+        menu_start_control_panel(mut g)
+        save_read_strings(mut g)
+        menu_setup(mut g, MENU_SAVE)
+        g.quick_save_slot = -2i32
+        return
+    }
+    let slot = g.quick_save_slot
+    let desc = g.save_strings[slot.to_u64()]
+    menu_start_message(mut g, "quicksave over your game named\n\n'${desc}'?\n\npress y or n.", MSG_R_QUICKSAVE, true)
+    let _ = w; let _ = m
+}
+
+fn menu_quick_load(mut g: Game) {
+    if g.quick_save_slot < 0i32 {
+        menu_start_message(mut g, "you haven't picked a quicksave slot yet!\n\npress a key.", MSG_R_NONE, false)
+        return
+    }
+    let slot = g.quick_save_slot
+    let desc = g.save_strings[slot.to_u64()]
+    menu_start_message(mut g, "do you want to quickload the game named\n\n'${desc}'?\n\npress y or n.", MSG_R_QUICKLOAD, true)
+}
+
+fn global_responder(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) -> bool needs { std.sys.Fs } {
+    let ki: u32 = 0u32
+    while ki < inp.nkeys {
+        let k = inp.keys[ki.to_u64()]
+        ki += 1u32
+        if k == KEY_ESC {
+            if !g.menu_active && !g.msg_active {
+                menu_start_control_panel(mut g)
+                sound_play(mut g.snd, "SWTCHN")
+                return true
+            }
+        } else if k == KEY_MINUS {
+            if !g.automap && !g.menu_active {
+                if g.screen_size > 0i32 { g.screen_size -= 1i32 }
+                sound_play(mut g.snd, "STNMOV")
+            }
+        } else if k == KEY_EQUALS {
+            if !g.automap && !g.menu_active {
+                if g.screen_size < 8i32 { g.screen_size += 1i32 }
+                sound_play(mut g.snd, "STNMOV")
+            }
+        } else if k == KEY_F1 {
+            if !g.menu_active {
+                menu_start_control_panel(mut g)
+                g.menu_page = MENU_READ1
+                g.menu_sel = 0i32
+                sound_play(mut g.snd, "SWTCHN")
+                return true
+            }
+        } else if k == KEY_F2 {
+            if !g.menu_active {
+                menu_start_control_panel(mut g)
+                sound_play(mut g.snd, "SWTCHN")
+                menu_action(mut g, MENU_MAIN, 3i32, w, a, mut m)
+                if g.menu_active { return true }
+            }
+        } else if k == KEY_F3 {
+            if !g.menu_active {
+                menu_start_control_panel(mut g)
+                sound_play(mut g.snd, "SWTCHN")
+                menu_action(mut g, MENU_MAIN, 2i32, w, a, mut m)
+                if g.menu_active { return true }
+            }
+        } else if k == KEY_F4 {
+            if !g.menu_active {
+                menu_start_control_panel(mut g)
+                g.menu_page = MENU_SOUND
+                g.menu_sel = 0i32
+                sound_play(mut g.snd, "SWTCHN")
+                return true
+            }
+        } else if k == KEY_F5 {
+            if !g.menu_active {
+                g.detail_level = 1u8 - g.detail_level
+                sound_play(mut g.snd, "SWTCHN")
+            }
+        } else if k == KEY_F6 {
+            if !g.menu_active {
+                sound_play(mut g.snd, "SWTCHN")
+                if g.quick_save_slot != -1i32 { save_read_strings(mut g) }
+                menu_quick_save(mut g, w, mut m)
+            }
+        } else if k == KEY_F7 {
+            if !g.menu_active {
+                sound_play(mut g.snd, "SWTCHN")
+                if !usergame(g) {
+                    sound_play(mut g.snd, "OOF")
+                } else {
+                    menu_start_message(mut g, "are you sure you want to end the game?\n\npress y or n.", MSG_R_ENDGAME, true)
+                    return true
+                }
+            }
+        } else if k == KEY_F8 {
+            if !g.menu_active {
+                g.show_messages = !g.show_messages
+                if g.show_messages { message_force(mut g, "Messages ON") } else { message_force(mut g, "Messages OFF") }
+                sound_play(mut g.snd, "SWTCHN")
+            }
+        } else if k == KEY_F9 {
+            if !g.menu_active {
+                sound_play(mut g.snd, "SWTCHN")
+                save_read_strings(mut g)
+                menu_quick_load(mut g)
+                if g.msg_active { return true }
+            }
+        } else if k == KEY_F10 {
+            if !g.menu_active {
+                sound_play(mut g.snd, "SWTCHN")
+                let txt = quit_message_text(g)
+                menu_start_message(mut g, txt, MSG_R_QUIT, true)
+                return true
+            }
+        } else if k == KEY_F11 {
+            if !g.menu_active {
+                g.gamma = (g.gamma + 1i32) % 5i32
+                let names = ["Gamma correction OFF", "Gamma correction level 1", "Gamma correction level 2", "Gamma correction level 3", "Gamma correction level 4"]
+                message_force(mut g, names[g.gamma.to_u64()])
+            }
+        } else if k == KEY_F12 {
+            if !g.menu_active { }
+        }
+    }
+    false
+}
+
+pub fn debug_show_quit_message(mut g: Game) {
+    menu_start_control_panel(mut g)
+    g.menu_page = MENU_MAIN
+    g.menu_sel = 5i32
+    let txt = quit_message_text(g)
+    menu_start_message(mut g, txt, MSG_R_QUIT, true)
 }
 
 fn advance_attract(mut g: Game, w: Wad, a: Assets, mut m: Map) {
@@ -2852,8 +3694,11 @@ fn advance_attract(mut g: Game, w: Wad, a: Assets, mut m: Map) {
     g.attract_seq = (g.attract_seq + 1i32) % 6i32
     g.mode = MODE_TITLE
     g.paused = false
-    g.menu_page = 0u8
+    g.menu_active = false
+    g.msg_active = false
+    g.menu_page = MENU_MAIN
     g.menu_sel = 0i32
+    g.demo_active = false
     if g.attract_seq == 0i32 {
         g.attract_page = 0u8; g.page_tic = 170i32
         music_start(mut g.snd, w, "D_INTRO")
@@ -2871,8 +3716,26 @@ fn advance_attract(mut g: Game, w: Wad, a: Assets, mut m: Map) {
     }
 }
 
-pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
+fn m_ticker(mut g: Game) {
+    g.menu_skull_count -= 1i32
+    if g.menu_skull_count <= 0i32 {
+        g.menu_which_skull = 1i32 - g.menu_which_skull
+        g.menu_skull_count = 8i32
+    }
+}
+
+fn hud_only_tick(mut g: Game) {
+    g.tic += 1u32
+    if g.mode == MODE_PLAY {
+        st_ticker(mut g)
+        am_ticker(mut g)
+        hu_ticker(mut g)
+    }
+}
+
+pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) needs { std.sys.Fs } {
     if inp.quit { g.quit_app = true }
+    m_ticker(mut g)
     // Attract-mode demo playback (vanilla D_DoAdvanceDemo loop).
     if g.mode == MODE_PLAY && g.demo_active && g.attract_demo {
         let user = inp.nkeys > 0u32 || inp.fire || inp.use_edge || inp.mouse_left_down
@@ -2882,40 +3745,61 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
         play_tic(mut g, dinp, w, a, mut m)
         return
     }
-    // The world tic (which advances g.tic in play_tic) only runs during active play;
-    // menus, help, intermission and death still animate their cursor/clock.
-    if !(g.mode == MODE_PLAY && !g.paused) { g.tic += 1u32 }
+    // Menus/messages capture all keys first (vanilla M_Responder).
+    if g.menu_active || g.msg_active {
+        let ki: u32 = 0u32
+        while ki < inp.nkeys {
+            let k = inp.keys[ki.to_u64()]
+            ki += 1u32
+            if g.menu_active || g.msg_active {
+                menu_responder_key(mut g, k, w, a, mut m)
+            }
+        }
+        if g.mode == MODE_PLAY && (g.menu_active || g.msg_active) {
+            hud_only_tick(mut g)
+        } else if !(g.mode == MODE_PLAY && !g.demo_active) {
+            g.tic += 1u32
+        }
+        return
+    }
+    let opened = global_responder(mut g, inp, w, a, mut m)
+    if opened || g.menu_active || g.msg_active {
+        if g.mode == MODE_PLAY { hud_only_tick(mut g) } else { g.tic += 1u32 }
+        return
+    }
     if g.mode == MODE_TITLE {
         let active = inp.nkeys > 0u32 || inp.fire || inp.use_edge || inp.mouse_left_down
         if g.attract_page != 0u8 {
-            if active || inp.quit { advance_attract(mut g, w, a, mut m) }
-            return
-        }
-        menu_input(mut g, inp, w, a, mut m, false)
-        if active { g.page_tic = 170i32 }
-        else if g.menu_page == 0u8 {
+            if active || inp.quit { advance_attract(mut g, w, a, mut m); return }
+            g.tic += 1u32
             g.page_tic -= 1i32
             if g.page_tic <= 0i32 { advance_attract(mut g, w, a, mut m) }
+            return
         }
+        g.tic += 1u32
+        if active {
+            menu_start_control_panel(mut g)
+            sound_play(mut g.snd, "SWTCHN")
+            return
+        }
+        g.page_tic -= 1i32
+        if g.page_tic <= 0i32 { advance_attract(mut g, w, a, mut m) }
     } else if g.mode == MODE_HELP {
-        if key_hit(inp, KEY_ESC) {
-            g.mode = g.help_return
-            if g.mode == MODE_TITLE { g.menu_page = 0u8; g.menu_sel = 4i32 }
-        } else if key_hit(inp, KEY_ENTER) || key_hit(inp, KEY_SPACE) {
+        if inp.nkeys > 0u32 || inp.fire || inp.use_edge || inp.mouse_left_down {
             if g.help_page == 0u8 {
                 g.help_page = 1u8
             } else {
                 g.help_page = 0u8
                 g.mode = g.help_return
-                if g.mode == MODE_TITLE { g.menu_page = 0u8; g.menu_sel = 4i32 }
+                if g.mode == MODE_TITLE { g.menu_page = MENU_MAIN; g.menu_sel = 4i32; g.menu_active = true }
             }
         }
+        g.tic += 1u32
     } else if g.mode == MODE_PLAY {
         if g.paused {
-            menu_input(mut g, inp, w, a, mut m, true)
+            hud_only_tick(mut g)
         } else {
             if g.player.player_state == 2u8 {
-                // G_DoReborn (single player): reload the level with a fresh player
                 let nm = g.level.clone()
                 let diff = g.difficulty
                 let ep = g.episode
@@ -2928,6 +3812,7 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
         }
     } else if g.mode == MODE_DEAD {
         g.dead_tics += 1i32
+        g.tic += 1u32
         let p = g.player
         let target = p.z + 6.0
         let nz = p.view_z + (target - p.view_z) * 0.15
@@ -2939,7 +3824,7 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
         } else if key_hit(inp, KEY_ESC) {
             g.mode = MODE_PLAY
             g.paused = true
-            g.menu_page = 0u8
+            g.menu_page = MENU_MAIN
             g.menu_sel = 0i32
         }
     } else if g.mode == MODE_INTER {
@@ -2958,19 +3843,12 @@ pub fn game_update(mut g: Game, inp: Input, w: Wad, a: Assets, mut m: Map) {
             }
         }
     } else if g.mode == MODE_VICTORY {
-        // F_Ticker (non-commercial shareware/registered finale)
         g.victory_tics += 1i32
         if g.finale_stage == 0u8 && g.episode == 1i32 {
             if g.victory_tics > endscreen_text().len().to_i32() * 3i32 + 250i32 {
                 g.victory_tics = 0i32
                 g.finale_stage = 1u8
             }
-        }
-        if key_hit(inp, KEY_ESC) {
-            g.mode = MODE_TITLE
-            g.menu_page = 0u8
-            g.menu_sel = 0i32
-            music_start(mut g.snd, w, "D_INTRO")
         }
     }
 }

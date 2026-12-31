@@ -100,6 +100,9 @@ fn poll_input(mouse_down: bool) -> (Input, bool) needs { Sdl } {
     inp.forward = (if w || up { 1.0 } else { 0.0 }) - (if s || down { 1.0 } else { 0.0 })
     inp.strafe = (if d { 1.0 } else { 0.0 }) - (if a { 1.0 } else { 0.0 })
     inp.turn = (if right { 1.0 } else { 0.0 }) - (if left { 1.0 } else { 0.0 })
+    inp.arrows = (if up { 1u32 } else { 0u32 }) | (if down { 2u32 } else { 0u32 }) | (if left { 4u32 } else { 0u32 }) | (if right { 8u32 } else { 0u32 })
+    inp.held_zoom_in = Sdl.key_down(KEY_EQUALS) != 0
+    inp.held_zoom_out = Sdl.key_down(KEY_MINUS) != 0
     inp.run = shift
     inp.mouse_left_down = mut_clicked
     inp.fire = ctrl || md || mut_clicked
@@ -227,13 +230,19 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                     g.help_return = MODE_TITLE
                     g.help_page = 1u8
                 } else if scr == "skill" {
-                    g.mode = MODE_TITLE; g.menu_page = 1u8; g.menu_sel = 2i32
+                    g.mode = MODE_TITLE; g.menu_active = true; g.menu_page = MENU_SKILL; g.menu_sel = 2i32
                 } else if scr == "episode" {
-                    g.mode = MODE_TITLE; g.menu_page = 2u8; g.menu_sel = 0i32
+                    g.mode = MODE_TITLE; g.menu_active = true; g.menu_page = MENU_EPISODE; g.menu_sel = 0i32
                 } else if scr == "options" {
-                    g.mode = MODE_TITLE; g.menu_page = 4u8; g.menu_sel = 0i32
+                    g.mode = MODE_TITLE; g.menu_active = true; g.menu_page = MENU_OPTIONS; g.menu_sel = 0i32
+                } else if scr == "sound" {
+                    g.mode = MODE_TITLE; g.menu_active = true; g.menu_page = MENU_SOUND; g.menu_sel = 0i32
                 } else if scr == "quit" {
-                    g.mode = MODE_TITLE; g.menu_page = 3u8
+                    g.mode = MODE_TITLE; debug_show_quit_message(mut g)
+                } else if scr == "load" {
+                    g.mode = MODE_TITLE; g.menu_active = true; g.menu_page = MENU_LOAD; g.menu_sel = 0i32
+                } else if scr == "save" {
+                    g.mode = MODE_TITLE; g.menu_active = true; g.menu_page = MENU_SAVE; g.menu_sel = 0i32
                 } else if scr == "dead" {
                     if map.lines.len() == 0u64 { game_start_level(mut g, wad, assets, mut map, "E1M1", skill, true) }
                     g.player.dead = true; g.player.health = 0i32
@@ -243,7 +252,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
                     g.paused = true; g.pause_sel = 0i32
                 } else if scr == "automap" {
                     if map.lines.len() == 0u64 { game_start_level(mut g, wad, assets, mut map, "E1M1", skill, true) }
-                    g.automap = true
+                    am_start(mut g, map)
                 }
             }
             game_render(mut fb, mut zbuf, g, wad, assets, map)
@@ -276,7 +285,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
             audio_pump(mut g.snd, audio_ok)
             game_render(mut fb, mut zbuf, g, wad, assets, map)
             Sdl.present(fb)
-            let want_mouse = g.mode == MODE_PLAY && !g.paused && !g.player.dead
+            let want_mouse = g.mode == MODE_PLAY && !g.paused && !g.menu_active && !g.msg_active && !g.player.dead && !g.player.dead
             if want_mouse != mouse_captured {
                 mouse_captured = want_mouse
                 if want_mouse { Sdl.set_mouse(1i32) } else { Sdl.set_mouse(0i32) }

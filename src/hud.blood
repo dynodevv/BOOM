@@ -85,7 +85,7 @@ pub fn draw_text_level(mut fb: Vec<u32>, a: Assets, x: i32, y: i32, text: str, l
     cx
 }
 
-fn text_width(a: Assets, text: str) -> i32 {
+pub fn text_width(a: Assets, text: str) -> i32 {
     let w = 0i32
     let n = text.len()
     let i: u64 = 0
@@ -162,12 +162,12 @@ fn weapon_ammo_type(slot: i32) -> i32 {
     if slot == W_PISTOL || slot == W_CHAINGUN || slot == W_FIST || slot == W_CHAINSAW { 0i32 }
     else if slot == W_SHOTGUN { 1i32 }
     else if slot == W_ROCKET { 3i32 }
+    else if slot == 5i32 || slot == 6i32 { 2i32 }
     else { 0i32 }
 }
 
 pub fn draw_status_bar(mut fb: Vec<u32>, g: Game, a: Assets) {
     let _ = draw_ui(mut fb, a, "STBAR", 0i32, 168i32)
-    let _ = draw_ui(mut fb, a, "STFB0", 143i32, 168i32)
     let p = g.player
     // Ready weapon ammo (fist/chainsaw show no ammo: 1994 sentinel in vanilla).
     let w = p.weapon
@@ -320,53 +320,12 @@ fn is_exit_special(sp: i32) -> bool {
     sp == 11i32 || sp == 51i32 || sp == 52i32 || sp == 124i32
 }
 
-pub fn draw_automap(mut fb: Vec<u32>, g: Game, a: Assets, m: Map) {
-    fill_box(mut fb, 0i32, 0i32, 320i32, 168i32, 0xFF0A0A0A)
-    let scale = 0.115f64
-    let cx = 160i32
-    let cy = 84i32
-    let p = g.player
-    let li: u64 = 0
-    while li < m.lines.len() {
-        let l = m.lines[li]
-        let x0 = (cx.to_f64() + (l.x1 - p.x) * scale).to_i64().to_i32()
-        let y0 = (cy.to_f64() + (l.y1 - p.y) * scale).to_i64().to_i32()
-        let x1 = (cx.to_f64() + (l.x2 - p.x) * scale).to_i64().to_i32()
-        let y1 = (cy.to_f64() + (l.y2 - p.y) * scale).to_i64().to_i32()
-        let color = 4286611584u32 // dim gray (0xFF808080)
-        if is_exit_special(l.special) { color = 0xFFE02020u32 }
-        else if is_door_special(l.special) { color = 0xFFD0C030u32 }
-        else if l.special == 39i32 || l.special == 97i32 || l.special == 125i32 || l.special == 126i32 { color = 0xFF30D060u32 }
-        else if l.s2 < 0 { color = 0xFFC8C8C8u32 }
-        else { color = 0xFF9A6A3Au32 }
-        draw_line_fb(mut fb, x0, y0, x1, y1, color)
-        li += 1u64
-    }
-    // Player arrow.
-    let ang = p.angle
-    let fx = std.f64.cos(ang)
-    let fy = std.f64.sin(ang)
-    let rx = -fy
-    let ry = fx
-    let tipx = (cx.to_f64() + fx * 9.0).to_i64().to_i32()
-    let tipy = (cy.to_f64() + fy * 9.0).to_i64().to_i32()
-    let b1x = (cx.to_f64() - fx * 6.0 + rx * 5.0).to_i64().to_i32()
-    let b1y = (cy.to_f64() - fy * 6.0 + ry * 5.0).to_i64().to_i32()
-    let b2x = (cx.to_f64() - fx * 6.0 - rx * 5.0).to_i64().to_i32()
-    let b2y = (cy.to_f64() - fy * 6.0 - ry * 5.0).to_i64().to_i32()
-    draw_line_fb(mut fb, tipx, tipy, b1x, b1y, 0xFFFFF060u32)
-    draw_line_fb(mut fb, tipx, tipy, b2x, b2y, 0xFFFFF060u32)
-    draw_line_fb(mut fb, b1x, b1y, b2x, b2y, 0xFFFFF060u32)
-    let title = "${g.level}: ${map_title(g.level)}"
-    let _ = draw_text_shadow(mut fb, a, 4i32, 4i32, title)
-}
-
 // ---------------------------------------------------------------------------
 // Menus and full-screen states
 // ---------------------------------------------------------------------------
 
-fn draw_cursor(mut fb: Vec<u32>, a: Assets, x: i32, y: i32, tic: u32) {
-    let nm = if ((tic / 8u32) & 1u32) == 0u32 { "M_SKULL1" } else { "M_SKULL2" }
+fn draw_cursor(mut fb: Vec<u32>, a: Assets, x: i32, y: i32, which: i32) {
+    let nm = if which == 0i32 { "M_SKULL1" } else { "M_SKULL2" }
     let _ = draw_ui(mut fb, a, nm, x, y)
 }
 
@@ -375,32 +334,82 @@ fn draw_centered_plain(mut fb: Vec<u32>, a: Assets, cx: i32, y: i32, text: str) 
     let _ = draw_text_level(mut fb, a, cx - w / 2i32, y, text, 0u64)
 }
 
-fn draw_multiline_centered(mut fb: Vec<u32>, a: Assets, text: str) {
-    let lines = text.lines()
-    let n = lines.len().to_i32()
-    let LINE_H = 9i32
-    let total_h = 0i32
+fn draw_text_clipped(mut fb: Vec<u32>, a: Assets, x: i32, y: i32, text: str, level: u64) -> i32 {
+    let cx = x
+    let n = text.len()
     let i: u64 = 0
-    while i < lines.len() {
-        if lines[i].len() > 0u64 { total_h += LINE_H }
+    while i < n {
+        let c0 = text.byte(i).to_u32()
         i += 1u64
-    }
-    let y = 100i32 - total_h / 2i32
-    i = 0u64
-    while i < lines.len() {
-        if lines[i].len() > 0u64 {
-            draw_centered_plain(mut fb, a, 160i32, y, lines[i])
-            y += LINE_H
+        if c0 >= 97u32 && c0 <= 122u32 { }
+        let mut_c = c0
+        if mut_c >= 97u32 && mut_c <= 122u32 { mut_c -= 32u32 }
+        if mut_c == 32u32 {
+            cx += 4i32
+            continue
         }
+        if (mut_c >= 33u32 && mut_c <= 95u32) || mut_c == 121u32 {
+            if mut_c == 33u32 && find_ui(a, "STCFN033") < 0 { mut_c = 121u32 }
+            let idx = find_ui(a, cfn_name(mut_c))
+            if idx >= 0 {
+                let p = a.ui[idx.to_u64()]
+                let w = p.w.to_i32()
+                if cx + w > 320i32 { return cx }
+                blit_patch(mut fb, a, p, cx - p.left, y - p.top, level)
+                cx += w
+                continue
+            }
+        }
+        cx += 4i32
+    }
+    cx
+}
+
+fn draw_message_centered(mut fb: Vec<u32>, a: Assets, text: str) {
+    let fh = ui_h(a, "STCFN033")
+    let line_h = if fh > 0i32 { fh } else { 7i32 }
+    let h = line_h
+    let n = text.len()
+    let i: u64 = 0u64
+    while i < n {
+        if text.byte(i) == 10u8 { h += line_h }
         i += 1u64
     }
-    let _ = n
+    let mut_y = 100i32 - h / 2i32
+    let mut_start: u64 = 0u64
+    let mut_i: u64 = 0u64
+    while mut_i <= n {
+        if mut_i == n || text.byte(mut_i) == 10u8 {
+            let line = if mut_i > mut_start { text[mut_start..mut_i].clone() } else { "" }
+            let w = text_width(a, line)
+            let _ = draw_text_clipped(mut fb, a, 160i32 - w / 2i32, mut_y, line, 0u64)
+            mut_y += line_h
+            mut_start = mut_i + 1u64
+            if mut_i == n { break }
+        }
+        mut_i += 1u64
+    }
+}
+
+fn draw_save_border(mut fb: Vec<u32>, a: Assets, x: i32, y: i32) {
+    let _ = draw_ui(mut fb, a, "M_LSLEFT", x - 8i32, y + 7i32)
+    let xx = x
+    let i = 0i32
+    while i < 24i32 {
+        let _ = draw_ui(mut fb, a, "M_LSCNTR", xx + i * 8i32, y + 7i32)
+        i += 1i32
+    }
+    let _ = draw_ui(mut fb, a, "M_LSRGHT", x + 192i32, y + 7i32)
 }
 
 /// Draws DOOM's own menu pages (m_menu.c layouts and the original M_* patches).
 fn draw_doom_menu(mut fb: Vec<u32>, g: Game, a: Assets) {
-    if g.menu_page == 0u8 {
-        // MainDef: x=97, y=64, LINEHEIGHT=16, SKULLXOFF=-32.
+    if g.msg_active {
+        draw_message_centered(mut fb, a, g.msg_text)
+        return
+    }
+    if !g.menu_active { return }
+    if g.menu_page == MENU_MAIN {
         let _ = draw_ui(mut fb, a, "M_DOOM", 94i32, 2i32)
         let names = ["M_NGAME", "M_OPTION", "M_LOADG", "M_SAVEG", "M_RDTHIS", "M_QUITG"]
         let i = 0i32
@@ -408,9 +417,17 @@ fn draw_doom_menu(mut fb: Vec<u32>, g: Game, a: Assets) {
             let _ = draw_ui(mut fb, a, names[i.to_u64()], 97i32, 64i32 + i * 16i32)
             i += 1i32
         }
-        draw_cursor(mut fb, a, 65i32, 59i32 + g.menu_sel * 16i32, g.tic)
-    } else if g.menu_page == 1u8 {
-        // NewDef: M_DrawNewGame + skill entries at x=48, y=63.
+        draw_cursor(mut fb, a, 65i32, 59i32 + g.menu_sel * 16i32, g.menu_which_skull)
+    } else if g.menu_page == MENU_EPISODE {
+        let _ = draw_ui(mut fb, a, "M_EPISOD", 54i32, 38i32)
+        let names = ["M_EPI1", "M_EPI2", "M_EPI3"]
+        let i = 0i32
+        while i < 3i32 {
+            let _ = draw_ui(mut fb, a, names[i.to_u64()], 48i32, 63i32 + i * 16i32)
+            i += 1i32
+        }
+        draw_cursor(mut fb, a, 16i32, 58i32 + g.menu_sel * 16i32, g.menu_which_skull)
+    } else if g.menu_page == MENU_SKILL {
         let _ = draw_ui(mut fb, a, "M_NEWG", 96i32, 14i32)
         let _ = draw_ui(mut fb, a, "M_SKILL", 54i32, 38i32)
         let names = ["M_JKILL", "M_ROUGH", "M_HURT", "M_ULTRA", "M_NMARE"]
@@ -419,22 +436,14 @@ fn draw_doom_menu(mut fb: Vec<u32>, g: Game, a: Assets) {
             let _ = draw_ui(mut fb, a, names[i.to_u64()], 48i32, 63i32 + i * 16i32)
             i += 1i32
         }
-        draw_cursor(mut fb, a, 16i32, 58i32 + g.menu_sel * 16i32, g.tic)
-    } else if g.menu_page == 2u8 {
-        // EpisodeDef: M_DrawEpisode at (54,38), episodes at x=48, y=63.
-        let _ = draw_ui(mut fb, a, "M_EPISOD", 54i32, 38i32)
-        let names = ["M_EPI1", "M_EPI2", "M_EPI3"]
-        let i = 0i32
-        while i < 3i32 {
-            let _ = draw_ui(mut fb, a, names[i.to_u64()], 48i32, 63i32 + i * 16i32)
-            i += 1i32
-        }
-        draw_cursor(mut fb, a, 16i32, 58i32 + g.menu_sel * 16i32, g.tic)
-    } else if g.menu_page == 3u8 {
-        // M_QuitDOOM message: centered red text over the current screen.
-        draw_multiline_centered(mut fb, a, "ARE YOU SURE YOU WANT TO\nQUIT THIS GREAT GAME?\n\n(PRESS Y TO QUIT)")
-    } else if g.menu_page == 4u8 {
-        // OptionsDef: x=60, y=37; M_DrawOptions.
+        draw_cursor(mut fb, a, 16i32, 58i32 + g.menu_sel * 16i32, g.menu_which_skull)
+    } else if g.menu_page == MENU_READ1 {
+        let _ = draw_ui_level(mut fb, a, "HELP1", 0i32, 0i32, 0u64)
+        draw_cursor(mut fb, a, 248i32, 180i32, g.menu_which_skull)
+    } else if g.menu_page == MENU_READ2 {
+        let _ = draw_ui_level(mut fb, a, "HELP2", 0i32, 0i32, 0u64)
+        draw_cursor(mut fb, a, 298i32, 170i32, g.menu_which_skull)
+    } else if g.menu_page == MENU_OPTIONS {
         let _ = draw_ui(mut fb, a, "M_OPTTTL", 108i32, 15i32)
         let names = ["M_ENDGAM", "M_MESSG", "M_DETAIL", "M_SCRNSZ", "", "M_MSENS", "", "M_SVOL"]
         let i = 0i32
@@ -448,12 +457,30 @@ fn draw_doom_menu(mut fb: Vec<u32>, g: Game, a: Assets) {
         let _ = draw_ui(mut fb, a, dname, 235i32, 69i32)
         let mname = if g.show_messages { "M_MSGON" } else { "M_MSGOFF" }
         let _ = draw_ui(mut fb, a, mname, 180i32, 53i32)
-        // Thermometers: screen size (row 4, width 9), mouse sensitivity (row 7, width 10).
         draw_thermo(mut fb, a, 60i32, 101i32, 9i32, g.screen_size)
         draw_thermo(mut fb, a, 60i32, 133i32, 10i32, g.sensitivity)
-        draw_cursor(mut fb, a, 28i32, 32i32 + g.menu_sel * 16i32, g.tic)
-    } else if g.menu_page == 5u8 {
-        draw_multiline_centered(mut fb, a, g.menu_msg)
+        draw_cursor(mut fb, a, 28i32, 32i32 + g.menu_sel * 16i32, g.menu_which_skull)
+    } else if g.menu_page == MENU_SOUND {
+        let _ = draw_ui(mut fb, a, "M_SVOL", 60i32, 38i32)
+        draw_thermo(mut fb, a, 80i32, 80i32, 16i32, g.sfx_volume)
+        draw_thermo(mut fb, a, 80i32, 112i32, 16i32, g.music_volume)
+        draw_cursor(mut fb, a, 48i32, 59i32 + g.menu_sel * 16i32, g.menu_which_skull)
+    } else if g.menu_page == MENU_LOAD || g.menu_page == MENU_SAVE {
+        if g.menu_page == MENU_LOAD { let _ = draw_ui(mut fb, a, "M_LOADG", 72i32, 28i32) }
+        else { let _ = draw_ui(mut fb, a, "M_SAVEG", 72i32, 28i32) }
+        let i = 0i32
+        while i < 6i32 {
+            let y = 54i32 + i * 16i32
+            draw_save_border(mut fb, a, 80i32, y)
+            let _ = draw_text_clipped(mut fb, a, 80i32, y, g.save_strings[i.to_u64()], 0u64)
+            i += 1i32
+        }
+        if g.save_string_enter {
+            let cur = g.save_strings[g.save_slot.to_u64()]
+            let w = text_width(a, cur)
+            let _ = draw_text_clipped(mut fb, a, 80i32 + w, 54i32 + g.save_slot * 16i32, "_", 0u64)
+        }
+        draw_cursor(mut fb, a, 48i32, 49i32 + g.menu_sel * 16i32, g.menu_which_skull)
     }
 }
 
@@ -480,20 +507,17 @@ fn draw_title(mut fb: Vec<u32>, g: Game, a: Assets) {
         let _ = draw_ui_level(mut fb, a, "HELP2", 0i32, 0i32, 0u64)
     } else {
         let _ = draw_ui_level(mut fb, a, "TITLEPIC", 0i32, 0i32, 0u64)
-        draw_doom_menu(mut fb, g, a)
     }
 }
 
 fn draw_help(mut fb: Vec<u32>, g: Game, a: Assets) {
-    // Shareware help pages: ordering/instructions (HELP2) first, then the
-    // keyboard/controls page (HELP1). ReadDef2 uses the skull at (298,170);
-    // ReadDef1/HELP1 uses it near the controls at (248,180).
+    // ReadDef1 (HELP1) first, then ReadDef2 (HELP2).
     if g.help_page == 0u8 {
-        let _ = draw_ui_level(mut fb, a, "HELP2", 0i32, 0i32, 0u64)
-        draw_cursor(mut fb, a, 248i32, 180i32, g.tic)
-    } else {
         let _ = draw_ui_level(mut fb, a, "HELP1", 0i32, 0i32, 0u64)
-        draw_cursor(mut fb, a, 298i32, 170i32, g.tic)
+        draw_cursor(mut fb, a, 248i32, 180i32, g.menu_which_skull)
+    } else {
+        let _ = draw_ui_level(mut fb, a, "HELP2", 0i32, 0i32, 0u64)
+        draw_cursor(mut fb, a, 298i32, 170i32, g.menu_which_skull)
     }
 }
 
@@ -600,7 +624,7 @@ fn wi_draw_el(mut fb: Vec<u32>, g: Game, a: Assets) {
     let we = ui_w(a, "WIENTER")
     let _ = draw_ui_level(mut fb, a, "WIENTER", (320i32 - we) / 2i32, y, 0u64)
     let ln = wi_lname(g, g.w_next + 1i32)
-    let mut_y = y + (5i32 * ui_h(a, "WIENTER")) / 4i32
+    let mut_y = y + (5i32 * ui_h(a, ln)) / 4i32
     let w = ui_w(a, ln)
     let _ = draw_ui_level(mut fb, a, ln, (320i32 - w) / 2i32, mut_y, 0u64)
 }
@@ -846,25 +870,30 @@ pub fn game_render(mut fb: Vec<u32>, mut zbuf: Vec<u32>, g: Game, w: Wad, a: Ass
     let _ = w
     if g.mode == MODE_TITLE {
         draw_title(mut fb, g, a)
+        if g.menu_active || g.msg_active { draw_doom_menu(mut fb, g, a) }
         return
     }
     if g.mode == MODE_HELP {
         draw_help(mut fb, g, a)
+        if g.menu_active || g.msg_active { draw_doom_menu(mut fb, g, a) }
         return
     }
     if g.mode == MODE_INTER {
         draw_intermission(mut fb, g, a)
+        if g.menu_active || g.msg_active { draw_doom_menu(mut fb, g, a) }
         return
     }
     if g.mode == MODE_VICTORY {
         draw_finale(mut fb, g, a)
+        if g.menu_active || g.msg_active { draw_doom_menu(mut fb, g, a) }
         return
     }
     // PLAY or DEAD
     let p = g.player
     let (vw, vh, wx, wy) = view_metrics(g)
     let sb = screen_blocks(g)
-    let show_sb = sb != 11i32
+    let automap_on = g.mode == MODE_PLAY && g.automap
+    let show_sb = sb != 11i32 || automap_on
     let cx = vw.to_f64() * 0.5
     let cy = vh.to_f64() * 0.5
     let scale = vw.to_f64() / 320.0
@@ -874,26 +903,32 @@ pub fn game_render(mut fb: Vec<u32>, mut zbuf: Vec<u32>, g: Game, w: Wad, a: Ass
         view_w: vw, view_h: vh, win_x: wx, win_y: wy,
         cy: cy, focal: cx, sector: p.sector, tic: levtime,
     }
-    if g.mode == MODE_PLAY && g.automap && !g.paused {
-        fill_box(mut fb, 0i32, 0i32, 320i32, 200i32, 0xFF0A0A0Au32)
-        draw_automap(mut fb, g, a, m)
+    if automap_on {
+        am_drawer(mut fb, g, a, m)
     } else {
         if vw < 320u32 { draw_view_border(mut fb, a, vw, vh, wx, wy) }
         render_world(mut fb, mut zbuf, a, m, cam)
         let sprites = game_sprites(g, a, m, cam.x, cam.y)
         render_sprites(mut fb, mut zbuf, a, cam, sprites)
         if g.mode == MODE_PLAY && p.damage_flash > 0i32 { tint_damage(mut fb) }
-        if g.mode == MODE_PLAY && !g.paused {
+        if g.mode == MODE_PLAY {
             draw_weapon(mut fb, g, a, wx, wy, cx, cy, scale)
         }
     }
     if show_sb { draw_status_bar(mut fb, g, a) }
-    if g.show_messages && g.message_tics > 0i32 && g.message.len() > 0u64 {
+    if g.message_tics > 0i32 && g.message.len() > 0u64 {
         let _ = draw_text_level(mut fb, a, 0i32, 0i32, g.message, 0u64)
     }
-    if g.mode == MODE_PLAY && g.paused {
-        draw_doom_menu(mut fb, g, a)
+    if automap_on {
+        let title = "${g.level}: ${map_title(g.level)}"
+        let _ = draw_text_level(mut fb, a, 0i32, 160i32, title, 0u64)
     }
+    if g.paused && !g.menu_active {
+        let py = if automap_on { 4i32 } else { wy + 4i32 }
+        let px = if automap_on { (320i32 - 68i32) / 2i32 } else { wx + (vw.to_i32() - 68i32) / 2i32 }
+        let _ = draw_ui(mut fb, a, "M_PAUSE", px, py)
+    }
+    if g.menu_active || g.msg_active { draw_doom_menu(mut fb, g, a) }
 }
 
 pub fn endscreen_text() -> str {
