@@ -420,6 +420,12 @@ test "MUS music parses and synthesizes audible samples" {
         i += 1u64
     }
     assert nz2 > 100u64
+    // Regression: resetting music with every voice allocated must not trap.
+    sb.music.free_voices.clear()
+    music_stop(mut sb)
+    music_start(mut sb, wad, "D_INTRO")
+    assert sb.music.active
+    assert sb.music.free_voices.len() == 9u64
     }
 }
 
@@ -883,5 +889,32 @@ test "title screen attract loop starts DEMO1 after 170 tics" {
     game_update(mut g, k, wad, assets, mut map)
     assert g.mode == MODE_TITLE
     assert g.attract_page == 1u8
+    }
+}
+
+test "music transitions with active voices do not trap" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    let out = Vec.filled(1024u64, 0i16)
+    let t: u32 = 0u32
+    while t < 400u32 {
+        music_mix(mut g.snd.music, mut out, 512u64)
+        t += 1u32
+    }
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    assert g.mode == MODE_PLAY
+    let inp = input_empty()
+    t = 0u32
+    while t < 35u32 {
+        game_update(mut g, inp, wad, assets, mut map)
+        music_mix(mut g.snd.music, mut out, 512u64)
+        t += 1u32
+    }
+    assert g.mode == MODE_PLAY
     }
 }

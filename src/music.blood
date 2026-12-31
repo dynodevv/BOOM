@@ -210,7 +210,12 @@ fn opl_reset(mut mp: MusicPlayer) {
     while i < 9u64 {
         mp.chips[i] = opl_chip_blank()
         mp.voices[i] = opl_voice_blank(i.to_u8())
-        mp.free_voices[i] = i.to_i32()
+        i += 1u64
+    }
+    mp.free_voices.clear()
+    i = 0
+    while i < 9u64 {
+        mp.free_voices.push(i.to_i32())
         i += 1u64
     }
     mp.alloced.clear()
