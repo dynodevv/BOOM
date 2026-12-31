@@ -918,3 +918,67 @@ test "music transitions with active voices do not trap" {
     assert g.mode == MODE_PLAY
     }
 }
+
+test "completing E1M1 through real use path and full intermission does not trap" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let assets = assets_load(wad)
+    let map = empty_map("")
+    let g = game_new(wad)
+    game_start_level(mut g, wad, assets, mut map, "E1M1", 2i32, true)
+    let li: i32 = -1i32
+    let i: u64 = 0u64
+    while i < map.lines.len() {
+        if map.lines[i].special == 11i32 { li = i.to_i32() }
+        i += 1u64
+    }
+    p_use_special_line(mut g, mut map, g.player.mo_idx, li, 0)
+    let out = Vec.filled(1024u64, 0i16)
+    let fb = Vec.filled(64000u64, 0xFF000000u32)
+    let zbuf = Vec.filled(64000u64, 4000000000u32)
+    let t: u32 = 0u32
+    while t < 1500u32 && g.level == "E1M1" {
+        if (t & 1u32) == 0u32 {
+            game_update(mut g, test_key(KEY_ENTER), wad, assets, mut map)
+        } else {
+            game_update(mut g, input_empty(), wad, assets, mut map)
+        }
+        let _ = music_mix(mut g.snd.music, mut out, 512u64)
+        mix_chunk(mut g.snd, mut out, 512u64)
+        game_render(mut fb, mut zbuf, g, wad, assets, map)
+        t += 1u32
+    }
+    assert g.mode == MODE_PLAY
+    assert g.level == "E1M2"
+    }
+}
+
+test "all shareware music and sound effects mix without traps" {
+    provide { std.sys.SystemFs } {
+    let path = ""
+    if test_wad_path() is .Some(p) { path = p } else { return }
+    let wad = wad_open(path)?
+    let sb = sound_load(wad)
+    let songs = ["D_E1M1", "D_E1M2", "D_E1M3", "D_E1M4", "D_E1M5", "D_E1M6", "D_E1M7", "D_E1M8", "D_E1M9", "D_INTRO", "D_INTER", "D_VICTOR"]
+    let out = Vec.filled(1024u64, 0i16)
+    for nm in songs {
+        music_start(mut sb, wad, nm)
+        assert sb.music.active
+        let t: u64 = 0u64
+        while t < 200u64 {
+            music_mix(mut sb.music, mut out, 512u64)
+            t += 1u64
+        }
+    }
+    let si: u64 = 1u64
+    while si < SFX_NAMES.len() {
+        sound_play(mut sb, SFX_NAMES[si])
+        mix_chunk(mut sb, mut out, 512u64)
+        si += 1u64
+    }
+    music_stop(mut sb)
+    assert !sb.music.active
+    }
+}

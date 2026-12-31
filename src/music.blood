@@ -574,7 +574,8 @@ fn opl_phase_slot(mut mp: MusicPlayer, si: u64, ch: i32) {
     let mt = OPL_MT[(s.mult & 15u8).to_u64()].to_i32()
     let inc = (base * mt) >> 1i32
     if s.pg_reset { s.phase = 0u32 }
-    s.phase = s.phase + inc.to_u32()
+    let phsum = s.phase.to_u64() + inc.to_u32().to_u64()
+    s.phase = (phsum & 0xffffffffu64).to_u32()
     mp.slots[si] = s
 }
 
@@ -621,7 +622,7 @@ fn opl_tick(mut mp: MusicPlayer) -> i32 {
         mp.tremolo_dirty = false
     }
     if (mp.timer & 1023u32) == 1023u32 { mp.vibpos = (mp.vibpos + 1u8) & 7u8 }
-    mp.timer += 1u32
+    mp.timer = ((mp.timer.to_u64() + 1u64) & 0xffffffffu64).to_u32()
     if mp.eg_state != 0u8 {
         let tl = (mp.eg_timer & 0x1fffu64).to_u32()
         if tl == 0u32 { mp.eg_add = 0u8 } else {
